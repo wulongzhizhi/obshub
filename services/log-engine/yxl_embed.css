@@ -1170,3 +1170,155 @@ html[data-n9e-theme="dark"] .modal-info-banner {
   white-space: pre-wrap !important;
   word-break: break-word !important;
 }
+
+/* ============================================================================
+ * 10. Global Theme Hardening: Modals, Tables, Hover, Errors, Toast & Badges (v0.2.3)
+ * Overrides `body:has(.shell)` dark defaults that leaked into <dialog> and #toast
+ * ============================================================================ */
+
+/* Wide modal for Related Logs & Config Previews */
+dialog.modal-wide {
+  width: min(1060px, 94vw) !important;
+  max-width: 94vw !important;
+}
+dialog .tablebox {
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  border: 1px solid var(--rd-line) !important;
+  border-radius: 6px !important;
+}
+
+/* Fix Drawer / Modal top toolbar spacing (no overlap with first row) */
+dialog .modal-scroll > .toolbar:first-child {
+  position: static !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+  margin: 0 0 14px 0 !important;
+  padding: 0 0 12px 0 !important;
+  border-bottom: 1px solid var(--rd-line) !important;
+  background: transparent !important;
+}
+dialog .modal-scroll > .toolbar:first-child :is(button, select, input) {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px !important;
+  line-height: 1 !important;
+  box-sizing: border-box !important;
+}
+dialog .modal-scroll .pairs {
+  margin-top: 0 !important;
+}
+
+/* Light Mode: Global table headers, selectable row hover, modal controls, error, toast, badges */
+html[data-n9e-theme="light"] body:has(.shell) th,
+html[data-n9e-theme="light"] dialog th {
+  background: #f7f7f9 !important;
+  color: #4b5563 !important;
+  border-bottom: 1px solid #e2e2e4 !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+  padding: 9px 12px !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) td,
+html[data-n9e-theme="light"] dialog td {
+  color: #181c25 !important;
+  border-color: #ececef !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) tr.selectable:hover,
+html[data-n9e-theme="light"] dialog tr.selectable:hover {
+  background: #f3eefc !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) tr.selectable:hover td,
+html[data-n9e-theme="light"] dialog tr.selectable:hover td {
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) dialog :is(input, select, textarea, button, .button) {
+  background: #ffffff !important;
+  color: #181c25 !important;
+  border: 1px solid #d9dbe0 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) dialog button:hover {
+  background: #f4f4f6 !important;
+  color: #5720b6 !important;
+  border-color: #c5b6e8 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) dialog button.primary {
+  background: #6c53b1 !important;
+  color: #ffffff !important;
+  border-color: #6c53b1 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) dialog button.primary:hover {
+  background: #5720b6 !important;
+  color: #ffffff !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .error {
+  background: #fff2f0 !important;
+  color: #cf1322 !important;
+  border: 1px solid #ffccc7 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) #toast {
+  background: #1f2329 !important;
+  color: #ffffff !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22) !important;
+}
+html[data-n9e-theme="light"] .alert-severity {
+  background: #eef4ff !important;
+  color: #1d4ed8 !important;
+}
+html[data-n9e-theme="light"] .alert-severity.warning {
+  background: #fff7e6 !important;
+  color: #b45309 !important;
+}
+html[data-n9e-theme="light"] .alert-severity.critical {
+  background: #fff1f2 !important;
+  color: #be123c !important;
+}
+html[data-n9e-theme="light"] .op-badge.on {
+  background: #e6f7ef !important;
+  color: #0d7a4e !important;
+  border-color: #a7e3c6 !important;
+}
+
+/* Dark Mode: Global table headers, selectable row hover, modal controls, error, toast */
+html[data-n9e-theme="dark"] body:has(.shell) th,
+html[data-n9e-theme="dark"] dialog th {
+  background: #1c1c20 !important;
+  color: #c9cdd4 !important;
+  border-bottom: 1px solid #2c2c30 !important;
+  font-weight: 600 !important;
+  white-space: nowrap !important;
+  padding: 9px 12px !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) tr.selectable:hover,
+html[data-n9e-theme="dark"] dialog tr.selectable:hover {
+  background: rgba(148, 112, 255, 0.14) !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) dialog :is(input, select, textarea, button, .button) {
+  background: #1b1b1e !important;
+  color: #f2f2f2 !important;
+  border: 1px solid #323238 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) dialog button:hover {
+  background: #27272c !important;
+  color: #ffffff !important;
+  border-color: #9470ff !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) dialog button.primary {
+  background: #9470ff !important;
+  color: #ffffff !important;
+  border-color: #9470ff !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .error {
+  background: #3a1d22 !important;
+  color: #ffb4b9 !important;
+  border: 1px solid #662c35 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) #toast {
+  background: #27272e !important;
+  color: #f4f4f6 !important;
+  border: 1px solid #3a3a44 !important;
+}

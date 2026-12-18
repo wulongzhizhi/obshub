@@ -110,7 +110,9 @@ function copyTextFallback(text) {
 }
 function modal(title, ...children) {
   const isDrawer = title === "日志详情" || title === "原始日志";
+  const isWide = title === "关联日志" || title.includes("配置预览");
   dialog.classList.toggle("modal-drawer", isDrawer);
+  dialog.classList.toggle("modal-wide", isWide && !isDrawer);
   const closeBtn = btn("✕ 关闭", () => dialog.close());
   closeBtn.className = "modal-close-btn";
   closeBtn.title = "关闭 (Esc)";

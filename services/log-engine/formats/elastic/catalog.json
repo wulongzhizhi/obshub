@@ -1,0 +1,331 @@
+{
+  "BACULA_LOG_ALL_RECORDS_PRUNED": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_ALL_RECORDS_PRUNED}",
+    "description": "Bacula 备份 · All Records Pruned"
+  },
+  "BACULA_LOG_CANCELLING": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_CANCELLING}",
+    "description": "Bacula 备份 · Cancelling"
+  },
+  "BACULA_LOG_CLIENT_RBJ": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_CLIENT_RBJ}",
+    "description": "Bacula 备份 · Client Rbj"
+  },
+  "BACULA_LOG_END_VOLUME": {
+    "family": "bacula",
+    "expression": "%{BACULA_LOG_END_VOLUME}",
+    "description": "Bacula 备份 · End Volume"
+  },
+  "BACULA_LOG_FATAL_CONN": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_FATAL_CONN}",
+    "description": "Bacula 备份 · Fatal Conn"
+  },
+  "BACULA_LOG_JOBEND": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_JOBEND}",
+    "description": "Bacula 备份 · Jobend"
+  },
+  "BACULA_LOG_MARKCANCEL": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_MARKCANCEL}",
+    "description": "Bacula 备份 · Markcancel"
+  },
+  "BACULA_LOG_NEW_VOLUME": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_NEW_VOLUME}",
+    "description": "Bacula 备份 · New Volume"
+  },
+  "BACULA_LOG_NOOPENDIR": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_NOOPENDIR}",
+    "description": "Bacula 备份 · Noopendir"
+  },
+  "BACULA_LOG_NO_AUTH": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_NO_AUTH}",
+    "description": "Bacula 备份 · No Auth"
+  },
+  "BACULA_LOG_PRUNED_JOBS": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_PRUNED_JOBS}",
+    "description": "Bacula 备份 · Pruned Jobs"
+  },
+  "BACULA_LOG_READYAPPEND": {
+    "family": "bacula",
+    "expression": "%{BACULA_LOG_READYAPPEND}",
+    "description": "Bacula 备份 · Readyappend"
+  },
+  "BACULA_LOG_STARTJOB": {
+    "family": "bacula",
+    "expression": "%{BACULA_TIMESTAMP:bts} %{BACULA_HOST:hostname}(?: JobId %{INT:jobid})?:? %{BACULA_LOG_STARTJOB}",
+    "description": "Bacula 备份 · Startjob"
+  },
+  "BIND9": {
+    "family": "bind",
+    "expression": "%{BIND9}",
+    "description": "BIND 9 DNS · BIND9"
+  },
+  "CISCOFW104001": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW104001}",
+    "description": "防火墙事件 · Cisco ASA 104001 主备活动切换"
+  },
+  "CISCOFW106001": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106001}",
+    "description": "防火墙事件 · Cisco ASA 106001 TCP 入站拒绝"
+  },
+  "CISCOFW106006_106007_106010": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106006_106007_106010}",
+    "description": "防火墙事件 · Cisco ASA 106006 拒绝入站流量"
+  },
+  "CISCOFW106015": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106015}",
+    "description": "防火墙事件 · Cisco ASA 106015 无连接的 TCP 数据包"
+  },
+  "CISCOFW106021": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106021}",
+    "description": "防火墙事件 · Cisco ASA 106021 反向路径校验拒绝"
+  },
+  "CISCOFW106023": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106023}",
+    "description": "防火墙事件 · Cisco ASA 106023 访问列表拒绝"
+  },
+  "CISCOFW106100": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW106100}",
+    "description": "防火墙事件 · Cisco ASA 106100 访问列表匹配"
+  },
+  "CISCOFW110002": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW110002}",
+    "description": "防火墙事件 · Cisco ASA 110002 出口路由查找失败"
+  },
+  "CISCOFW302013_302014_302015_302016": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW302013_302014_302015_302016}",
+    "description": "防火墙事件 · Cisco ASA 302013 TCP/UDP 连接建立或关闭"
+  },
+  "CISCOFW304001": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW304001}",
+    "description": "防火墙事件 · Cisco ASA 304001 HTTP URL 访问"
+  },
+  "CISCOFW305011": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW305011}",
+    "description": "防火墙事件 · Cisco ASA 305011 地址转换建立"
+  },
+  "CISCOFW313001_313004_313008": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW313001_313004_313008}",
+    "description": "防火墙事件 · Cisco ASA 313001 ICMP 报文拒绝"
+  },
+  "CISCOFW419001": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW419001}",
+    "description": "防火墙事件 · Cisco ASA 419001 TCP 窗口变化"
+  },
+  "CISCOFW713172": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW713172}",
+    "description": "防火墙事件 · Cisco ASA 713172 VPN 会话"
+  },
+  "CISCOFW733100": {
+    "family": "firewalls",
+    "expression": "(?:%?ASA-[0-7]-[0-9]{6}: )?%{CISCOFW733100}",
+    "description": "防火墙事件 · Cisco ASA 733100 网络威胁速率异常"
+  },
+  "CRONLOG": {
+    "family": "syslog",
+    "expression": "%{CRONLOG}",
+    "description": "系统日志 · CRONLOG"
+  },
+  "EXIM": {
+    "family": "exim",
+    "expression": "%{EXIM}",
+    "description": "Exim 邮件传输 · EXIM"
+  },
+  "HAPROXYHTTP": {
+    "family": "haproxy",
+    "expression": "%{HAPROXYHTTP}",
+    "description": "HAProxy 代理 · HAPROXYHTTP"
+  },
+  "HAPROXYHTTPBASE": {
+    "family": "haproxy",
+    "expression": "%{HAPROXYHTTPBASE}",
+    "description": "HAProxy 代理 · HAPROXYHTTPBASE"
+  },
+  "HAPROXYTCP": {
+    "family": "haproxy",
+    "expression": "%{HAPROXYTCP}",
+    "description": "HAProxy 代理 · HAPROXYTCP"
+  },
+  "HTTPD_COMBINEDLOG": {
+    "family": "httpd",
+    "expression": "%{HTTPD_COMBINEDLOG}",
+    "description": "Apache HTTP Server · HTTPD_COMBINEDLOG"
+  },
+  "HTTPD_ERRORLOG": {
+    "family": "httpd",
+    "expression": "%{HTTPD_ERRORLOG}",
+    "description": "Apache HTTP Server · HTTPD_ERRORLOG"
+  },
+  "JAVASTACKTRACEPART": {
+    "family": "java",
+    "expression": "%{JAVASTACKTRACEPART}",
+    "description": "Java 应用 · JAVASTACKTRACEPART"
+  },
+  "MONGO3_LOG": {
+    "family": "mongodb",
+    "expression": "%{MONGO3_LOG}",
+    "description": "MongoDB 数据库 · MONGO3_LOG"
+  },
+  "NAGIOS_CURRENT_HOST_STATE": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_CURRENT_HOST_STATE}",
+    "description": "Nagios 监控 · Current Host State"
+  },
+  "NAGIOS_CURRENT_SERVICE_STATE": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_CURRENT_SERVICE_STATE}",
+    "description": "Nagios 监控 · Current Service State"
+  },
+  "NAGIOS_EC_LINE_SCHEDULE_HOST_DOWNTIME": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_EC_LINE_SCHEDULE_HOST_DOWNTIME}",
+    "description": "Nagios 监控 · Ec Line Schedule Host Downtime"
+  },
+  "NAGIOS_HOST_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_HOST_ALERT}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Host Alert"
+  },
+  "NAGIOS_HOST_DOWNTIME_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_HOST_DOWNTIME_ALERT}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Host Downtime Alert"
+  },
+  "NAGIOS_HOST_EVENT_HANDLER": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_HOST_EVENT_HANDLER}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Host Event Handler"
+  },
+  "NAGIOS_HOST_FLAPPING_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_HOST_FLAPPING_ALERT}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Host Flapping Alert"
+  },
+  "NAGIOS_HOST_NOTIFICATION": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_HOST_NOTIFICATION}",
+    "description": "Nagios 监控 · Host Notification"
+  },
+  "NAGIOS_PASSIVE_HOST_CHECK": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_PASSIVE_HOST_CHECK}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Passive Host Check"
+  },
+  "NAGIOS_PASSIVE_SERVICE_CHECK": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_PASSIVE_SERVICE_CHECK}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Passive Service Check"
+  },
+  "NAGIOS_SERVICE_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_SERVICE_ALERT}",
+    "description": "Nagios 监控 · Service Alert"
+  },
+  "NAGIOS_SERVICE_DOWNTIME_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_SERVICE_DOWNTIME_ALERT}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Service Downtime Alert"
+  },
+  "NAGIOS_SERVICE_EVENT_HANDLER": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_SERVICE_EVENT_HANDLER}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Service Event Handler"
+  },
+  "NAGIOS_SERVICE_FLAPPING_ALERT": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_SERVICE_FLAPPING_ALERT}",
+    "fixture_source": "local format example",
+    "description": "Nagios 监控 · Service Flapping Alert"
+  },
+  "NAGIOS_SERVICE_NOTIFICATION": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_SERVICE_NOTIFICATION}",
+    "description": "Nagios 监控 · Service Notification"
+  },
+  "NAGIOS_TIMEPERIOD_TRANSITION": {
+    "family": "nagios",
+    "expression": "%{NAGIOSTIME} %{NAGIOS_TIMEPERIOD_TRANSITION}",
+    "description": "Nagios 监控 · Timeperiod Transition"
+  },
+  "NETSCREENSESSIONLOG": {
+    "family": "netscreen",
+    "expression": "%{NETSCREENSESSIONLOG}",
+    "description": "Juniper NetScreen · NETSCREENSESSIONLOG"
+  },
+  "RAILS3": {
+    "family": "rails3",
+    "expression": "%{RAILS3}",
+    "description": "Rails 3 请求 · RAILS3"
+  },
+  "REDISLOG": {
+    "family": "redis",
+    "expression": "%{REDISLOG}%{GREEDYDATA:redis_message}",
+    "description": "Redis 服务 · REDISLOG"
+  },
+  "REDISMONLOG": {
+    "family": "redis",
+    "expression": "%{REDISMONLOG}",
+    "description": "Redis 服务 · REDISMONLOG"
+  },
+  "SFW2": {
+    "family": "firewalls",
+    "expression": "%{SFW2}",
+    "description": "防火墙事件 · SFW2"
+  },
+  "SQUID3": {
+    "family": "squid",
+    "expression": "%{SQUID3}",
+    "description": "Squid 代理 · SQUID3"
+  },
+  "SYSLOG5424LINE": {
+    "family": "syslog",
+    "expression": "%{SYSLOG5424LINE}",
+    "description": "系统日志 · SYSLOG5424LINE"
+  },
+  "SYSLOGLINE": {
+    "family": "syslog",
+    "expression": "%{SYSLOGLINE}",
+    "description": "系统日志 · SYSLOGLINE"
+  },
+  "SYSLOGPAMSESSION": {
+    "family": "syslog",
+    "expression": "%{SYSLOGPAMSESSION}",
+    "description": "系统日志 · SYSLOGPAMSESSION"
+  },
+  "TOMCATLOG": {
+    "family": "java",
+    "expression": "%{TOMCATLOG}",
+    "description": "Java 应用 · TOMCATLOG"
+  }
+}

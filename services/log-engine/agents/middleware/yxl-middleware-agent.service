@@ -1,0 +1,22 @@
+[Unit]
+Description=YXL middleware log collector
+After=network-online.target yxl-middleware-journal.service wuyz-middleware-agent.service
+Wants=network-online.target
+Conflicts=wuyz-middleware-agent.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/software/yxl-middleware-agent
+ExecStart=/usr/bin/python3 -Bu release/yxl-middleware-agent.pyz --dir . run
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ReadOnlyDirectories=/
+ReadWriteDirectories=/data/software/yxl-middleware-agent/state
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+LimitNOFILE=4096
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

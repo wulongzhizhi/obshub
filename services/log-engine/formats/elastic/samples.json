@@ -1,0 +1,450 @@
+{
+  "BACULA_LOG_ALL_RECORDS_PRUNED": {
+    "positive": "12-Apr 14:23 VU0EM005: All records pruned from Volume \"06D125L3\"; marking it \"Purged\"",
+    "negative": "12-Apr 14:23 VU0EM005: All records pruned ",
+    "expected": {
+      "bts": "12-Apr 14:23"
+    }
+  },
+  "BACULA_LOG_CANCELLING": {
+    "positive": "03-Aug 06:20 DIRECTOR JobId 316677: Cancelling duplicate JobId=316646.",
+    "negative": "03-Aug 06:20 DIRECTOR JobId 316677:",
+    "expected": {
+      "bts": "03-Aug 06:20"
+    }
+  },
+  "BACULA_LOG_CLIENT_RBJ": {
+    "positive": "01-Aug 13:30 toe-fd JobId 686: shell command: run ClientRunBeforeJob \"/etc/bacula/cbe_hanfs.sh /mnt/baxter/fs1\"",
+    "negative": "01-Aug 13:30 toe-fd JobId 686: shell command: run Clien",
+    "expected": {
+      "bts": "01-Aug 13:30"
+    }
+  },
+  "BACULA_LOG_END_VOLUME": {
+    "positive": "End of medium on Volume \"TestShortZN0014\" Bytes=5,228,777 Blocks=82 at 21-Dec-2016 12:30.",
+    "negative": "End of medium on Volume \"TestShortZN0014\" By",
+    "expected": {
+      "volume": "TestShortZN0014"
+    }
+  },
+  "BACULA_LOG_FATAL_CONN": {
+    "positive": "11-Nov 13:28 bacula-dir JobId 11: Fatal error: bsock.c:133 Unable to connect to Client: dc0-fd on dc0.teamworld.com:9102. ERR=Connection refused",
+    "negative": "11-Nov 13:28 bacula-dir JobId 11: Fatal error: bsock.c:133 Unable to con",
+    "expected": {
+      "bts": "11-Nov 13:28"
+    }
+  },
+  "BACULA_LOG_JOBEND": {
+    "positive": "28-Aug 21:55 bacula-sd JobId 16: Job write elapsed time = 00:00:01, Transfer rate = 0  Bytes/second",
+    "negative": "28-Aug 21:55 bacula-sd JobId 16: Job write elapse",
+    "expected": {
+      "bts": "28-Aug 21:55"
+    }
+  },
+  "BACULA_LOG_MARKCANCEL": {
+    "positive": "09-Aug 15:14 InternetServer-sd JobId 122971, Job nyi_maildir.2013-03-03_22.00.00_51 marked to be canceled.",
+    "negative": "09-Aug 15:14 InternetServer-sd JobId 122971, Job nyi_",
+    "expected": {
+      "bts": "09-Aug 15:14"
+    }
+  },
+  "BACULA_LOG_NEW_VOLUME": {
+    "positive": "09-Jan 19:54 bacula-host JobId 265896: Created new Volume \"FullAuto-8812\" in catalog.",
+    "negative": "09-Jan 19:54 bacula-host JobId 265896: Cre",
+    "expected": {
+      "bts": "09-Jan 19:54"
+    }
+  },
+  "BACULA_LOG_NOOPENDIR": {
+    "positive": "24-Feb 16:36 starfury-fd JobId 3: Could not open directory \"/root\": ERR=Permission denied",
+    "negative": "24-Feb 16:36 starfury-fd JobId 3: Could not ",
+    "expected": {
+      "bts": "24-Feb 16:36"
+    }
+  },
+  "BACULA_LOG_NO_AUTH": {
+    "positive": "16-May 11:59 samy-dir JobId 0: Fatal error: Unable to authenticate with File daemon at \"cardam.home.domain:9102\". Possible causes:",
+    "negative": "16-May 11:59 samy-dir JobId 0: Fatal error: Unable to authenticat",
+    "expected": {
+      "bts": "16-May 11:59"
+    }
+  },
+  "BACULA_LOG_PRUNED_JOBS": {
+    "positive": "29-Jan 04:16 lbu02-dir: Pruned 24 Jobs for client uni-horn from catalog.",
+    "negative": "29-Jan 04:16 lbu02-dir: Pruned 24 Jo",
+    "expected": {
+      "bts": "29-Jan 04:16"
+    }
+  },
+  "BACULA_LOG_READYAPPEND": {
+    "positive": "Ready to append to end of Volume \"F-0032\" size=97835302",
+    "negative": "Ready to append to end of V",
+    "expected": {
+      "volume": "F-0032"
+    }
+  },
+  "BACULA_LOG_STARTJOB": {
+    "positive": "06-Mar 20:00 srvbkp-dir JobId 1075: Start Backup JobId 1075, Job=srv1-bind.2018-03-06_20.00.01_05",
+    "negative": "06-Mar 20:00 srvbkp-dir JobId 1075: Start Backup",
+    "expected": {
+      "bts": "06-Mar 20:00"
+    }
+  },
+  "BIND9": {
+    "positive": "17-Feb-2018 23:06:56.326 queries: info: client 172.26.0.1#12345 (test.example.com): query: test.example.com IN A +E(0)K (172.26.0.3)",
+    "negative": "17-Feb-2018 23:06:56.326 queries: info: client 172.26.0.1#12345 (t",
+    "expected": {
+      "timestamp": "17-Feb-2018 23:06:56.326"
+    }
+  },
+  "CISCOFW104001": {
+    "positive": "(Secondary) Switching to ACTIVE - Service card in other unit has failed",
+    "negative": "(Secondary) Switching t",
+    "expected": {
+      "switch_reason": "Service card in other unit has failed"
+    }
+  },
+  "CISCOFW106001": {
+    "positive": "ASA-2-106001: Inbound TCP connection denied from 192.168.2.2/43803 to 10.10.10.10/14322 flags SYN on interface out111",
+    "negative": "ASA-2-106001: Inbound TCP connection denied from 192.168.2",
+    "expected": {
+      "direction": "Inbound"
+    }
+  },
+  "CISCOFW106006_106007_106010": {
+    "positive": "ASA-2-106006: Deny inbound UDP from 192.168.2.2/65020 to 10.10.10.10/65021 on interface fw111",
+    "negative": "ASA-2-106006: Deny inbound UDP from 192.168.2.",
+    "expected": {
+      "action": "Deny"
+    }
+  },
+  "CISCOFW106015": {
+    "positive": "Deny TCP (no connection) from 192.168.150.65/2278 to 64.101.128.83/80 flags RST on interface eth0",
+    "negative": "Deny TCP (no connection) from 192.168.150.65/227",
+    "expected": {
+      "action": "Deny"
+    }
+  },
+  "CISCOFW106021": {
+    "positive": "ASA-4-106021: Deny TCP reverse path check from 192.168.2.2 to 10.10.10.10 on interface fw111",
+    "negative": "ASA-4-106021: Deny TCP reverse path check from",
+    "expected": {
+      "action": "Deny"
+    }
+  },
+  "CISCOFW106023": {
+    "positive": "Deny tcp src outside:192.168.1.1/50240 dst inside:192.168.1.2/23 by access-group \"S_OUTSIDE_TO_INSIDE\" [0x54c7fa80, 0x0]",
+    "negative": "Deny tcp src outside:192.168.1.1/50240 dst inside:192.168.1.",
+    "expected": {
+      "action": "Deny"
+    }
+  },
+  "CISCOFW106100": {
+    "positive": "access-list inside permitted tcp inside/10.10.123.45(51763) -> outside/192.168.67.89(80) hit-cnt 1 first hit [0x62c4905, 0x0]",
+    "negative": "access-list inside permitted tcp inside/10.10.123.45(51763) ->",
+    "expected": {
+      "policy_id": "inside"
+    }
+  },
+  "CISCOFW110002": {
+    "positive": "ASA-6-110002: Failed to locate egress interface for TCP from sourceInterfaceName:91.240.17.178/7777 to 192.168.2.2/123412",
+    "negative": "ASA-6-110002: Failed to locate egress interface for TCP from",
+    "expected": {
+      "reason": "Failed to locate egress interface"
+    }
+  },
+  "CISCOFW302013_302014_302015_302016": {
+    "positive": "ASA-6-302013: Built outbound TCP connection 11757 for outside:100.66.205.104/80 (100.66.205.104/80)(some.user) to inside:172.31.98.44/1772 (172.31.98.44/1772)",
+    "negative": "ASA-6-302013: Built outbound TCP connection 11757 for outside:100.66.205.104/80",
+    "expected": {
+      "action": "Built"
+    }
+  },
+  "CISCOFW304001": {
+    "positive": "10.20.30.40(DOMAIN\\login) Accessed URL 10.11.12.13:http://example.org/",
+    "negative": "10.20.30.40(DOMAIN\\login) Accessed ",
+    "expected": {
+      "src_ip": "10.20.30.40"
+    }
+  },
+  "CISCOFW305011": {
+    "positive": "Built dynamic TCP translation from inside:172.31.98.44/1772 to outside:100.66.98.44/8256",
+    "negative": "Built dynamic TCP translation from inside:17",
+    "expected": {
+      "action": "Built"
+    }
+  },
+  "CISCOFW313001_313004_313008": {
+    "positive": "ASA-3-313001: Denied ICMP type=3, code=3 from 10.2.3.5 on interface Outside",
+    "negative": "ASA-3-313001: Denied ICMP type=3, cod",
+    "expected": {
+      "action": "Denied"
+    }
+  },
+  "CISCOFW419001": {
+    "positive": "%ASA-4-419001: Dropping TCP packet from outside:65.55.184.155/80 to inside:192.168.10.11/49043, reason: MSS exceeded, MSS 1380, data 1460",
+    "negative": "%ASA-4-419001: Dropping TCP packet from outside:65.55.184.155/80 to ",
+    "expected": {
+      "action": "Dropping"
+    }
+  },
+  "CISCOFW713172": {
+    "positive": "%ASA-6-713172: Group = 212.9.5.245, IP = 212.9.5.245, Automatic NAT Detection Status:    Remote end is NOT behind a NAT device    This  end  IS  behind a NAT device",
+    "negative": "%ASA-6-713172: Group = 212.9.5.245, IP = 212.9.5.245, Automatic NAT Detection Stat",
+    "expected": {
+      "group": "212.9.5.245"
+    }
+  },
+  "CISCOFW733100": {
+    "positive": "%ASA-4-733100: [192.168.2.2] drop rate-1 exceeded. Current burst rate is 0 per second, max configured rate is -4; Current average rate is 7 per second, max configured rate is -5; Cumulative total count is 9063",
+    "negative": "%ASA-4-733100: [192.168.2.2] drop rate-1 exceeded. Current burst rate is 0 per second, max configured ra",
+    "expected": {
+      "drop_type": "192.168.2.2"
+    }
+  },
+  "CRONLOG": {
+    "positive": "Jul 17 12:17:01 precision CRON[869568]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)",
+    "negative": "Jul 17 12:17:01 precision CRON[869568]: (root) CM",
+    "expected": {
+      "timestamp": "Jul 17 12:17:01"
+    }
+  },
+  "EXIM": {
+    "positive": "1995-10-31 08:57:53 0tACW1-0005MB-00 <= kryten@dwarf.fict.example H=mailer.fict.example [192.168.123.123] U=exim P=smtp S=5678 id=f828ca60127d8646a0fa75cbf8db9ba3@dwarf.fict.example",
+    "negative": "1995-10-31 08:57:53 0tACW1-0005MB-00 <= kryten@dwarf.fict.example H=mailer.fict.example [1",
+    "expected": {
+      "timestamp": "1995-10-31 08:57:53"
+    }
+  },
+  "HAPROXYHTTP": {
+    "positive": "Dec  9 13:01:26 localhost haproxy[28029]: 127.0.0.1:39759 [09/Dec/2013:12:59:46.633] loadbalancer default/instance8 0/51536/1/48082/99627 200 83285 - - ---- 87/87/87/1/0 0/67 {77.24.148.74} \"GET /path/to/image HTTP/1.1\"",
+    "negative": "Dec  9 13:01:26 localhost haproxy[28029]: 127.0.0.1:39759 [09/Dec/2013:12:59:46.633] loadbalancer default/ins",
+    "expected": {
+      "syslog_timestamp": "Dec  9 13:01:26"
+    }
+  },
+  "HAPROXYHTTPBASE": {
+    "positive": "127.0.0.1:39759 [09/Dec/2013:12:59:46.633] loadbalancer default/instance8 0/51536/1/48082/+99627 200 83285 - - ---- 87/87/87/1/0 0/67 {77.24.148.74} \"GET / HTTP/1.1\"",
+    "negative": "127.0.0.1:39759 [09/Dec/2013:12:59:46.633] loadbalancer default/instance8 0/51536/",
+    "expected": {
+      "client_ip": "127.0.0.1"
+    }
+  },
+  "HAPROXYTCP": {
+    "positive": "Sep 20 15:44:23 127.0.0.1 haproxy[25457]: 127.0.0.1:40962 [20/Sep/2018:15:44:23.285] main app/<NOSRV> -1/-1/1 212 SC 1/1/0/0/0 0/0",
+    "negative": "Sep 20 15:44:23 127.0.0.1 haproxy[25457]: 127.0.0.1:40962 [20/Sep",
+    "expected": {
+      "syslog_timestamp": "Sep 20 15:44:23"
+    }
+  },
+  "HTTPD_COMBINEDLOG": {
+    "positive": "83.149.9.216 - - [24/Feb/2015:23:13:42 +0000] \"GET /presentations/logstash-monitorama-2013/images/kibana-search.png HTTP/1.1\" 200 203023 \"http://semicomplete.com/presentations/logstash-monitorama-2013/\" \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/32.0.1700.77 Safari/537.36\"",
+    "negative": "83.149.9.216 - - [24/Feb/2015:23:13:42 +0000] \"GET /presentations/logstash-monitorama-2013/images/kibana-search.png HTTP/1.1\" 200 203023 \"http://semicomplete.com/",
+    "expected": {
+      "clientip": "83.149.9.216"
+    }
+  },
+  "HTTPD_ERRORLOG": {
+    "positive": "[Mon Aug 31 09:30:48.958285 2015] [proxy_fcgi:error] [pid 28787:tid 140169587934976] (70008)Partial results are valid but processing is incomplete: [client 58.13.45.166:59307] AH01075: Error dispatching request to : (reading input brigade), referer: http://example.com/index.php?id_product=11&controller=product",
+    "negative": "[Mon Aug 31 09:30:48.958285 2015] [proxy_fcgi:error] [pid 2878",
+    "expected": {
+      "timestamp": "Mon Aug 31 09:30:48.958285 2015"
+    }
+  },
+  "JAVASTACKTRACEPART": {
+    "positive": "  at com.sample.stacktrace.StackTraceExample.aMethod(StackTraceExample.java:42)",
+    "negative": "  at com.sample.stacktrace.StackTraceEx",
+    "expected": {
+      "class": "com.sample.stacktrace.StackTraceExample"
+    }
+  },
+  "MONGO3_LOG": {
+    "positive": "2014-11-03T18:28:32.450-0500 I NETWORK [initandlisten] waiting for connections on port 27017",
+    "negative": "2014-11-03T18:28:32.450-0500 I",
+    "expected": {
+      "timestamp": "2014-11-03T18:28:32.450-0500"
+    }
+  },
+  "NAGIOS_CURRENT_HOST_STATE": {
+    "positive": "[1427925600] CURRENT HOST STATE: nagioshost;UP;HARD;1;PING OK - Packet loss = 0%, RTA = 2.24 ms",
+    "negative": "[1427925600] CURRENT HOST STATE: nagioshost;UP;",
+    "expected": {
+      "nagios_epoch": "1427925600"
+    }
+  },
+  "NAGIOS_CURRENT_SERVICE_STATE": {
+    "positive": "[1427925600] CURRENT SERVICE STATE: nagioshost;SSH;OK;HARD;1;nagiosmessage",
+    "negative": "[1427925600] CURRENT SERVICE STATE: n",
+    "expected": {
+      "nagios_epoch": "1427925600"
+    }
+  },
+  "NAGIOS_EC_LINE_SCHEDULE_HOST_DOWNTIME": {
+    "positive": "[1334609999] EXTERNAL COMMAND: SCHEDULE_HOST_DOWNTIME;sputnik;1334665800;1334553600;1;0;120;nagiosadmin;test;",
+    "negative": "[1334609999] EXTERNAL COMMAND: SCHEDULE_HOST_DOWNTIME;",
+    "expected": {
+      "nagios_epoch": "1334609999"
+    }
+  },
+  "NAGIOS_HOST_ALERT": {
+    "positive": "[1737450000] HOST ALERT: rd-check-node;DOWN;HARD;3;network unavailable",
+    "negative": "[1737450000] HOST ALERT: rd-check-n",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_HOST_DOWNTIME_ALERT": {
+    "positive": "[1737450000] HOST DOWNTIME ALERT: rd-check-node;STOPPED;maintenance finished",
+    "negative": "[1737450000] HOST DOWNTIME ALERT: rd-c",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_HOST_EVENT_HANDLER": {
+    "positive": "[1737450000] HOST EVENT HANDLER: rd-check-node;DOWN;HARD;send-notification",
+    "negative": "[1737450000] HOST EVENT HANDLER: rd-c",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_HOST_FLAPPING_ALERT": {
+    "positive": "[1737450000] HOST FLAPPING ALERT: rd-check-node;STARTED;changing responses",
+    "negative": "[1737450000] HOST FLAPPING ALERT: rd-",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_HOST_NOTIFICATION": {
+    "positive": "[1429878690] HOST NOTIFICATION: nagiosadmin;127.0.0.1;DOWN;host-notify-by-email;CRITICAL - Socket timeout after 10 seconds",
+    "negative": "[1429878690] HOST NOTIFICATION: nagiosadmin;127.0.0.1;DOWN;ho",
+    "expected": {
+      "nagios_epoch": "1429878690"
+    }
+  },
+  "NAGIOS_PASSIVE_HOST_CHECK": {
+    "positive": "[1737450000] PASSIVE HOST CHECK: rd-check-node;1;timed out",
+    "negative": "[1737450000] PASSIVE HOST CHE",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_PASSIVE_SERVICE_CHECK": {
+    "positive": "[1737450000] PASSIVE SERVICE CHECK: rd-check-node;disk;2;low capacity",
+    "negative": "[1737450000] PASSIVE SERVICE CHECK",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_SERVICE_ALERT": {
+    "positive": "[1427925689] SERVICE ALERT: varnish;Varnish Backend Connections;CRITICAL;SOFT;1;Current value: 154.0, warn threshold: 10.0, crit threshold: 20.0",
+    "negative": "[1427925689] SERVICE ALERT: varnish;Varnish Backend Connections;CRITICAL",
+    "expected": {
+      "nagios_epoch": "1427925689"
+    }
+  },
+  "NAGIOS_SERVICE_DOWNTIME_ALERT": {
+    "positive": "[1737450000] SERVICE DOWNTIME ALERT: rd-check-node;disk;STARTED;maintenance requested",
+    "negative": "[1737450000] SERVICE DOWNTIME ALERT: rd-ch",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_SERVICE_EVENT_HANDLER": {
+    "positive": "[1737450000] SERVICE EVENT HANDLER: rd-check-node;disk;CRITICAL;HARD;send-notification",
+    "negative": "[1737450000] SERVICE EVENT HANDLER: rd-chec",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_SERVICE_FLAPPING_ALERT": {
+    "positive": "[1737450000] SERVICE FLAPPING ALERT: rd-check-node;disk;STARTED;changing responses",
+    "negative": "[1737450000] SERVICE FLAPPING ALERT: rd-c",
+    "expected": {
+      "nagios_epoch": "1737450000"
+    }
+  },
+  "NAGIOS_SERVICE_NOTIFICATION": {
+    "positive": "[1427950229] SERVICE NOTIFICATION: nagiosadmin;varnish;Varnish Backend Connections;CRITICAL;notify-service-by-email;Current value: 337.0, warn threshold: 10.0, crit threshold: 20.0",
+    "negative": "[1427950229] SERVICE NOTIFICATION: nagiosadmin;varnish;Varnish Backend Connections;CRITICA",
+    "expected": {
+      "nagios_epoch": "1427950229"
+    }
+  },
+  "NAGIOS_TIMEPERIOD_TRANSITION": {
+    "positive": "[1427925600] TIMEPERIOD TRANSITION: 24X7;-1;1",
+    "negative": "[1427925600] TIMEPERIO",
+    "expected": {
+      "nagios_epoch": "1427925600"
+    }
+  },
+  "NETSCREENSESSIONLOG": {
+    "positive": "Jun  2 14:53:31 sample-host isg1000-A2: NetScreen device_id=0000011001000011 [Root]system-notification-00257(traffic): start_time=\"2015-11-11 10:02:10\" duration=0 policy_id=244 service=https proto=6 src zone=Untrust dst zone=Trust action=Permit sent=0 rcvd=0 src=74.168.138.252 dst=72.72.72.72 src_port=1732 dst_port=443 src-xlated ip=1.255.20.1 port=22041 dst-xlated ip=1.244.136.50 port=443 session_id=488451 reason=Creation",
+    "negative": "Jun  2 14:53:31 sample-host isg1000-A2: NetScreen device_id=0000011001000011 [Root]system-notification-00257(traffic): start_time=\"2015-11-11 10:02:10\" duration=0 policy_id=244 service=https proto=6 src zone=Untru",
+    "expected": {
+      "date": "Jun  2 14:53:31"
+    }
+  },
+  "RAILS3": {
+    "positive": "Started POST \"/api/v3/internal/allowed\" for 127.0.0.1 at 2015-08-05 11:37:01 +0200",
+    "negative": "Started POST \"/api/v3/internal/allowed\" f",
+    "expected": {
+      "verb": "POST"
+    }
+  },
+  "REDISLOG": {
+    "positive": "[4018] 14 Nov 07:01:22.119 * Background saving terminated with success",
+    "negative": "[4018] 14 Nov 07:01:22.",
+    "expected": {
+      "pid": "4018"
+    }
+  },
+  "REDISMONLOG": {
+    "positive": "1470637867.953466 [0 195.168.1.1:52500] \"info\"",
+    "negative": "1470637867.953466 [0 19",
+    "expected": {
+      "timestamp": "1470637867.953466"
+    }
+  },
+  "SFW2": {
+    "positive": "Jan 29 00:00:28 myth kernel: SFW2-INext-DROP-DEFLT IN=ppp0 OUT= MAC= SRC=24.64.208.134 DST=216.58.112.55 LEN=512 TOS=0x00 PREC=0x00 TTL=70 ID=55012 PROTO=UDP SPT=24128 DPT=1026 LEN=492",
+    "negative": "Jan 29 00:00:28 myth kernel: SFW2-INext-DROP-DEFLT IN=ppp0 OUT= MAC= SRC=24.64.208.134 DST=2",
+    "expected": {
+      "timestamp": "Jan 29 00:00:28"
+    }
+  },
+  "SQUID3": {
+    "positive": "1525344856.899  16867 10.170.72.111 TCP_TUNNEL/200 6256 CONNECT logs.ap-southeast-2.amazonaws.com:443 - HIER_DIRECT/53.140.206.134 -",
+    "negative": "1525344856.899  16867 10.170.72.111 TCP_TUNNEL/200 6256 CONNECT lo",
+    "expected": {
+      "timestamp": "1525344856.899"
+    }
+  },
+  "SYSLOG5424LINE": {
+    "positive": "<174>1 2016-11-14T09:49:23+01:00 10.23.16.6 named 2255 - -  info: client 10.23.56.93#63295 (i1.tmg.com): query: i1.tmg.com IN A + (10.23.4.13)",
+    "negative": "<174>1 2016-11-14T09:49:23+01:00 10.23.16.6 nam",
+    "expected": {
+      "syslog5424_pri": "174"
+    }
+  },
+  "SYSLOGLINE": {
+    "positive": "Mar 16 00:01:25 evita postfix/smtpd[1713]: connect from camomile.cloud9.net[168.100.1.3]",
+    "negative": "Mar 16 00:01:25 e",
+    "expected": {
+      "timestamp": "Mar 16 00:01:25"
+    }
+  },
+  "SYSLOGPAMSESSION": {
+    "positive": "Jul 14 13:36:03 precision pkexec: pam_unix(polkit-1:session): session opened for user root by (uid=1001)",
+    "negative": "Jul 14 13:36:03 precision pkexec: pam_unix(polkit-1:",
+    "expected": {
+      "timestamp": "Jul 14 13:36:03"
+    }
+  },
+  "TOMCATLOG": {
+    "positive": "2014-01-09 20:03:28,269 -0800 | ERROR | com.example.service.ExampleService - something compeletely unexpected happened...",
+    "negative": "2014-01-09 20:03:28,269 -0800 | ERROR | com.example.service.",
+    "expected": {
+      "timestamp": "2014-01-09 20:03:28,269 -0800"
+    }
+  }
+}

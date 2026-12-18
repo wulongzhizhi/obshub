@@ -1,0 +1,10 @@
+# 瘦身版依赖：已移除 casbin（权限交由夜莺 BusiGroup + 网关透传）
+kafka-python==2.2.15
+lz4==4.4.5
+regex==2025.11.3
+minio==7.2.18
+alibabacloud-oss-v2==1.4.1
+PyYAML==6.0.3
+PyMySQL==1.1.1
+cryptography==50.0.2
+sqlglot==28.0.0

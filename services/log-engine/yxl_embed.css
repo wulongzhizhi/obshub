@@ -1,0 +1,943 @@
+/* ============================================================================
+ * YXL Embedded Mode + Nightingale Native Dual-Theme Adaptation
+ * Automatically follows Nightingale Light (default) & Dark (.theme-dark)
+ * ============================================================================ */
+
+/* 1. Hide YXL's own sidebar and top header when embedded inside Nightingale */
+.shell > .side,
+.shell > .nav-shade,
+.shell > .workspace > .top {
+  display: none !important;
+}
+
+.shell {
+  display: block !important;
+  grid-template-columns: 1fr !important;
+}
+
+.shell > .workspace {
+  margin-left: 0 !important;
+  width: 100% !important;
+  min-height: 100vh !important;
+  background: var(--rd-bg) !important;
+}
+
+.shell > .workspace > .content {
+  padding-top: 14px !important;
+  background: var(--rd-bg) !important;
+}
+
+/* 2. Nightingale Built-in LIGHT Theme */
+html[data-n9e-theme="light"],
+html[data-n9e-theme="light"] body,
+html[data-n9e-theme="light"] body:has(.shell),
+html[data-n9e-theme="light"] .shell {
+  color-scheme: light !important;
+  --rd-bg: #f7f7f8 !important;
+  --rd-surface: #ffffff !important;
+  --rd-panel: #ffffff !important;
+  --rd-line: #e2e2e4 !important;
+  --rd-text: #181c25 !important;
+  --rd-ink: #0c1018 !important;
+  --rd-muted: #657386 !important;
+  --rd-accent: #6c53b1 !important;
+  --surface: #ffffff !important;
+  background: #f7f7f8 !important;
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] .lq-domain-bar,
+html[data-n9e-theme="light"] .lq-builder,
+html[data-n9e-theme="light"] .log-hist,
+html[data-n9e-theme="light"] .lq-toolbar,
+html[data-n9e-theme="light"] .lq-kql-wrap {
+  background: #ffffff !important;
+  border-color: #e2e2e4 !important;
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] .lq-kql-label,
+html[data-n9e-theme="light"] .lq-builder-head strong,
+html[data-n9e-theme="light"] .lq-controls label,
+html[data-n9e-theme="light"] .log-hist .log-hist-head {
+  color: #3f4856 !important;
+}
+
+html[data-n9e-theme="light"] .lq-line-tag {
+  background: #f4f4f6 !important;
+  color: #3f4856 !important;
+  border: 1px solid #d9d9d9 !important;
+  font-weight: 600;
+}
+
+html[data-n9e-theme="light"] .lq-chip {
+  background: #f9f9fb !important;
+  border: 1px solid #e2e2e4 !important;
+  border-radius: 6px !important;
+}
+
+html[data-n9e-theme="light"] .lq-chip-del {
+  color: #657386 !important;
+}
+html[data-n9e-theme="light"] .lq-chip-del:hover {
+  color: #dc2626 !important;
+  background: #fee2e2 !important;
+}
+
+html[data-n9e-theme="light"] body:has(.shell) :is(input, select, textarea, button, .button) {
+  background: #ffffff !important;
+  color: #181c25 !important;
+  border-color: #d9d9d9 !important;
+}
+
+html[data-n9e-theme="light"] body:has(.shell) :is(button, .button):hover {
+  background: #f4f4f6 !important;
+  border-color: #6c53b1 !important;
+  color: #6c53b1 !important;
+}
+
+html[data-n9e-theme="light"] body:has(.shell) :is(button.primary, .button.primary, .lq-actions button.primary, .lq-ranges button[aria-pressed="true"]) {
+  background: #6c53b1 !important;
+  border-color: #6c53b1 !important;
+  color: #ffffff !important;
+}
+
+html[data-n9e-theme="light"] body:has(.shell) :is(button.primary, .button.primary):hover {
+  background: #5b439c !important;
+  border-color: #5b439c !important;
+  color: #ffffff !important;
+}
+
+html[data-n9e-theme="light"] .shell .panel,
+html[data-n9e-theme="light"] .lq-kpi,
+html[data-n9e-theme="light"] .lq-results .log-facets,
+html[data-n9e-theme="light"] .lq-results .lq-result-panel,
+html[data-n9e-theme="light"] .op-tabs,
+html[data-n9e-theme="light"] body:has(.shell) dialog {
+  background: #ffffff !important;
+  border-color: #e2e2e4 !important;
+  color: #181c25 !important;
+  box-shadow: 0 1px 2px rgba(12, 16, 24, 0.04) !important;
+}
+
+html[data-n9e-theme="light"] .shell th {
+  background: #f4f4f6 !important;
+  color: #3f4856 !important;
+}
+
+html[data-n9e-theme="light"] .shell td,
+html[data-n9e-theme="light"] .shell th,
+html[data-n9e-theme="light"] .lq-result-head,
+html[data-n9e-theme="light"] .lq-scroll-status {
+  border-color: #e2e2e4 !important;
+}
+
+html[data-n9e-theme="light"] .shell .chart {
+  background: repeating-linear-gradient(to top, transparent 0, transparent 40px, #ececef 41px, #ececef 42px) !important;
+  border-color: #e2e2e4 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-values dt,
+html[data-n9e-theme="light"] .lq-scroll-status[data-state="loading"] .lq-scroll-text,
+html[data-n9e-theme="light"] body:has(.shell) a:not(.nav a) {
+  color: #6c53b1 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-values dd,
+html[data-n9e-theme="light"] .lq-kpi strong,
+html[data-n9e-theme="light"] .op-readout {
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] .lq-tag,
+html[data-n9e-theme="light"] .op-badge {
+  background: #f3eefc !important;
+  color: #5720b6 !important;
+  border-color: #ddd6fe !important;
+}
+
+html[data-n9e-theme="light"] .lq-domain-pill[aria-pressed="true"],
+html[data-n9e-theme="light"] .op-tabs button[aria-pressed="true"],
+html[data-n9e-theme="light"] .op-tabs a[aria-current] {
+  background: #f3eefc !important;
+  color: #5720b6 !important;
+  border-color: #6c53b1 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-item,
+html[data-n9e-theme="light"] .lq-row,
+html[data-n9e-theme="light"] .lq-field-row {
+  background: #ffffff !important;
+  border-color: #ececef !important;
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-item:hover,
+html[data-n9e-theme="light"] .lq-row:hover {
+  background: #f9f9fb !important;
+}
+
+html[data-n9e-theme="light"] .lq-msg,
+html[data-n9e-theme="light"] pre,
+html[data-n9e-theme="light"] code {
+  color: #181c25 !important;
+}
+
+/* 3. Nightingale Built-in DARK Theme (.theme-dark) */
+html[data-n9e-theme="dark"],
+html[data-n9e-theme="dark"] body,
+html[data-n9e-theme="dark"] body:has(.shell),
+html[data-n9e-theme="dark"] .shell {
+  color-scheme: dark !important;
+  --rd-bg: #0c0c0e !important;
+  --rd-surface: #161618 !important;
+  --rd-panel: #1b1b1d !important;
+  --rd-line: #2c2c30 !important;
+  --rd-text: #f2f2f2 !important;
+  --rd-ink: #f2f2f2 !important;
+  --rd-muted: #9ca3af !important;
+  --rd-accent: #9470ff !important;
+  --surface: #161618 !important;
+  background: #0c0c0e !important;
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] .lq-domain-bar,
+html[data-n9e-theme="dark"] .lq-builder,
+html[data-n9e-theme="dark"] .log-hist,
+html[data-n9e-theme="dark"] .lq-toolbar,
+html[data-n9e-theme="dark"] .lq-kql-wrap {
+  background: #161618 !important;
+  border-color: #2c2c30 !important;
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) :is(input, select, textarea, button, .button) {
+  background: #252528 !important;
+  color: #f2f2f2 !important;
+  border-color: #36363a !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) :is(button, .button):hover {
+  background: #2e2e32 !important;
+  border-color: #9470ff !important;
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) :is(button.primary, .button.primary, .lq-actions button.primary, .lq-ranges button[aria-pressed="true"]) {
+  background: #9470ff !important;
+  border-color: #9470ff !important;
+  color: #ffffff !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) :is(button.primary, .button.primary):hover {
+  background: #a587ff !important;
+  border-color: #a587ff !important;
+}
+
+html[data-n9e-theme="dark"] .shell .panel,
+html[data-n9e-theme="dark"] .lq-kpi,
+html[data-n9e-theme="dark"] .lq-results .log-facets,
+html[data-n9e-theme="dark"] .lq-results .lq-result-panel,
+html[data-n9e-theme="dark"] .op-tabs,
+html[data-n9e-theme="dark"] body:has(.shell) dialog {
+  background: #161618 !important;
+  border-color: #2c2c30 !important;
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] .shell th {
+  background: #1b1b1d !important;
+  color: #c9cdd4 !important;
+}
+
+html[data-n9e-theme="dark"] .shell .chart {
+  background: repeating-linear-gradient(to top, transparent 0, transparent 40px, #252528 41px, #252528 42px) !important;
+  border-color: #2c2c30 !important;
+}
+
+html[data-n9e-theme="dark"] .lq-tag,
+html[data-n9e-theme="dark"] .op-badge {
+  background: rgba(148, 112, 255, 0.14) !important;
+  color: #c4b5fd !important;
+  border-color: rgba(148, 112, 255, 0.35) !important;
+}
+
+html[data-n9e-theme="dark"] .lq-line-tag {
+  background: #252528 !important;
+  color: #e5e7eb !important;
+  border: 1px solid #36363a !important;
+}
+
+html[data-n9e-theme="dark"] .lq-chip {
+  background: #1b1b1d !important;
+  border: 1px solid #2c2c30 !important;
+  border-radius: 6px !important;
+}
+
+/* ============================================================================
+ * 4. Micro-UI Polish: Unified Chip Group, Keyword Box, Light/Dark Dropdown, Responsive Top Bar
+ * ============================================================================ */
+
+/* 4.1 Responsive top filter bar (prevent right-side clipping on 1280~1440px screens) */
+.lq-controls {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 10px 12px !important;
+  align-items: flex-end !important;
+}
+.lq-controls > .field {
+  flex: 1 1 170px !important;
+  min-width: 140px !important;
+}
+.lq-controls > .lq-range-field {
+  flex: 0 0 auto !important;
+}
+.lq-kql-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  align-items: center !important;
+}
+.lq-kql-row > .lq-line-box {
+  flex: 1 1 280px !important;
+}
+.lq-kql-row > .lq-actions {
+  flex: 0 0 auto !important;
+  display: flex !important;
+  gap: 6px !important;
+}
+
+/* 4.2 Unified Label Chip Group (remove inner borders/radii, single outer focus ring) */
+html[data-n9e-theme] body:has(.shell) .lq-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  border-radius: 6px !important;
+  overflow: visible !important;
+  transition: border-color 0.15s, box-shadow 0.15s !important;
+}
+html[data-n9e-theme] body:has(.shell) .lq-chip :is(select, input, button) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  height: 30px !important;
+  min-height: 30px !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip {
+  background: #ffffff !important;
+  border: 1px solid #d9d9d9 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip:focus-within {
+  border-color: #6c53b1 !important;
+  box-shadow: 0 0 0 2px rgba(108, 83, 177, 0.15) !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip .lq-key {
+  background: #f7f7f8 !important;
+  color: #5720b6 !important;
+  border-right: 1px solid #e2e2e4 !important;
+  border-radius: 5px 0 0 5px !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip .lq-op {
+  background: #f7f7f8 !important;
+  color: #657386 !important;
+  border-right: 1px solid #e2e2e4 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip .lq-val {
+  background: #ffffff !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip .lq-rm {
+  background: transparent !important;
+  color: #8c95a3 !important;
+  border-left: 1px solid #e2e2e4 !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-chip .lq-rm:hover {
+  background: #fee2e2 !important;
+  color: #dc2626 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-add {
+  background: #ffffff !important;
+  border: 1px dashed #c4b5fd !important;
+  color: #6c53b1 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-add:hover {
+  background: #f3eefc !important;
+  border-color: #6c53b1 !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip {
+  background: #1b1b1d !important;
+  border: 1px solid #36363a !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip:focus-within {
+  border-color: #9470ff !important;
+  box-shadow: 0 0 0 2px rgba(148, 112, 255, 0.2) !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip .lq-key {
+  background: #252528 !important;
+  color: #c4b5fd !important;
+  border-right: 1px solid #36363a !important;
+  border-radius: 5px 0 0 5px !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip .lq-op {
+  background: #252528 !important;
+  color: #9ca3af !important;
+  border-right: 1px solid #36363a !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip .lq-val {
+  background: #1b1b1d !important;
+  color: #f2f2f2 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-chip .lq-rm {
+  background: transparent !important;
+  color: #9ca3af !important;
+  border-left: 1px solid #36363a !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+
+/* 4.3 Unified Keyword Box (zero black corner gaps, zero double borders) */
+html[data-n9e-theme="light"] body:has(.shell) .lq-line-box {
+  background: #ffffff !important;
+  border: 1px solid #d9d9d9 !important;
+  border-radius: 6px !important;
+  overflow: hidden !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-line-box:focus-within {
+  border-color: #6c53b1 !important;
+  box-shadow: 0 0 0 2px rgba(108, 83, 177, 0.15) !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-line-box .lq-line-tag {
+  background: #f4f4f6 !important;
+  color: #3f4856 !important;
+  border: 0 !important;
+  border-right: 1px solid #e2e2e4 !important;
+  border-radius: 0 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-line-box input {
+  background: #ffffff !important;
+  color: #181c25 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+html[data-n9e-theme="dark"] body:has(.shell) .lq-line-box {
+  background: #1b1b1d !important;
+  border: 1px solid #36363a !important;
+  border-radius: 6px !important;
+  overflow: hidden !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-line-box:focus-within {
+  border-color: #9470ff !important;
+  box-shadow: 0 0 0 2px rgba(148, 112, 255, 0.2) !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-line-box .lq-line-tag {
+  background: #252528 !important;
+  color: #c9cdd4 !important;
+  border: 0 !important;
+  border-right: 1px solid #36363a !important;
+  border-radius: 0 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-line-box input {
+  background: #1b1b1d !important;
+  color: #f2f2f2 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+/* 4.4 Label Candidate Dropdown (.lq-menu) Light & Dark Adaptation */
+html[data-n9e-theme="light"] .lq-menu {
+  background: #ffffff !important;
+  border: 1px solid #e2e2e4 !important;
+  box-shadow: 0 8px 24px rgba(12, 16, 24, 0.12) !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] .lq-opt {
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] .lq-opt:hover,
+html[data-n9e-theme="light"] .lq-opt.selected {
+  background: #f3eefc !important;
+  border-left-color: #6c53b1 !important;
+  color: #5720b6 !important;
+}
+html[data-n9e-theme="light"] .lq-cnt {
+  background: #f4f4f6 !important;
+  color: #657386 !important;
+}
+html[data-n9e-theme="light"] .lq-empty {
+  color: #657386 !important;
+}
+
+html[data-n9e-theme="dark"] .lq-menu {
+  background: #1b1b1d !important;
+  border: 1px solid #36363a !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55) !important;
+  color: #f2f2f2 !important;
+}
+html[data-n9e-theme="dark"] .lq-opt:hover,
+html[data-n9e-theme="dark"] .lq-opt.selected {
+  background: rgba(148, 112, 255, 0.18) !important;
+  border-left-color: #9470ff !important;
+}
+html[data-n9e-theme="dark"] .lq-cnt {
+  background: #252528 !important;
+  color: #9ca3af !important;
+}
+
+/* ============================================================================
+ * 5. Unified 3-in-1 Time Range Picker (Option B: Nightingale / Grafana style)
+ * ============================================================================ */
+.lq-time-field {
+  flex: 0 0 auto !important;
+  min-width: 220px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lq-time-field > .lq-field-head {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--rd-muted);
+}
+.lq-time-picker {
+  position: relative;
+}
+.lq-time-trigger {
+  width: 100%;
+  min-width: 220px;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 12px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  border-radius: 6px !important;
+  font-weight: 500 !important;
+}
+.lq-time-ico {
+  font-size: 13px;
+  opacity: 0.85;
+}
+.lq-time-text {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lq-time-caret {
+  font-size: 11px;
+  opacity: 0.65;
+}
+.lq-time-popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 80;
+  width: 470px;
+  max-width: calc(100vw - 40px);
+  border-radius: 8px;
+  padding: 14px;
+  grid-template-columns: 155px 1fr;
+  gap: 14px;
+}
+.lq-time-popover.open {
+  display: grid;
+}
+.lq-time-col-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--rd-muted);
+}
+.lq-time-quick {
+  border-right: 1px solid var(--rd-line);
+  padding-right: 12px;
+}
+.lq-time-quick .lq-ranges {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+}
+.lq-time-quick .lq-ranges button {
+  width: 100% !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+  padding: 6px 10px !important;
+  height: auto !important;
+  min-height: 30px !important;
+  border: 1px solid transparent !important;
+  border-radius: 6px !important;
+  font-size: 12.5px !important;
+}
+.lq-time-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lq-time-custom label.field {
+  margin: 0 !important;
+}
+.lq-time-custom-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+/* Light theme popover */
+html[data-n9e-theme="light"] .lq-time-popover {
+  background: #ffffff !important;
+  border: 1px solid #e2e2e4 !important;
+  box-shadow: 0 10px 28px rgba(12, 16, 24, 0.14) !important;
+}
+html[data-n9e-theme="light"] .lq-time-quick .lq-ranges button {
+  background: transparent !important;
+  color: #3f4856 !important;
+}
+html[data-n9e-theme="light"] .lq-time-quick .lq-ranges button:hover {
+  background: #f4f4f6 !important;
+  color: #181c25 !important;
+  border-color: transparent !important;
+}
+html[data-n9e-theme="light"] .lq-time-quick .lq-ranges button.is-active,
+html[data-n9e-theme="light"] .lq-time-quick .lq-ranges button[aria-pressed="true"] {
+  background: #f3eefc !important;
+  color: #5720b6 !important;
+  border-color: #ddd6fe !important;
+  font-weight: 600 !important;
+}
+
+/* Dark theme popover */
+html[data-n9e-theme="dark"] .lq-time-popover {
+  background: #1b1b1d !important;
+  border: 1px solid #36363a !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+html[data-n9e-theme="dark"] .lq-time-quick .lq-ranges button {
+  background: transparent !important;
+  color: #c9cdd4 !important;
+}
+html[data-n9e-theme="dark"] .lq-time-quick .lq-ranges button:hover {
+  background: #252528 !important;
+  color: #f2f2f2 !important;
+  border-color: transparent !important;
+}
+html[data-n9e-theme="dark"] .lq-time-quick .lq-ranges button.is-active,
+html[data-n9e-theme="dark"] .lq-time-quick .lq-ranges button[aria-pressed="true"] {
+  background: rgba(148, 112, 255, 0.18) !important;
+  color: #c4b5fd !important;
+  border-color: rgba(148, 112, 255, 0.4) !important;
+  font-weight: 600 !important;
+}
+
+/* ============================================================================
+ * 6. 3-Column Scrollable Time Wheel Picker inside Custom Time Popover
+ * ============================================================================ */
+.lq-time-popover {
+  width: 540px !important;
+  grid-template-columns: 145px 1fr !important;
+}
+.lq-slot-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.lq-slot-btn {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 2px !important;
+  padding: 6px 10px !important;
+  height: auto !important;
+  border-radius: 6px !important;
+  text-align: left !important;
+}
+.lq-slot-btn small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--rd-muted);
+}
+.lq-slot-btn strong {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+html[data-n9e-theme="light"] .lq-slot-btn.is-active {
+  border-color: #6c53b1 !important;
+  background: #f3eefc !important;
+  box-shadow: 0 0 0 2px rgba(108, 83, 177, 0.14) !important;
+}
+html[data-n9e-theme="light"] .lq-slot-btn.is-active strong {
+  color: #5720b6 !important;
+}
+html[data-n9e-theme="dark"] .lq-slot-btn.is-active {
+  border-color: #9470ff !important;
+  background: rgba(148, 112, 255, 0.16) !important;
+}
+.lq-date-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.lq-date-input {
+  flex: 1;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px !important;
+}
+.lq-now-btn {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 12px !important;
+  font-size: 12px !important;
+}
+.lq-wheel-wrap {
+  border: 1px solid var(--rd-line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.lq-wheel-head {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--rd-line);
+  color: var(--rd-muted);
+}
+html[data-n9e-theme="light"] .lq-wheel-head { background: #f4f4f6; }
+html[data-n9e-theme="dark"] .lq-wheel-head { background: #252528; }
+
+.lq-wheel-cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 156px;
+}
+.lq-wheel-col {
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-right: 1px solid var(--rd-line);
+  scrollbar-width: thin;
+}
+.lq-wheel-col:last-child {
+  border-right: 0;
+}
+.lq-wheel-item {
+  width: 100% !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  font-size: 12.5px !important;
+  justify-content: center !important;
+  text-align: center !important;
+}
+html[data-n9e-theme="light"] .lq-wheel-item:hover {
+  background: #f4f4f6 !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] .lq-wheel-item.is-selected {
+  background: #6c53b1 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+html[data-n9e-theme="dark"] .lq-wheel-item:hover {
+  background: #252528 !important;
+  color: #f2f2f2 !important;
+}
+html[data-n9e-theme="dark"] .lq-wheel-item.is-selected {
+  background: #9470ff !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+/* ============================================================================
+ * 7. Compact 2-Row Search Toolbar & 1-Line Summary Strip (De-bloated Layout)
+ * ============================================================================ */
+.lq-category-panel {
+  padding: 6px 12px !important;
+  margin-bottom: 8px !important;
+}
+.lq-compact-builder {
+  padding: 10px 12px !important;
+  gap: 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+.lq-compact-row1 {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.lq-compact-select {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 26px 0 10px !important;
+  font-size: 12.5px !important;
+  border-radius: 6px !important;
+}
+.lq-store-select {
+  width: 195px !important;
+  flex: 0 0 195px !important;
+}
+.lq-level-select {
+  width: 112px !important;
+  flex: 0 0 112px !important;
+}
+.lq-compact-row1 .lq-chips {
+  flex: 1 1 260px !important;
+}
+.lq-ghost-btn {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  margin-left: auto !important;
+}
+.lq-compact-row2 {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.lq-compact-row2 > .lq-line-box {
+  flex: 1 1 auto !important;
+  height: 34px !important;
+}
+.lq-compact-row2 .lq-time-trigger {
+  min-width: 165px !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  font-size: 12.5px !important;
+}
+.lq-compact-row2 > button.primary {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 18px !important;
+  flex: 0 0 auto !important;
+}
+
+/* More dropdown */
+.lq-more-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+.lq-more-trigger {
+  list-style: none;
+  cursor: pointer;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid var(--rd-line);
+  background: var(--rd-surface);
+  color: var(--rd-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  user-select: none;
+}
+.lq-more-trigger::-webkit-details-marker { display: none; }
+.lq-more-trigger:hover {
+  border-color: var(--rd-accent);
+  color: var(--rd-accent);
+}
+.lq-more-list {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 75;
+  min-width: 128px;
+  padding: 5px;
+  border-radius: 7px;
+  border: 1px solid var(--rd-line);
+  background: var(--rd-surface);
+  box-shadow: 0 8px 24px rgba(12, 16, 24, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.lq-more-list button {
+  width: 100% !important;
+  border: 0 !important;
+  background: transparent !important;
+  text-align: left !important;
+  justify-content: flex-start !important;
+  padding: 6px 10px !important;
+  height: auto !important;
+  font-size: 12.5px !important;
+  border-radius: 5px !important;
+}
+html[data-n9e-theme="light"] .lq-more-list button:hover {
+  background: #f3eefc !important;
+  color: #5720b6 !important;
+}
+html[data-n9e-theme="dark"] .lq-more-list button:hover {
+  background: rgba(148, 112, 255, 0.18) !important;
+  color: #c4b5fd !important;
+}
+
+/* Compress 4 oversized KPI cards into 1 compact summary strip */
+.lq-kpis {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 0 !important;
+  padding: 6px 14px !important;
+  margin: 8px 0 !important;
+  border: 1px solid var(--rd-line) !important;
+  border-radius: 7px !important;
+  background: var(--rd-surface) !important;
+}
+.lq-kpi {
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: baseline !important;
+  gap: 6px !important;
+  padding: 2px 16px 2px 0 !important;
+  margin-right: 16px !important;
+  border: 0 !important;
+  border-right: 1px solid var(--rd-line) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.lq-kpi:last-child {
+  border-right: 0 !important;
+  margin-right: 0 !important;
+}
+.lq-kpi span {
+  font-size: 12px !important;
+}
+.lq-kpi strong {
+  font-size: 14px !important;
+  font-weight: 700 !important;
+}
+.lq-kpi small {
+  font-size: 11.5px !important;
+}
+.lq-results .log-hist {
+  padding: 8px 12px !important;
+  margin-bottom: 8px !important;
+}
+.lq-results .log-hist .chart {
+  height: 74px !important;
+}

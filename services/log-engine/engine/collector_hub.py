@@ -1,0 +1,703 @@
+"""YXL Vector（日志面）与 Categraf（指标面）统一可视化采集控制面模块。
+
+功能概述（yxl-0.017-ha-rc.1）：
+  1. 节点心跳与自动发现：目标服务器运行轻量同步器（tools/yxl_collector_sync.py）并携带
+     接入 Token 上报心跳后，自动出现在 YXL 节点列表与「目标主机」下拉框中。
+  2. Vector 可视化采集任务管理：按主机（或 * 全部节点）+ 目标日志库配置宿主机文件 Glob
+     与 Docker 容器前缀；后端自动渲染低 CPU 最佳实践 vector.toml（device_and_inode、
+     10s 目录扫描冷却、contains() 轻量级别提取、批量 gzip 与磁盘缓冲）。
+  3. Categraf 指标插件可视化配置：按主机（或 *）勾选 cpu/mem/disk/net/docker/mysql/redis
+     等插件及采集间隔、VictoriaMetrics 上报地址，自动渲染标准 TOML 配置包。
+  4. 安全边界：
+     - 节点同步接口（/rd/collectors/heartbeat、/rd/collectors/sync）使用独立接入 Token
+       （SHA-256 哈希存储）鉴权；
+     - 页面预览接口始终对 X-YXL-Key 脱敏为 "••••••••"，仅向已认证节点下发真实密钥。
+"""
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+import logdata
+
+# ---------------------------------------------------------------------------
+# 数据库表结构（兼容 SQLite 与 MySQL）
+# ---------------------------------------------------------------------------
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS collector_tokens(
+ id INTEGER PRIMARY KEY,
+ name TEXT UNIQUE NOT NULL,
+ token_hash TEXT NOT NULL,
+ token_prefix TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1,
+ created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collector_nodes(
+ id INTEGER PRIMARY KEY,
+ host TEXT UNIQUE NOT NULL,
+ ip TEXT NOT NULL DEFAULT '',
+ host_group TEXT NOT NULL DEFAULT 'default',
+ vector_status TEXT NOT NULL DEFAULT 'unknown',
+ vector_version TEXT NOT NULL DEFAULT '',
+ vector_rev INTEGER NOT NULL DEFAULT 0,
+ vector_error TEXT NOT NULL DEFAULT '',
+ categraf_status TEXT NOT NULL DEFAULT 'unknown',
+ categraf_version TEXT NOT NULL DEFAULT '',
+ categraf_rev INTEGER NOT NULL DEFAULT 0,
+ categraf_error TEXT NOT NULL DEFAULT '',
+ last_seen INTEGER NOT NULL DEFAULT 0,
+ meta_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS collector_vector_tasks(
+ id INTEGER PRIMARY KEY,
+ name TEXT UNIQUE NOT NULL,
+ host TEXT NOT NULL,
+ store_id INTEGER NOT NULL,
+ source_kind TEXT NOT NULL DEFAULT 'file',
+ include_json TEXT NOT NULL DEFAULT '[]',
+ exclude_json TEXT NOT NULL DEFAULT '[]',
+ containers_json TEXT NOT NULL DEFAULT '[]',
+ enabled INTEGER NOT NULL DEFAULT 1,
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS collector_categraf_configs(
+ id INTEGER PRIMARY KEY,
+ name TEXT UNIQUE NOT NULL,
+ host TEXT NOT NULL,
+ plugins_json TEXT NOT NULL DEFAULT '["cpu","mem","disk","diskio","net","system","processes"]',
+ interval_sec INTEGER NOT NULL DEFAULT 15,
+ remote_write_url TEXT NOT NULL DEFAULT '',
+ extra_toml TEXT NOT NULL DEFAULT '',
+ enabled INTEGER NOT NULL DEFAULT 1,
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS collector_store_keys(
+ store_id INTEGER PRIMARY KEY,
+ api_key TEXT NOT NULL,
+ updated_at INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+# 节点心跳超时判定阈值（秒）
+NODE_ONLINE_TTL = 90
+
+# 默认低 CPU 文件排除规则（防止自采循环、指纹冲突与零碎任务日志刷爆 CPU）
+DEFAULT_VECTOR_EXCLUDES = [
+    "**/*.gz",
+    "**/*.bak",
+    "**/rtc-sdk/**",
+    "**/agora-rtc-sdk*.log",
+    "**/agoraapi.log",
+    "**/xxl-job/**",
+    "**/releases/**",
+    "**/current/**",
+    "**/sys-console.log",
+    "**/build_history.log",
+]
+
+# Categraf 可视化支持的常用指标插件清单
+CATEGRAF_PLUGINS = (
+    "cpu",
+    "mem",
+    "disk",
+    "diskio",
+    "net",
+    "system",
+    "processes",
+    "linux_sysctl_fs",
+    "docker",
+    "mysql",
+    "redis",
+    "nginx",
+    "kafka",
+    "elasticsearch",
+)
+
+HOST_RE = re.compile(r"^(\*|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")
+
+
+def _now():
+    return int(time.time())
+
+
+def _hash_token(raw):
+    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()
+
+
+def _toml_str(val):
+    """安全转义为 TOML 双引号字符串。"""
+    return json.dumps(str(val), ensure_ascii=False)
+
+
+def _toml_list(items):
+    return "[" + ", ".join(_toml_str(x) for x in items) + "]"
+
+
+def _clean_host(val, allow_wildcard=True):
+    s = str(val or "").strip()
+    if not s or (s == "*" and not allow_wildcard) or not HOST_RE.fullmatch(s):
+        logdata.fail("主机名格式无效（允许字母、数字、点、横线或 *）")
+    return s
+
+
+def _clean_str_list(val, label, max_items=64):
+    if val is None or val == "":
+        return []
+    if isinstance(val, str):
+        items = [line.strip() for line in re.split(r"[\r\n,]+", val) if line.strip()]
+    elif isinstance(val, list):
+        items = [str(x).strip() for x in val if str(x).strip()]
+    else:
+        logdata.fail(f"{label} 须为字符串数组或换行分隔文本")
+    if len(items) > max_items:
+        logdata.fail(f"{label} 最多支持 {max_items} 项")
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Token 鉴权与管理
+# ---------------------------------------------------------------------------
+def authenticate_node_token(db, headers):
+    """校验节点同步器携带的 Bearer / X-YXL-Collector-Token。"""
+    raw = (headers.get("X-YXL-Collector-Token") or "").strip()
+    if not raw:
+        auth = (headers.get("Authorization") or "").strip()
+        if auth.lower().startswith("bearer "):
+            raw = auth[7:].strip()
+    if not raw or len(raw) > 256:
+        return None
+    digest = _hash_token(raw)
+    row = db.execute(
+        "SELECT id, name, token_prefix FROM collector_tokens WHERE token_hash=? AND enabled=1",
+        (digest,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def create_token(db, actor, body):
+    logdata.require_admin(actor)
+    name = logdata.text_field(body.get("name"), "令牌名称", 64).strip()
+    raw = "yxlc_" + secrets.token_urlsafe(32)
+    digest = _hash_token(raw)
+    prefix = raw[:12] + "..."
+    db.execute(
+        "INSERT INTO collector_tokens(name, token_hash, token_prefix, enabled, created_at) VALUES(?,?,?,1,?)",
+        (name, digest, prefix, _now()),
+    )
+    row = db.execute("SELECT id, name, token_prefix, enabled, created_at FROM collector_tokens WHERE name=?", (name,)).fetchone()
+    return {**dict(row), "token": raw}
+
+
+def delete_token(db, actor, token_id):
+    logdata.require_admin(actor)
+    tid = logdata.integer(token_id, "令牌编号", 1)
+    db.execute("DELETE FROM collector_tokens WHERE id=?", (tid,))
+    return {"deleted": tid}
+
+
+# ---------------------------------------------------------------------------
+# 节点心跳上报与列表
+# ---------------------------------------------------------------------------
+def record_heartbeat(db, body):
+    host = _clean_host(body.get("host"), allow_wildcard=False)
+    ip = str(body.get("ip") or "")[:64]
+    group = str(body.get("host_group") or "default")[:64]
+    v_status = str(body.get("vector_status") or "unknown")[:32]
+    v_ver = str(body.get("vector_version") or "")[:64]
+    v_rev = logdata.integer(body.get("vector_rev", 0), "vector_rev", 0, 10**12)
+    v_err = str(body.get("vector_error") or "")[:512]
+    c_status = str(body.get("categraf_status") or "unknown")[:32]
+    c_ver = str(body.get("categraf_version") or "")[:64]
+    c_rev = logdata.integer(body.get("categraf_rev", 0), "categraf_rev", 0, 10**12)
+    c_err = str(body.get("categraf_error") or "")[:512]
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+    now_ts = _now()
+    db.execute(
+        """INSERT INTO collector_nodes(
+            host, ip, host_group, vector_status, vector_version, vector_rev, vector_error,
+            categraf_status, categraf_version, categraf_rev, categraf_error, last_seen, meta_json
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(host) DO UPDATE SET
+            ip=excluded.ip, host_group=excluded.host_group,
+            vector_status=excluded.vector_status, vector_version=excluded.vector_version,
+            vector_rev=excluded.vector_rev, vector_error=excluded.vector_error,
+            categraf_status=excluded.categraf_status, categraf_version=excluded.categraf_version,
+            categraf_rev=excluded.categraf_rev, categraf_error=excluded.categraf_error,
+            last_seen=excluded.last_seen, meta_json=excluded.meta_json""",
+        (host, ip, group, v_status, v_ver, v_rev, v_err,
+         c_status, c_ver, c_rev, c_err, now_ts, json.dumps(meta, ensure_ascii=False)),
+    )
+    return {"ok": True, "host": host, "server_time": now_ts}
+
+
+def list_nodes(db):
+    now_ts = _now()
+    out = []
+    for r in db.execute("SELECT * FROM collector_nodes ORDER BY host"):
+        item = dict(r)
+        item["online"] = bool(item["last_seen"] and (now_ts - item["last_seen"]) <= NODE_ONLINE_TTL)
+        try:
+            item["meta"] = json.loads(item.pop("meta_json") or "{}")
+        except Exception:
+            item["meta"] = {}
+        out.append(item)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 目标库写入密钥绑定（用于 Vector 配置安全下发，UI 预览自动脱敏）
+# ---------------------------------------------------------------------------
+def bind_store_key(db, actor, store_id, api_key):
+    logdata.require_admin(actor)
+    sid = logdata.visible_store(db, actor, store_id)["id"]
+    key = logdata.text_field(api_key, "日志库写入密钥", 256).strip()
+    db.execute(
+        "INSERT INTO collector_store_keys(store_id, api_key, updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(store_id) DO UPDATE SET api_key=excluded.api_key, updated_at=excluded.updated_at",
+        (sid, key, _now()),
+    )
+    return {"store_id": sid, "bound": True}
+
+
+def _store_key_map(db):
+    return {r[0]: r[1] for r in db.execute("SELECT store_id, api_key FROM collector_store_keys")}
+
+
+# ---------------------------------------------------------------------------
+# Vector 可视化采集任务 CRUD 与低 CPU 配置渲染器
+# ---------------------------------------------------------------------------
+def save_vector_task(db, actor, body):
+    logdata.require_admin(actor)
+    task_id = body.get("id")
+    name = logdata.text_field(body.get("name"), "任务名称", 96).strip()
+    host = _clean_host(body.get("host"), allow_wildcard=True)
+    sid = logdata.visible_store(db, actor, body.get("store_id"))["id"]
+    kind = str(body.get("source_kind") or "file").strip()
+    if kind not in ("file", "docker", "both"):
+        logdata.fail("source_kind 须为 file、docker 或 both")
+    includes = _clean_str_list(body.get("include"), "采集路径 include")
+    excludes = _clean_str_list(body.get("exclude"), "排除路径 exclude")
+    containers = _clean_str_list(body.get("containers"), "Docker 容器前缀")
+    if kind in ("file", "both") and not includes:
+        logdata.fail("文件采集模式下至少填写一条 include 路径")
+    if kind in ("docker", "both") and not containers:
+        logdata.fail("Docker 采集模式下至少填写一个容器名前缀")
+    if kind in ("file", "both") and not excludes and body.get("exclude") is None:
+        excludes = list(DEFAULT_VECTOR_EXCLUDES)
+    enabled = 1 if body.get("enabled", True) else 0
+    now_ts = _now()
+
+    # 若表单顺带提供了该库的写入密钥，则同步登记到托管密钥表
+    if body.get("api_key"):
+        bind_store_key(db, actor, sid, body["api_key"])
+
+    if task_id not in (None, ""):
+        tid = logdata.integer(task_id, "任务编号", 1)
+        prev = db.execute("SELECT revision FROM collector_vector_tasks WHERE id=?", (tid,)).fetchone()
+        if not prev:
+            logdata.fail("Vector 采集任务不存在", 404)
+        rev = int(prev[0]) + 1
+        db.execute(
+            """UPDATE collector_vector_tasks
+               SET name=?, host=?, store_id=?, source_kind=?, include_json=?, exclude_json=?,
+                   containers_json=?, enabled=?, revision=?, updated_at=?
+               WHERE id=?""",
+            (name, host, sid, kind, json.dumps(includes), json.dumps(excludes),
+             json.dumps(containers), enabled, rev, now_ts, tid),
+        )
+        return {"id": tid, "name": name, "revision": rev}
+
+    cur = db.execute(
+        """INSERT INTO collector_vector_tasks(
+            name, host, store_id, source_kind, include_json, exclude_json,
+            containers_json, enabled, revision, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,1,?)""",
+        (name, host, sid, kind, json.dumps(includes), json.dumps(excludes),
+         json.dumps(containers), enabled, now_ts),
+    )
+    return {"id": cur.lastrowid, "name": name, "revision": 1}
+
+
+def delete_vector_task(db, actor, task_id):
+    logdata.require_admin(actor)
+    tid = logdata.integer(task_id, "任务编号", 1)
+    db.execute("DELETE FROM collector_vector_tasks WHERE id=?", (tid,))
+    return {"deleted": tid}
+
+
+def list_vector_tasks(db):
+    stores = {r[0]: r[1] for r in db.execute("SELECT id, name FROM rdlog_stores")}
+    keys = set(_store_key_map(db))
+    out = []
+    for r in db.execute("SELECT * FROM collector_vector_tasks ORDER BY id"):
+        item = dict(r)
+        item["store_name"] = stores.get(item["store_id"], f"#{item['store_id']}")
+        item["key_bound"] = item["store_id"] in keys
+        item["include"] = json.loads(item.pop("include_json") or "[]")
+        item["exclude"] = json.loads(item.pop("exclude_json") or "[]")
+        item["containers"] = json.loads(item.pop("containers_json") or "[]")
+        item["enabled"] = bool(item["enabled"])
+        out.append(item)
+    return out
+
+
+def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=None, mask_secrets=True):
+    """为指定主机渲染生产级低 CPU vector.toml 及确定性配置版本号。"""
+    host = _clean_host(host, allow_wildcard=False)
+    uri = ingest_uri or os.environ.get("YXL_COLLECTOR_INGEST_URI", "http://127.0.0.1:19881/rd/ingest")
+    v_api = str(api_addr or "127.0.0.1:8686").strip()
+    v_prom = str(prom_addr or "127.0.0.1:9598").strip()
+    keys = _store_key_map(db)
+    tasks = [
+        t for t in list_vector_tasks(db)
+        if t["enabled"] and (t["host"] == host or t["host"] == "*")
+    ]
+
+    lines = [
+        f"# 由 YXL 可视化采集中心自动生成 — host={host} (请勿手工编辑，修改将在下次同步被覆盖)",
+        'data_dir = "/data/software/yxl/vector-data"',
+        "",
+        "[api]",
+        "enabled = true",
+        f'address = {_toml_str(v_api)}',
+        "",
+        "[sources.internal_metrics]",
+        'type = "internal_metrics"',
+        "scrape_interval_secs = 30",
+        "",
+        "[sinks.prometheus]",
+        'type = "prometheus_exporter"',
+        'inputs = ["internal_metrics"]',
+        f'address = {_toml_str(v_prom)}',
+        "",
+    ]
+
+    sink_inputs_by_store = {}
+    for t in tasks:
+        tid = t["id"]
+        sid = t["store_id"]
+        sink_inputs = sink_inputs_by_store.setdefault(sid, [])
+
+        if t["source_kind"] in ("file", "both") and t["include"]:
+            src_id = f"task_{tid}_files"
+            prep_id = f"prep_{tid}_files"
+            lines.extend([
+                f"# 任务 #{tid}: {t['name']}（文件采集 -> store_id={sid} {t['store_name']}）",
+                f"[sources.{src_id}]",
+                'type = "file"',
+                f"include = {_toml_list(t['include'])}",
+                f"exclude = {_toml_list(t['exclude'])}",
+                'read_from = "end"',
+                "ignore_older_secs = 86400",
+                "glob_minimum_cooldown_ms = 10000",
+                # 优化（yxl-0.020-ha-rc.1）：放宽单行读取上限至 256KB/512KB，避免长 JSON 报文与堆栈被静默丢弃
+                "max_line_bytes = 262144",
+                "max_read_bytes = 524288",
+                'fingerprint.strategy = "device_and_inode"',
+                'data_dir = "/data/software/yxl/vector-data"',
+                "",
+                f"[transforms.{prep_id}]",
+                'type = "remap"',
+                f'inputs = ["{src_id}"]',
+                "source = '''",
+                'src = string!(.file)',
+                'parts = split(src, "/")',
+                'svc = if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
+                'raw = truncate(string!(.message), 16000)',
+                'lvl = if contains(raw, "ERROR") || contains(raw, "Exception") || contains(raw, "Traceback") {',
+                '  "ERROR"',
+                '} else if contains(raw, "WARN") {',
+                '  "WARN"',
+                '} else if contains(raw, "FATAL") || contains(raw, "PANIC") {',
+                '  "FATAL"',
+                '} else {',
+                '  "INFO"',
+                '}',
+                'ts_val = format_timestamp!(.timestamp, "%+")',
+                '. = {',
+                '  "message": raw,',
+                '  "ts": ts_val,',
+                '  "level": lvl,',
+                '  "fields": {',
+                '    "service": svc,',
+                '    "service_name": svc,',
+                f'    "host": {_toml_str(host)},',
+                f'    "server_name": {_toml_str(host)},',
+                '    "source_type": "file",',
+                '    "source_path": src',
+                '  }',
+                '}',
+                "'''",
+                "",
+            ])
+            sink_inputs.append(prep_id)
+
+        if t["source_kind"] in ("docker", "both") and t["containers"]:
+            src_id = f"task_{tid}_docker"
+            prep_id = f"prep_{tid}_docker"
+            lines.extend([
+                f"# 任务 #{tid}: {t['name']}（Docker 容器采集 -> store_id={sid} {t['store_name']}）",
+                f"[sources.{src_id}]",
+                'type = "docker_logs"',
+                f"include_containers = {_toml_list(t['containers'])}",
+                "",
+                f"[transforms.{prep_id}]",
+                'type = "remap"',
+                f'inputs = ["{src_id}"]',
+                "source = '''",
+                'cname = to_string(.container_name) ?? "docker-app"',
+                'raw = truncate(string!(.message), 16000)',
+                'lvl = if contains(raw, "ERROR") || contains(raw, "Exception") || contains(raw, "Traceback") {',
+                '  "ERROR"',
+                '} else if contains(raw, "WARN") {',
+                '  "WARN"',
+                '} else if contains(raw, "FATAL") || contains(raw, "PANIC") {',
+                '  "FATAL"',
+                '} else {',
+                '  "INFO"',
+                '}',
+                'ts_val = format_timestamp!(.timestamp, "%+")',
+                '. = {',
+                '  "message": raw,',
+                '  "ts": ts_val,',
+                '  "level": lvl,',
+                '  "fields": {',
+                '    "service": cname,',
+                '    "service_name": cname,',
+                f'    "host": {_toml_str(host)},',
+                f'    "server_name": {_toml_str(host)},',
+                '    "source_type": "docker",',
+                '    "container_name": cname,',
+                '    "stream": to_string(.stream) ?? "stdout"',
+                '  }',
+                '}',
+                "'''",
+                "",
+            ])
+            sink_inputs.append(prep_id)
+
+    for sid, inputs in sorted(sink_inputs_by_store.items()):
+        if not inputs:
+            continue
+        raw_key = keys.get(sid, "")
+        shown_key = "••••••••" if mask_secrets else (raw_key or "MISSING_STORE_KEY")
+        lines.extend([
+            f"[sinks.yxl_store_{sid}]",
+            'type = "http"',
+            f"inputs = {_toml_list(inputs)}",
+            f"uri = {_toml_str(uri)}",
+            'method = "post"',
+            'encoding.codec = "json"',
+            'compression = "gzip"',
+            f'request.headers.X-YXL-Store-Id = "{sid}"',
+            f'request.headers.X-YXL-Key = {_toml_str(shown_key)}',
+            "request.timeout_secs = 30",
+            "batch.max_events = 1000",
+            "batch.max_bytes = 2097152",
+            "batch.timeout_secs = 3",
+            'buffer.type = "disk"',
+            "buffer.max_size = 536870912",
+            'buffer.when_full = "block"',
+            "",
+        ])
+
+    toml_text = "\n".join(lines)
+    # 仅当存在已启用采集任务时生成正整数 revision；无任务时返回 0 避免覆盖节点现有默认配置
+    rev = int(hashlib.sha256(toml_text.encode("utf-8")).hexdigest()[:8], 16) if tasks else 0
+    return {"host": host, "revision": rev, "task_count": len(tasks), "toml": toml_text}
+
+
+# ---------------------------------------------------------------------------
+# Categraf 指标采集可视化配置 CRUD 与 TOML 配置包渲染器
+# ---------------------------------------------------------------------------
+def save_categraf_config(db, actor, body):
+    logdata.require_admin(actor)
+    cfg_id = body.get("id")
+    name = logdata.text_field(body.get("name"), "配置名称", 96).strip()
+    host = _clean_host(body.get("host"), allow_wildcard=True)
+    plugins = _clean_str_list(body.get("plugins"), "指标插件")
+    if not plugins:
+        logdata.fail("至少选择一个 Categraf 指标插件")
+    invalid = [p for p in plugins if p not in CATEGRAF_PLUGINS]
+    if invalid:
+        logdata.fail("不支持的 Categraf 插件：" + ", ".join(invalid))
+    interval = logdata.integer(body.get("interval_sec", 15), "采集间隔（秒）", 5, 3600)
+    rw_url = str(body.get("remote_write_url") or os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write")).strip()[:512]
+    extra_toml = str(body.get("extra_toml") or "")[:8192]
+    enabled = 1 if body.get("enabled", True) else 0
+    now_ts = _now()
+
+    if cfg_id not in (None, ""):
+        cid = logdata.integer(cfg_id, "配置编号", 1)
+        prev = db.execute("SELECT revision FROM collector_categraf_configs WHERE id=?", (cid,)).fetchone()
+        if not prev:
+            logdata.fail("Categraf 配置不存在", 404)
+        rev = int(prev[0]) + 1
+        db.execute(
+            """UPDATE collector_categraf_configs
+               SET name=?, host=?, plugins_json=?, interval_sec=?, remote_write_url=?,
+                   extra_toml=?, enabled=?, revision=?, updated_at=?
+               WHERE id=?""",
+            (name, host, json.dumps(plugins), interval, rw_url, extra_toml, enabled, rev, now_ts, cid),
+        )
+        return {"id": cid, "name": name, "revision": rev}
+
+    cur = db.execute(
+        """INSERT INTO collector_categraf_configs(
+            name, host, plugins_json, interval_sec, remote_write_url, extra_toml, enabled, revision, updated_at
+        ) VALUES(?,?,?,?,?,?,?,1,?)""",
+        (name, host, json.dumps(plugins), interval, rw_url, extra_toml, enabled, now_ts),
+    )
+    return {"id": cur.lastrowid, "name": name, "revision": 1}
+
+
+def delete_categraf_config(db, actor, cfg_id):
+    logdata.require_admin(actor)
+    cid = logdata.integer(cfg_id, "配置编号", 1)
+    db.execute("DELETE FROM collector_categraf_configs WHERE id=?", (cid,))
+    return {"deleted": cid}
+
+
+def list_categraf_configs(db):
+    out = []
+    for r in db.execute("SELECT * FROM collector_categraf_configs ORDER BY id"):
+        item = dict(r)
+        item["plugins"] = json.loads(item.pop("plugins_json") or "[]")
+        item["enabled"] = bool(item["enabled"])
+        out.append(item)
+    return out
+
+
+def render_categraf_bundle(db, host):
+    """为指定主机渲染 Categraf 指标插件配置包（主机专属配置优先覆盖 * 全局配置）。"""
+    host = _clean_host(host, allow_wildcard=False)
+    all_cfgs = [c for c in list_categraf_configs(db) if c["enabled"]]
+    matched = [c for c in all_cfgs if c["host"] == host] or [c for c in all_cfgs if c["host"] == "*"]
+    if not matched:
+        return {"host": host, "revision": 0, "plugins": [], "interval_sec": 15, "remote_write_url": "", "files": {}}
+
+    cfg = matched[-1]
+    interval = cfg["interval_sec"]
+    rw_url = cfg["remote_write_url"]
+    files = {}
+    for plugin in cfg["plugins"]:
+        body = [
+            f"# 由 YXL 可视化采集中心自动生成 — host={host} plugin={plugin}",
+            f"interval = {interval}",
+        ]
+        if plugin == "cpu":
+            body.append("collect_per_cpu = false")
+        elif plugin == "disk":
+            body.append('ignore_fs = ["tmpfs", "devtmpfs", "devfs", "iso9660", "overlay", "aufs", "squashfs"]')
+        elif plugin == "docker":
+            body.append('[[instances]]')
+            body.append('endpoint = "unix:///var/run/docker.sock"')
+        elif plugin == "processes":
+            body.append("force_refresh_interval = 60")
+        files[f"input.{plugin}/{plugin}.toml"] = "\n".join(body) + "\n"
+
+    if cfg.get("extra_toml", "").strip():
+        files["yxl_custom.toml"] = cfg["extra_toml"].strip() + "\n"
+
+    payload_sig = json.dumps({"interval": interval, "rw_url": rw_url, "files": files}, sort_keys=True)
+    rev = int(hashlib.sha256(payload_sig.encode("utf-8")).hexdigest()[:8], 16)
+    return {
+        "host": host,
+        "revision": rev,
+        "plugins": cfg["plugins"],
+        "interval_sec": interval,
+        "remote_write_url": rw_url,
+        "files": files,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 统一总览与 HTTP 路由分发
+# ---------------------------------------------------------------------------
+def overview(db, actor):
+    logdata.require_admin(actor)
+    stores = [dict(r) for r in db.execute("SELECT id, name FROM rdlog_stores ORDER BY id")]
+    tokens = [dict(r) for r in db.execute(
+        "SELECT id, name, token_prefix, enabled, created_at FROM collector_tokens ORDER BY id DESC"
+    )]
+    return {
+        "nodes": list_nodes(db),
+        "vector_tasks": list_vector_tasks(db),
+        "categraf_configs": list_categraf_configs(db),
+        "tokens": tokens,
+        "stores": stores,
+        "available_plugins": list(CATEGRAF_PLUGINS),
+        "default_excludes": list(DEFAULT_VECTOR_EXCLUDES),
+        "default_ingest_uri": os.environ.get("YXL_COLLECTOR_INGEST_URI", "http://127.0.0.1:19881/rd/ingest"),
+        "default_vm_url": os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write"),
+    }
+
+
+def sync_script_source():
+    script_path = Path(__file__).resolve().parent / "tools" / "yxl_collector_sync.py"
+    if not script_path.exists():
+        logdata.fail("节点同步脚本缺失", 404)
+    return script_path.read_text(encoding="utf-8")
+
+
+def dispatch_node(db, method, path, query, body, headers):
+    """处理免登录但需节点 Token 鉴权的同步与心跳接口。"""
+    if path == "/rd/collectors/agent-sync.py" and method == "GET":
+        return 200, {"script": sync_script_source()}
+    token = authenticate_node_token(db, headers)
+    if token is None:
+        return 401, {"error": "无效的节点接入 Token"}
+    if path == "/rd/collectors/heartbeat" and method == "POST":
+        return 200, record_heartbeat(db, body if isinstance(body, dict) else {})
+    if path == "/rd/collectors/sync" and method == "GET":
+        host = _clean_host(query.get("host"), allow_wildcard=False)
+        return 200, {
+            "host": host,
+            "vector": render_vector_toml(
+                db, host,
+                ingest_uri=query.get("ingest_uri") or None,
+                api_addr=query.get("api_addr") or None,
+                prom_addr=query.get("prom_addr") or None,
+                mask_secrets=False,
+            ),
+            "categraf": render_categraf_bundle(db, host),
+        }
+    return None
+
+
+def dispatch(db, method, path, query, body, actor):
+    """处理管理端可视化配置接口（需管理员登录会话）。"""
+    if not path.startswith("/rd/collectors"):
+        return None
+    tail = [p for p in path[len("/rd/collectors"):].split("/") if p]
+    if tail == ["overview"] and method == "GET":
+        return 200, overview(db, actor)
+    if tail == ["tokens"] and method == "POST":
+        return 201, create_token(db, actor, body)
+    if len(tail) == 2 and tail[0] == "tokens" and method == "DELETE":
+        return 200, delete_token(db, actor, tail[1])
+    if tail == ["store-keys"] and method == "POST":
+        return 200, bind_store_key(db, actor, body.get("store_id"), body.get("api_key"))
+    if tail == ["vector-tasks"] and method == "POST":
+        return 200, save_vector_task(db, actor, body)
+    if len(tail) == 2 and tail[0] == "vector-tasks" and method == "DELETE":
+        return 200, delete_vector_task(db, actor, tail[1])
+    if tail == ["vector-preview"] and method == "GET":
+        logdata.require_admin(actor)
+        host = _clean_host(query.get("host"), allow_wildcard=False)
+        return 200, render_vector_toml(db, host, mask_secrets=True)
+    if tail == ["categraf-configs"] and method == "POST":
+        return 200, save_categraf_config(db, actor, body)
+    if len(tail) == 2 and tail[0] == "categraf-configs" and method == "DELETE":
+        return 200, delete_categraf_config(db, actor, tail[1])
+    if tail == ["categraf-preview"] and method == "GET":
+        logdata.require_admin(actor)
+        host = _clean_host(query.get("host"), allow_wildcard=False)
+        return 200, render_categraf_bundle(db, host)
+    return 404, {"error": "未找到对应的采集管理接口"}

@@ -1,0 +1,396 @@
+"""yxl-slim entrypoint: Locally Fused Log Management & Log Collection Engine for Nightingale.
+
+Zero external proxy, zero standalone YXL login screen:
+  - Serves YXL's original UI (/view/*, /static/*) embedded directly inside Nightingale
+  - Authenticates all /rd/* control-plane calls via Nightingale JWT (Authorization: Bearer ...)
+    or HMAC-signed gateway headers (n9e_bridge/auth.py)
+  - Exposes ONLY the 16 fused pages (9 日志管理 + 7 日志采集) via /rd/menu
+  - Dispatches all /rd/* endpoints across local engine modules (logdata, sysinput, ops,
+    dataflow, agent_setup, collector_hub) backed by local persistent DB
+  - Machine ingestion (/api/v1/log/push, /rd/ingest, /rd/agent-*) authenticated by store api_key
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import mimetypes
+import os
+import sqlite3
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+ENGINE_DIR = ROOT / "engine"
+STATIC_DIR = ROOT / "static"
+if str(ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(ENGINE_DIR))
+
+import agent_setup  # noqa: E402
+import catalog  # noqa: E402
+import collector_hub  # noqa: E402
+import dashboard_stats  # noqa: E402
+import dataflow  # noqa: E402
+import logdata  # noqa: E402
+import ops  # noqa: E402
+import sysinput  # noqa: E402
+from n9e_bridge.auth import AuthError, authenticate_request  # noqa: E402
+from n9e_bridge.datasource_sync import NightingaleSyncClient  # noqa: E402
+
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").is_file() else "0.1.0-slim"
+STATE_DIR = Path(os.environ.get("RD_STATE_DIR", str(ROOT / "state")))
+DB_LOCK = threading.Lock()
+
+FUSED_PAGE_IDS = {
+    # 日志管理 (9)
+    "stores", "search", "saved", "fields", "timeline", "packs", "exports", "deadletters", "es-search",
+    # 日志采集 (7)
+    "collectors", "tasks", "parsers", "templates", "runs", "syslog", "flow",
+}
+FUSED_PAGES = [p for p in catalog.PAGES if p["id"] in FUSED_PAGE_IDS]
+
+SLIM_MODULES = (logdata, sysinput, ops, dataflow, agent_setup, collector_hub)
+AGENT_OPEN = {"/rd/agent-file-backup", "/rd/ingest", "/rd/agent-heartbeat", "/rd/agent-batch"}
+
+MINIMAL_CORE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, passhash TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'admin', scope TEXT NOT NULL DEFAULT 'all',
+  department TEXT NOT NULL DEFAULT '', post TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1, nickname TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def open_db() -> sqlite3.Connection:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    db_path = STATE_DIR / "yxl_slim.db"
+    conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db() -> None:
+    with DB_LOCK:
+        conn = open_db()
+        try:
+            conn.executescript(MINIMAL_CORE_SCHEMA)
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats):
+                if hasattr(mod, "SCHEMA"):
+                    conn.executescript(mod.SCHEMA)
+            if hasattr(dataflow, "ensure_schema"):
+                with contextlib.suppress(Exception):
+                    dataflow.ensure_schema(conn)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(rdlog_stores)").fetchall()}
+            if "busi_group_id" not in cols:
+                conn.execute("ALTER TABLE rdlog_stores ADD COLUMN busi_group_id INTEGER NOT NULL DEFAULT 0")
+            # Seed a default root user row so legacy FK/joins stay happy
+            conn.execute(
+                "INSERT OR IGNORE INTO users(id,username,role,scope,department,nickname) VALUES(1,'root','admin','all','','Nightingale Admin')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _read_json_body(handler: BaseHTTPRequestHandler) -> dict:
+    length = int(handler.headers.get("Content-Length", "0") or "0")
+    if length <= 0:
+        return {}
+    if length > 10 * 1024 * 1024:
+        raise logdata.Problem("请求体超过 10 MiB 上限", 413)
+    raw = handler.rfile.read(length)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise logdata.Problem("请求体不是合法 JSON", 400) from exc
+    if not isinstance(data, dict):
+        raise logdata.Problem("JSON 顶层必须是对象", 400)
+    return data
+
+
+def _extract_error(exc: Exception) -> tuple[int, str]:
+    status = getattr(exc, "status", None)
+    msg = getattr(exc, "message", None) or (exc.args[0] if exc.args else str(exc))
+    if isinstance(status, int) and 400 <= status < 600:
+        return status, str(msg)
+    return 500, str(exc)
+
+
+class SlimHandler(BaseHTTPRequestHandler):
+    server_version = f"yxl-slim/{VERSION}"
+
+    def log_message(self, fmt: str, *args) -> None:
+        sys.stdout.write(f"[yxl-slim] {self.address_string()} - {fmt % args}\n")
+        sys.stdout.flush()
+
+    def _send_bytes(self, status: int, raw: bytes, content_type: str, extra_headers: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-cache")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_json(self, status: int, payload) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, raw, "application/json; charset=utf-8")
+
+    def _send_static_file(self, file_path: Path, content_type: str | None = None) -> None:
+        if not file_path.is_file():
+            self._send_json(404, {"error": f"{file_path.name} not found"})
+            return
+        ct = content_type or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+        if ct.startswith("text/") or ct in ("application/javascript", "application/json"):
+            ct += "; charset=utf-8"
+        self._send_bytes(200, file_path.read_bytes(), ct)
+
+    def _handle(self, method: str) -> None:
+        parsed = urlsplit(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        qs = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
+
+        # 0) Health & static assets
+        if path == "/health":
+            self._send_json(200, {"status": "ok", "service": "yxl-slim", "role": self.server.role})
+            return
+        if path == "/version":
+            self._send_json(200, {"version": VERSION, "mode": "slim-fused-nightingale"})
+            return
+        if method == "GET" and path == "/n9e-yxl-menu.js":
+            self._send_static_file(ROOT / "n9e_yxl_menu.js", "application/javascript")
+            return
+        if method == "GET" and path == "/yxl-embed.css":
+            self._send_static_file(ROOT / "yxl_embed.css", "text/css")
+            return
+        if method == "GET" and path in ("/yxl-console", "/console"):
+            self._send_static_file(ROOT / "console.html", "text/html")
+            return
+        if method == "GET" and path == "/fusion":
+            self._send_static_file(ROOT / "fusion.html", "text/html")
+            return
+        if method == "GET" and (path.startswith("/view/") or path == "/view" or path == "/dashboard"):
+            self._send_static_file(STATIC_DIR / "index.html", "text/html")
+            return
+        if method == "GET" and path.startswith("/static/"):
+            rel = path[len("/static/"):]
+            if "/" in rel or ".." in rel:
+                self._send_json(404, {"error": "invalid asset"})
+                return
+            self._send_static_file(STATIC_DIR / rel)
+            return
+
+        # 1) Machine data-plane ingestion (api_key authenticated, NO user JWT needed)
+        if method == "POST" and path in ("/api/v1/log/push", "/rd/ingest"):
+            try:
+                body = _read_json_body(self)
+                api_key = self.headers.get("X-YXL-Key") or self.headers.get("X-Api-Key") or body.get("api_key")
+                store_id = body.get("store_id")
+                events = body.get("events")
+                if events is None and "event" in body:
+                    events = [body["event"]]
+                if events is None:
+                    raise logdata.Problem("缺少 event 或 events 字段", 400)
+                with DB_LOCK:
+                    conn = open_db()
+                    try:
+                        if store_id is None and api_key:
+                            row = conn.execute(
+                                "SELECT id FROM rdlog_stores WHERE key_hash=?",
+                                (logdata.digest(api_key),),
+                            ).fetchone()
+                            if row is None:
+                                raise logdata.Problem("无效采集密钥 (api_key)", 401)
+                            store_id = row["id"]
+                        res = logdata.ingest_batch(
+                            conn,
+                            store_id,
+                            events,
+                            api_key=api_key,
+                            template_id=body.get("template_id"),
+                            receipt=True,
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._send_json(200, res)
+            except Exception as exc:
+                st, msg = _extract_error(exc)
+                self._send_json(st, {"error": msg})
+            return
+
+        # 2) Control-plane routes: require Nightingale JWT or Gateway HMAC headers
+        actor_obj = None
+        actor = None
+        if path not in AGENT_OPEN:
+            try:
+                actor_obj = authenticate_request(self.headers)
+            except AuthError as exc:
+                self._send_json(exc.status, {"error": exc.message})
+                return
+            actor = actor_obj.to_legacy_actor()
+            actor.setdefault("nickname", actor["username"])
+            actor.setdefault("email", "")
+            actor.setdefault("department", "")
+            actor.setdefault("post", "")
+
+        # 3) Built-in YXL session / menu / license endpoints for static/app.js (ZERO login box!)
+        if path in ("/rd/session", "/rd/profile") and method == "GET":
+            self._send_json(200, actor)
+            return
+        if path == "/rd/menu" and method == "GET":
+            self._send_json(200, {"items": FUSED_PAGES})
+            return
+        if path == "/rd/license" and method == "GET":
+            self._send_json(200, {"status": "valid", "mode": "nightingale-fused", "edition": "slim"})
+            return
+        if path == "/api/v1/bridge/whoami" and method == "GET":
+            sync_client = NightingaleSyncClient()
+            self._send_json(
+                200,
+                {
+                    "actor": actor,
+                    "sql_scope": actor_obj.sql_scope_clause()[0],
+                    "n9e_sync_enabled": sync_client.enabled,
+                },
+            )
+            return
+
+        # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)
+        if path.startswith("/rd/"):
+            try:
+                body = _read_json_body(self) if method != "GET" else {}
+                with DB_LOCK:
+                    conn = open_db()
+                    try:
+                        # Ensure Nightingale user exists in local users table for FK consistency
+                        if actor is not None:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO users(id,username,role,scope,nickname) VALUES(?,?,?,?,?)",
+                                (actor["id"], actor["username"], actor["role"], actor["scope"], actor["nickname"]),
+                            )
+                        dispatched = None
+                        for module in SLIM_MODULES:
+                            result = module.dispatch(conn, method, path, qs, body, None if path in AGENT_OPEN else actor)
+                            if result is not None:
+                                dispatched = result
+                                break
+                        if dispatched is None:
+                            self._send_json(404, {"error": f"接口不存在: {method} {path}"})
+                            return
+                        if method != "GET":
+                            conn.commit()
+                    finally:
+                        conn.close()
+
+                # Support both (status, json_obj) and (status, raw_bytes, content_type, filename)
+                if isinstance(dispatched, tuple) and len(dispatched) == 2:
+                    st, payload = dispatched
+                    if isinstance(payload, (bytes, bytearray)):
+                        self._send_bytes(st, bytes(payload), "application/octet-stream")
+                    else:
+                        # Auto-sync newly created store to Nightingale ES Index Pattern
+                        if path == "/rd/stores" and method == "POST" and st == 200 and isinstance(payload, dict) and payload.get("name"):
+                            sync_res = NightingaleSyncClient().sync_index_pattern(
+                                store_name=payload["name"],
+                                index_pattern=f"yxl-{payload['name']}-*",
+                                busi_group_id=int(payload.get("busi_group_id") or 0),
+                            )
+                            payload["n9e_sync"] = {"ok": sync_res.ok, "detail": sync_res.detail}
+                        self._send_json(st, payload)
+                elif isinstance(dispatched, tuple) and len(dispatched) >= 3:
+                    st, raw, ct = dispatched[0], dispatched[1], dispatched[2]
+                    extra = {}
+                    if len(dispatched) >= 4 and dispatched[3]:
+                        extra["Content-Disposition"] = f'attachment; filename="{dispatched[3]}"'
+                    self._send_bytes(st, raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8"), ct, extra)
+                else:
+                    self._send_json(200, dispatched)
+            except Exception as exc:
+                st, msg = _extract_error(exc)
+                self._send_json(st, {"error": msg})
+            return
+
+        # 5) Keep clean /api/v1/* endpoints for external integrations & console.html
+        try:
+            with DB_LOCK:
+                conn = open_db()
+                try:
+                    if method == "GET" and path == "/api/v1/stores":
+                        where, args = logdata.scope_clause(actor)
+                        rows = conn.execute(
+                            f"""SELECT s.id, s.name, s.owner_id, s.busi_group_id, s.quota_daily,
+                                       s.sample_rate, s.created_at,
+                                       (SELECT COUNT(*) FROM rdlog_events e WHERE e.store_id=s.id) AS event_count,
+                                       (SELECT COUNT(*) FROM rdlog_deadletters d WHERE d.store_id=s.id) AS deadletter_count
+                                FROM rdlog_stores s WHERE {where} ORDER BY s.id DESC""",
+                            args,
+                        ).fetchall()
+                        self._send_json(200, {"items": [dict(r) for r in rows]})
+                        return
+                    if method == "POST" and path == "/api/v1/stores":
+                        body = _read_json_body(self)
+                        created = logdata.create_store(conn, body, actor)
+                        conn.commit()
+                        self._send_json(200, created)
+                        return
+                    if method == "GET" and path == "/api/v1/stats":
+                        where, args = logdata.scope_clause(actor)
+                        store_cnt = conn.execute(f"SELECT COUNT(*) FROM rdlog_stores s WHERE {where}", args).fetchone()[0]
+                        event_cnt = conn.execute(
+                            f"SELECT COUNT(*) FROM rdlog_events e JOIN rdlog_stores s ON s.id=e.store_id WHERE {where}", args
+                        ).fetchone()[0]
+                        dl_cnt = conn.execute(
+                            f"SELECT COUNT(*) FROM rdlog_deadletters d JOIN rdlog_stores s ON s.id=d.store_id WHERE {where}", args
+                        ).fetchone()[0]
+                        self._send_json(200, {"stores": store_cnt, "events": event_cnt, "deadletters": dl_cnt, "auth_mode": actor_obj.auth_mode})
+                        return
+                finally:
+                    conn.close()
+            self._send_json(404, {"error": f"未找到路由: {method} {path}"})
+        except Exception as exc:
+            st, msg = _extract_error(exc)
+            self._send_json(st, {"error": msg})
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+    def do_PUT(self) -> None:
+        self._handle("PUT")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="yxl-slim fused log engine for Nightingale")
+    parser.add_argument("--role", choices=["admin", "ingest", "flow", "syslog"], default="admin")
+    parser.add_argument("--host", default=os.environ.get("YXL_SLIM_HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("YXL_SLIM_PORT", "19680")))
+    args = parser.parse_args()
+
+    init_db()
+    httpd = ThreadingHTTPServer((args.host, args.port), SlimHandler)
+    httpd.role = args.role
+    print(f"[yxl-slim {VERSION}] role={args.role} listening on http://{args.host}:{args.port} (state={STATE_DIR})")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

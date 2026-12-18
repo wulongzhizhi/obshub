@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Nightingale × YXL-Slim 统一融合平台</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; height:100vh; display:flex; flex-direction:column; overflow:hidden; background:#0f172a; }
+  .bar { height:46px; background:#0f172a; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; padding:0 16px; border-bottom:1px solid #1e293b; flex-shrink:0; }
+  .brand { font-weight:700; font-size:14px; display:flex; align-items:center; gap:8px; }
+  .nav { display:flex; gap:6px; }
+  .nav button { background:transparent; color:#cbd5e1; border:1px solid transparent; padding:6px 12px; border-radius:7px; cursor:pointer; font-size:12.5px; font-weight:600; }
+  .nav button:hover { background:#1e293b; color:#fff; }
+  .nav button.active { background:#2563eb; color:#fff; }
+  .hint { font-size:11.5px; color:#94a3b8; }
+  iframe { flex:1; border:none; width:100%; background:#fff; }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">◈ Nightingale × YXL-Slim 本地 Docker 融合实测</div>
+    <nav class="nav">
+      <button class="active" onclick="go('/', this)">📈 夜莺监控与告警（原生 N9E）</button>
+      <button onclick="go('/alert-rules', this)">🔔 统一告警规则</button>
+      <button onclick="go('/log/explorer', this)">📊 夜莺原生日志分析</button>
+      <button onclick="go('/yxl-console', this)">⚡ YXL-Slim 日志采集/回执/死信/时间线</button>
+    </nav>
+    <div class="hint">默认登录：root / root.2020（同域 SSO 自动打通）</div>
+  </header>
+  <iframe id="frame" src="/"></iframe>
+<script>
+function go(url, btn) {
+  document.querySelectorAll(".nav button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("frame").src = url;
+}
+</script>
+</body>
+</html>

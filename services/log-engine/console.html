@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>YXL-Slim 日志引擎控制台（夜莺融合版）</title>
+<style>
+  :root { --bg:#f4f6fa; --card:#fff; --text:#0f172a; --muted:#64748b; --border:#e2e8f0; --primary:#2563eb; --cyan:#0891b2; --ok:#059669; --danger:#dc2626; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); font-size:13.5px; padding:18px 22px; }
+  .top { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; gap:12px; flex-wrap:wrap; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:600; background:#ecfeff; color:var(--cyan); border:1px solid #a5f3fc; }
+  .badge-ok { background:#ecfdf5; color:var(--ok); border-color:#a7f3d0; }
+  .badge-err { background:#fef2f2; color:var(--danger); border-color:#fecaca; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
+  .kpi .lbl { color:var(--muted); font-size:12px; }
+  .kpi .val { font-size:24px; font-weight:700; margin-top:4px; }
+  .tabs { display:flex; gap:6px; border-bottom:1px solid var(--border); margin-bottom:14px; }
+  .tab { padding:8px 14px; cursor:pointer; font-weight:600; color:var(--muted); border-bottom:2px solid transparent; }
+  .tab.active { color:var(--primary); border-bottom-color:var(--primary); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  input, select { padding:7px 10px; border:1px solid var(--border); border-radius:7px; font-size:13px; }
+  button { padding:7px 12px; border-radius:7px; border:1px solid var(--border); background:#fff; cursor:pointer; font-size:12.5px; font-weight:600; }
+  button.primary { background:var(--primary); color:#fff; border-color:var(--primary); }
+  button.danger { background:#fef2f2; color:var(--danger); border-color:#fecaca; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { text-align:left; padding:8px 10px; background:#f8fafc; color:var(--muted); border-bottom:1px solid var(--border); }
+  td { padding:9px 10px; border-bottom:1px solid #f1f5f9; }
+  code { background:#f1f5f9; padding:2px 6px; border-radius:4px; font-family:ui-monospace,monospace; font-size:12px; }
+  .notice { padding:12px 14px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; margin-bottom:14px; }
+  .toast { position:fixed; bottom:18px; right:20px; background:#0f172a; color:#fff; padding:10px 14px; border-radius:8px; display:none; z-index:99; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h2 style="font-size:18px;display:inline-flex;align-items:center;gap:8px;">
+        ⚡ YXL-Slim 日志采集与治理引擎 <span class="badge">已接入夜莺 SSO / BusiGroup</span>
+      </h2>
+    </div>
+    <div id="authStatus" class="badge">正在校验夜莺登录态...</div>
+  </div>
+
+  <div id="loginNotice" class="notice" style="display:none">
+    未检测到夜莺登录态。请先点击左侧 <strong>夜莺监控</strong>（或打开 <a href="/" target="_top">/</a>）使用默认账号 <code>root</code> / <code>root.2020</code> 登录，登录后刷新本页即可自动单点免登！
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">日志库数量</div><div class="val" id="kStores">-</div></div>
+    <div class="kpi"><div class="lbl">已落盘日志总量</div><div class="val" id="kEvents">-</div></div>
+    <div class="kpi"><div class="lbl">配额死信积压</div><div class="val" id="kDead">-</div></div>
+    <div class="kpi"><div class="lbl">当前认证模式</div><div class="val" style="font-size:16px;padding-top:6px" id="kMode">-</div></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('stores', this)">🗄 日志库与采集写入</div>
+    <div class="tab" onclick="switchTab('search', this)">🔍 日志查询</div>
+    <div class="tab" onclick="switchTab('timeline', this)">🔗 跨库关联时间线 (trace_id)</div>
+    <div class="tab" onclick="switchTab('deadletters', this)">🛡 配额死信与重放</div>
+  </div>
+
+  <!-- Tab 1: Stores -->
+  <div id="tab-stores" class="card">
+    <div class="row">
+      <input id="newStoreName" placeholder="新日志库名 (如 pay-core)" />
+      <input id="newStoreBg" type="number" value="1" style="width:120px" title="绑定夜莺业务组 ID" placeholder="业务组 ID" />
+      <input id="newStoreQuota" type="number" value="5" style="width:140px" title="每日配额(0=不限，设小值可体验死信)" placeholder="日配额(0不限)" />
+      <button class="primary" onclick="createStore()">+ 创建日志库（绑定业务组）</button>
+    </div>
+    <div id="newKeyBanner" class="notice" style="display:none;background:#ecfdf5;border-color:#a7f3d0;color:#065f46"></div>
+    <table>
+      <thead><tr><th>ID</th><th>日志库名</th><th>夜莺业务组 ID</th><th>日配额</th><th>日志数</th><th>死信数</th><th>实测写入</th></tr></thead>
+      <tbody id="storesTbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Tab 2: Search -->
+  <div id="tab-search" class="card" style="display:none">
+    <div class="row">
+      <input id="searchQ" placeholder="关键词或 trace_id..." style="width:260px" />
+      <select id="searchLvl"><option value="">所有级别</option><option>INFO</option><option>WARN</option><option>ERROR</option></select>
+      <button class="primary" onclick="loadSearch()">查询</button>
+    </div>
+    <table>
+      <thead><tr><th>时间</th><th>日志库</th><th>级别</th><th>业务追踪 ID</th><th>正文</th></tr></thead>
+      <tbody id="searchTbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Tab 3: Timeline -->
+  <div id="tab-timeline" class="card" style="display:none">
+    <div class="row">
+      <input id="tlTraceId" placeholder="输入完整 trace_id (如 tr-demo-001)" style="width:300px" />
+      <button class="primary" onclick="loadTimeline()">跨库关联查询</button>
+    </div>
+    <table>
+      <thead><tr><th>时间</th><th>日志库</th><th>级别</th><th>trace_id</th><th>日志正文</th></tr></thead>
+      <tbody id="tlTbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Tab 4: Deadletters -->
+  <div id="tab-deadletters" class="card" style="display:none">
+    <div class="row">
+      <span style="color:var(--muted)">当日志库触发日配额上限时，超额日志会自动进入配额死信，避免打爆 ES，并支持一键重放：</span>
+      <button onclick="loadDeadletters()">刷新</button>
+    </div>
+    <table>
+      <thead><tr><th>死信 ID</th><th>日志库</th><th>拦截原因</th><th>级别</th><th>正文</th><th>操作</th></tr></thead>
+      <tbody id="dlTbody"></tbody>
+    </table>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const API = "/api/n9e/yxl";
+const savedKeys = JSON.parse(localStorage.getItem("yxl_slim_demo_keys") || "{}");
+
+function getToken() {
+  return localStorage.getItem("access_token") || "";
+}
+function headers(extra = {}) {
+  const h = { "Content-Type": "application/json", ...extra };
+  const t = getToken();
+  if (t) h["Authorization"] = "Bearer " + t;
+  return h;
+}
+function toast(m) {
+  const el = document.getElementById("toast");
+  el.textContent = m;
+  el.style.display = "block";
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = "none", 3200);
+}
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, { ...opts, headers: headers(opts.headers) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function switchTab(name, el) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  el.classList.add("active");
+  ["stores","search","timeline","deadletters"].forEach(k => {
+    document.getElementById("tab-" + k).style.display = k === name ? "block" : "none";
+  });
+  if (name === "stores") loadStores();
+  if (name === "search") loadSearch();
+  if (name === "deadletters") loadDeadletters();
+}
+
+async function init() {
+  try {
+    const who = await api("/api/v1/bridge/whoami");
+    document.getElementById("authStatus").className = "badge badge-ok";
+    document.getElementById("authStatus").textContent =
+      `已通过夜莺单点登录: ${who.actor.username} (${who.actor.role}) · 业务组: [${who.actor.busi_group_ids.join(",") || "ALL"}]`;
+    document.getElementById("loginNotice").style.display = "none";
+    await refreshAll();
+  } catch (e) {
+    document.getElementById("authStatus").className = "badge badge-err";
+    document.getElementById("authStatus").textContent = "未登录夜莺 (" + e.message + ")";
+    document.getElementById("loginNotice").style.display = "block";
+  }
+}
+
+async function refreshAll() {
+  const st = await api("/api/v1/stats");
+  document.getElementById("kStores").textContent = st.stores;
+  document.getElementById("kEvents").textContent = st.events;
+  document.getElementById("kDead").textContent = st.deadletters;
+  document.getElementById("kMode").textContent = st.auth_mode;
+  await loadStores();
+}
+
+async function loadStores() {
+  const d = await api("/api/v1/stores");
+  const tb = document.getElementById("storesTbody");
+  tb.innerHTML = (d.items || []).map(s => `
+    <tr>
+      <td>${s.id}</td>
+      <td><strong>${s.name}</strong></td>
+      <td><span class="badge">BG #${s.busi_group_id}</span></td>
+      <td>${s.quota_daily || "不限"}</td>
+      <td>${s.event_count}</td>
+      <td>${s.deadletter_count > 0 ? `<span class="badge badge-err">${s.deadletter_count}</span>` : 0}</td>
+      <td>
+        <button class="primary" onclick="pushSample(${s.id}, '${s.name}')">⚡ 模拟采集推送 (含 trace_id)</button>
+      </td>
+    </tr>`).join("") || '<tr><td colspan="7" style="color:var(--muted)">暂无日志库，请先在上方创建一个（如 pay-core）</td></tr>';
+}
+
+async function createStore() {
+  const name = document.getElementById("newStoreName").value.trim();
+  const busi_group_id = Number(document.getElementById("newStoreBg").value || 0);
+  const quota_daily = Number(document.getElementById("newStoreQuota").value || 0);
+  if (!name) return toast("请输入日志库名");
+  try {
+    const r = await api("/api/v1/stores", {
+      method: "POST",
+      body: JSON.stringify({ name, busi_group_id, quota_daily })
+    });
+    savedKeys[r.id] = r.api_key;
+    localStorage.setItem("yxl_slim_demo_keys", JSON.stringify(savedKeys));
+    const b = document.getElementById("newKeyBanner");
+    b.style.display = "block";
+    b.innerHTML = `日志库 <strong>${r.name}</strong> 创建成功！写入密钥 <code>${r.api_key}</code>（已暂存浏览器便于一键测试推送）。夜莺同步状态：${r.n9e_sync?.detail || "已触发"}`;
+    document.getElementById("newStoreName").value = "";
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function pushSample(storeId, storeName) {
+  let key = savedKeys[storeId];
+  if (!key) {
+    const rot = await api(`/api/v1/stores/${storeId}/rotate-key`, { method: "POST" });
+    key = rot.api_key;
+    savedKeys[storeId] = key;
+    localStorage.setItem("yxl_slim_demo_keys", JSON.stringify(savedKeys));
+  }
+  const traceId = "tr-demo-001";
+  const res = await fetch("/api/v1/log/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-YXL-Key": key },
+    body: JSON.stringify({
+      events: [
+        { level: "INFO", trace_id: traceId, message: `[${storeName}] 收到请求 POST /api/v1/pay` },
+        { level: "ERROR", trace_id: traceId, message: `[${storeName}] 调用下游超时 latency=5012ms` }
+      ]
+    })
+  });
+  const d = await res.json();
+  toast(`推送完成：落盘 ${d.accepted || 0} 条，超配额进死信 ${d.rejected || 0} 条，回执 ${d.receipt_id || d.trace_id || "-"}`);
+  await refreshAll();
+}
+
+async function loadSearch() {
+  const q = encodeURIComponent(document.getElementById("searchQ").value.trim());
+  const lvl = encodeURIComponent(document.getElementById("searchLvl").value);
+  const d = await api(`/api/v1/search?q=${q}&level=${lvl}`);
+  document.getElementById("searchTbody").innerHTML = (d.items || []).map(x => `
+    <tr>
+      <td>${x.ts}</td>
+      <td><span class="badge">${x.store_name}</span></td>
+      <td><span class="badge ${x.level==='ERROR'?'badge-err':'badge-ok'}">${x.level}</span></td>
+      <td>${x.trace_id ? `<a href="#" onclick="jumpTimeline('${x.trace_id}');return false;"><code>${x.trace_id}</code></a>` : "-"}</td>
+      <td>${x.message}</td>
+    </tr>`).join("") || '<tr><td colspan="5" style="color:var(--muted)">暂无日志</td></tr>';
+}
+
+function jumpTimeline(tid) {
+  document.getElementById("tlTraceId").value = tid;
+  const tab = document.querySelectorAll(".tab")[2];
+  switchTab("timeline", tab);
+  loadTimeline();
+}
+
+async function loadTimeline() {
+  const tid = document.getElementById("tlTraceId").value.trim();
+  if (!tid) return toast("请输入 trace_id");
+  try {
+    const d = await api(`/api/v1/timeline?trace_id=${encodeURIComponent(tid)}`);
+    document.getElementById("tlTbody").innerHTML = (d.items || []).map(x => `
+      <tr>
+        <td>${x.ts}</td>
+        <td><span class="badge">${x.store_name}</span></td>
+        <td><span class="badge ${x.level==='ERROR'?'badge-err':'badge-ok'}">${x.level}</span></td>
+        <td><code>${x.trace_id}</code></td>
+        <td>${x.message}</td>
+      </tr>`).join("") || '<tr><td colspan="5" style="color:var(--muted)">未找到该 trace_id 的跨库日志</td></tr>';
+  } catch (e) { toast(e.message); }
+}
+
+async function loadDeadletters() {
+  const d = await api("/api/v1/deadletters");
+  document.getElementById("dlTbody").innerHTML = (d.items || []).map(x => `
+    <tr>
+      <td>${x.id}</td>
+      <td><strong>${x.store_name}</strong></td>
+      <td><span class="badge badge-err">${x.reason}</span></td>
+      <td>${x.level}</td>
+      <td>${x.message}</td>
+      <td><button class="primary" onclick="replay(${x.store_id})">♻ 重放该库死信</button></td>
+    </tr>`).join("") || '<tr><td colspan="6" style="color:var(--muted)">当前无配额死信（创建日配额=2的日志库并多点几次推送即可触发）</td></tr>';
+}
+
+async function replay(storeId) {
+  const r = await api("/api/v1/deadletters/replay", { method: "POST", body: JSON.stringify({ store_id: storeId }) });
+  toast(`已成功重放 ${r.replayed} 条死信日志回主库！`);
+  await refreshAll();
+  await loadDeadletters();
+}
+
+init();
+</script>
+</body>
+</html>

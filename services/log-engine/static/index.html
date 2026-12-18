@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>yxl</title>
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(location.search).get("theme");
+          var dark = q === "dark" || (!q && window.parent && window.parent !== window && window.parent.document.body.classList.contains("theme-dark"));
+          document.documentElement.dataset.n9eTheme = dark ? "dark" : "light";
+        } catch (e) {
+          document.documentElement.dataset.n9eTheme = "light";
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/dashboard-charts.css" />
+    <link rel="stylesheet" href="/static/workspace-shell.css" />
+    <link rel="stylesheet" href="/static/operations-workspace.css" />
+    <link rel="stylesheet" href="/static/alert-workspace.css" />
+    <link rel="stylesheet" href="/yxl-embed.css" />
+    <script defer src="/static/dashboard-charts.js"></script>
+    <script defer src="/static/workspace-shell.js"></script>
+    <script defer src="/static/operations-workspace.js"></script>
+    <script defer src="/static/alert-workspace.js"></script>
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <main id="root" aria-live="polite"></main>
+    <dialog id="dialog"><div id="dialog-body"></div></dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

@@ -489,15 +489,32 @@ async function collectorHubWorkspace(area, page) {
     ...nodes.map((n) => ({ value: n.host, name: `${n.host}（${n.online ? "在线" : "离线"}${n.ip ? " · " + n.ip : ""}）` })),
   ];
 
+  function makeCodePreview(text, label = "复制配置") {
+    const wrap = el("div", "code-preview-wrap");
+    const bar = el("div", "code-preview-bar");
+    const copyBtn = btn(label, () => {
+      copyText(text).then(() => {
+        copyBtn.textContent = "已复制 ✓";
+        toast("已复制到剪贴板");
+        setTimeout(() => { copyBtn.textContent = label; }, 1800);
+      });
+    });
+    copyBtn.className = "code-copy-btn";
+    append(bar, copyBtn);
+    const pre = el("pre", "mono code-preview", text);
+    append(wrap, bar, pre);
+    return wrap;
+  }
+
   async function previewVector(host) {
     const target = host && host !== "*" ? host : (nodes[0]?.host || "dev01-hz");
     try {
       const res = await request("/rd/collectors/vector-preview?host=" + encodeURIComponent(target));
-      const pre = el("pre", "mono", res.toml || "");
-      pre.style.cssText = "max-height:60vh;overflow:auto;padding:12px;background:#0d1624;border-radius:6px;font-size:12px;white-space:pre-wrap;";
+      const hint = el("div", "modal-info-banner",
+        "页面预览自动脱敏 X-YXL-Key；节点通过接入 Token 同步时自动下发真实密钥并经 vector validate 校验后热重载。");
       modal(`Vector 配置预览 · ${res.host}（rev=${res.revision}）`,
-        note("页面预览自动脱敏 X-YXL-Key；节点通过接入 Token 同步时自动下发真实密钥并经 vector validate 校验后热重载。"),
-        pre);
+        hint,
+        makeCodePreview(res.toml || "", "复制 Vector 配置"));
     } catch (e) { toast(e.message); }
   }
 
@@ -509,11 +526,11 @@ async function collectorHubWorkspace(area, page) {
       const text = Object.keys(files).length
         ? Object.entries(files).map(([k, v]) => `### ${k}\n${v}`).join("\n")
         : "# 该主机尚未匹配到已启用的 Categraf 指标配置";
-      const pre = el("pre", "mono", text);
-      pre.style.cssText = "max-height:60vh;overflow:auto;padding:12px;background:#0d1624;border-radius:6px;font-size:12px;white-space:pre-wrap;";
+      const hint = el("div", "modal-info-banner",
+        `采集间隔：${res.interval_sec}s · 上报地址：${res.remote_write_url || "未配置"}`);
       modal(`Categraf 配置预览 · ${res.host}（rev=${res.revision}）`,
-        note(`采集间隔：${res.interval_sec}s · 上报地址：${res.remote_write_url || "未配置"}`),
-        pre);
+        hint,
+        makeCodePreview(text, "复制 Categraf 配置"));
     } catch (e) { toast(e.message); }
   }
 
@@ -534,9 +551,12 @@ async function collectorHubWorkspace(area, page) {
           `chmod +x /usr/local/bin/yxl_collector_sync.py`,
           `python3 /usr/local/bin/yxl_collector_sync.py --server "${origin}" --token "${res.token}" --host "$(hostname)" --vector-container yxl-vector --vector-config /data/software/yxl/vector.toml`,
         ].join(" && \\\n");
-        const pre = el("pre", "mono", cmd);
-        pre.style.cssText = "padding:10px;background:#0d1624;border-radius:6px;font-size:12px;white-space:pre-wrap;word-break:break-all;";
-        out.append(note("接入令牌仅显示一次，请立即复制保存："), el("output", "mono", res.token), note("目标服务器执行命令："), pre);
+        out.append(
+          el("div", "modal-info-banner", "接入令牌仅显示一次，请立即复制保存："),
+          el("output", "mono", res.token),
+          note("目标服务器执行命令："),
+          makeCodePreview(cmd, "复制接入命令")
+        );
         await showPage();
       } catch (ex) { err.append(message(ex.message)); submit.disabled = false; }
     };

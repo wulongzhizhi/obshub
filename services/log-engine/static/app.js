@@ -75,22 +75,55 @@ function toast(s) {
   timer = setTimeout(() => t.classList.remove("on"), 3200);
 }
 function showError(e) {
-  const box = dialog.open ? dialogBody : view || root;
+  const box = dialog.open ? (dialogBody.querySelector(".modal-scroll") || dialogBody) : view || root;
   box.querySelector(".action-error")?.remove();
   const n = message(e.message || "请求失败");
   n.classList.add("action-error");
   box.prepend(n);
 }
+if (dialog && !dialog.dataset.backdropBound) {
+  dialog.dataset.backdropBound = "1";
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog && !dialogBody.querySelector("form")) {
+      dialog.close();
+    }
+  });
+}
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).catch(() => copyTextFallback(text));
+  }
+  return copyTextFallback(text);
+}
+function copyTextFallback(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand("copy");
+  } finally {
+    ta.remove();
+  }
+  return Promise.resolve();
+}
 function modal(title, ...children) {
-  dialogBody.replaceChildren(
-    append(
-      el("header"),
-      el("h2", "", title),
-      btn("关闭", () => dialog.close()),
-    ),
-    ...children,
+  const isDrawer = title === "日志详情" || title === "原始日志";
+  dialog.classList.toggle("modal-drawer", isDrawer);
+  const closeBtn = btn("✕ 关闭", () => dialog.close());
+  closeBtn.className = "modal-close-btn";
+  closeBtn.title = "关闭 (Esc)";
+  const head = append(
+    el("header", "modal-head"),
+    el("h2", "", title),
+    closeBtn,
   );
+  const scroll = el("div", "modal-scroll");
+  scroll.append(...children);
+  dialogBody.replaceChildren(head, scroll);
   if (!dialog.open) dialog.showModal();
+  scroll.scrollTop = 0;
 }
 function download(name, blob) {
   const url = URL.createObjectURL(blob),

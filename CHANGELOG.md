@@ -2,6 +2,18 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.2.1] - 2026-12-18
+
+### 线上问题修复与体验提升
+- **修复浅色模式下日志详情「黑底黑字」问题**（`services/log-engine/yxl_embed.css`）：
+  - 将详情弹窗与表格内的 `<pre>` 结构化 JSON 代码块改为浅灰底 `#f6f7f9` + 深灰字 `#181c25` + 细边框 `#e2e2e4`；
+  - 将日志列表展开区（`.lq-result-detail` / `.lq-result-values`）统一适配为浅灰卡片 `#f9f9fb` + 夜莺紫字段名 `#5720b6` + 深色字段值 `#181c25`；
+  - 详情弹窗顶部操作栏设为 `sticky` 吸顶，避免长日志滚动后丢失操作按钮；
+  - 同步校准深色模式下 `<pre>` 与展开区的对比度与层级。
+- **支持 `dev02-hz` 生产/测试环境复用部署**（`deploy/docker-compose.dev02.yaml`、`deploy/nginx-dev02.conf`）：
+  - `log-engine` 支持通过 `RD_ROLES_CONFIG` 直连既有 RDS MySQL（`yxl_db`）+ ES 8.5.3 + Kafka；
+  - `ssl-monitor` 补齐夜莺 JWT 登录态鉴权。
+
 ## [v0.2.0] - 2026-12-18
 
 ### 新增与融合

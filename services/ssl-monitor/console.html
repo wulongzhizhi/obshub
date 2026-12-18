@@ -375,6 +375,13 @@ const API = "/api/n9e/ssl";
 let allItems = [];
 let addMode = "probe";
 
+function authHeaders(extra = {}) {
+  const h = { ...extra };
+  const t = localStorage.getItem("access_token");
+  if (t) h["Authorization"] = "Bearer " + t;
+  return h;
+}
+
 function toast(m) {
   const el = document.getElementById("toast");
   el.textContent = m;
@@ -412,8 +419,9 @@ function readFile(input) {
 }
 
 async function loadCerts() {
-  const res = await fetch(API + "/api/v1/ssl/certs");
+  const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders() });
   const d = await res.json();
+  if (!res.ok) return toast(d.error || "请先登录夜莺");
   const s = d.summary || {};
   allItems = d.items || [];
   document.getElementById("kTotal").textContent = s.total ?? 0;
@@ -461,7 +469,7 @@ async function submitAdd() {
       if (!hostname) return toast("请输入域名或 IP");
       const res = await fetch(API + "/api/v1/ssl/probe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ hostname, port, name, owner })
       });
       const d = await res.json();
@@ -478,7 +486,7 @@ async function submitAdd() {
       if (!pem) return toast("请先选择或粘贴 PEM 证书内容");
       const res = await fetch(API + "/api/v1/ssl/import", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ name, pem })
       });
       const d = await res.json();
@@ -496,7 +504,7 @@ async function submitAdd() {
 }
 
 async function delCert(id) {
-  await fetch(API + "/api/v1/ssl/certs/" + id, { method: "DELETE" });
+  await fetch(API + "/api/v1/ssl/certs/" + id, { method: "DELETE", headers: authHeaders() });
   toast("已删除证书记录");
   loadCerts();
 }

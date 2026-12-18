@@ -1,0 +1,101 @@
+networks:
+  compose-rds_nightingale:
+    external: true
+  yxl-dev02_yxl:
+    external: true
+
+services:
+  obshub-n9e:
+    image: flashcatcloud/nightingale:v9.4.0
+    container_name: obshub-n9e
+    hostname: nightingale
+    restart: always
+    environment:
+      GIN_MODE: release
+      TZ: Asia/Shanghai
+    volumes:
+      - /data/software/yeying/docker/compose-rds/n9eetc:/app/etc
+    ports:
+      - "20090:20090"
+    networks:
+      - compose-rds_nightingale
+    command: ["/app/n9e"]
+
+  obshub-log-engine:
+    image: obshub-log-engine:v0.2.0-amd64
+    container_name: obshub-log-engine
+    restart: always
+    environment:
+      TZ: Asia/Shanghai
+      YXL_SLIM_HOST: "0.0.0.0"
+      YXL_SLIM_PORT: "19680"
+      N9E_BASE_URL: "http://obshub-n9e:17000"
+      RD_STATE_DIR: "/state"
+      RD_ROLES_CONFIG: "/run/yxl-roles/config.json"
+      RD_INGEST_CONTROL_TOKEN_FILE: "/run/yxl-control/token"
+      RD_INGEST_CONTROL_URL: "http://admin:19672"
+      RD_INGEST_FORWARD_URL: "http://gateway:8082"
+      RD_INGEST_MODE: "kafka"
+      RD_FLOW_ENABLED: "1"
+      RD_SYSLOG_ENABLED: "0"
+      RD_ES_HOST: "172.17.124.147"
+      RD_ES_PORT: "9200"
+      RD_ES_LABEL_AGG_TIMEOUT: "10s"
+      RD_ES_MESSAGE_WILDCARD: "0"
+      RD_ES_REFRESH_INTERVAL: "15s"
+      RD_ES_REPLICAS: "0"
+      RD_KAFKA_BROKERS: "kafka:9092"
+      RD_KAFKA_COMPRESSION: "lz4"
+      RD_KAFKA_INTAKE_PARTITIONS: "6"
+      RD_KAFKA_POLL_RECORDS: "128"
+      RD_KAFKA_RECOVER_OUT_OF_RANGE: "1"
+      RD_KAFKA_SPREAD_PARTITIONS: "1"
+      RD_DEFAULT_RETENTION_DAYS: "1"
+      RD_INTERNAL_LOG_RETENTION_DAYS: "1"
+      RD_LICENSE_MODE: "local"
+      YXL_COLLECTOR_INGEST_URI: "http://127.0.0.1:19881/rd/ingest"
+      YXL_DISABLE_AGENT_METRICS: "1"
+      YXL_PUBLIC_HTTP: "1"
+      YXL_VM_WRITE_URL: "http://172.17.124.147:8428/api/v1/write"
+    volumes:
+      - /data/software/yxl/state:/state
+      - /data/software/yxl/control:/run/yxl-control
+      - /data/software/yxl/role-config:/run/yxl-roles
+    networks:
+      - compose-rds_nightingale
+      - yxl-dev02_yxl
+    depends_on:
+      - obshub-n9e
+
+  obshub-ssl-monitor:
+    image: obshub-ssl-monitor:v0.2.0-amd64
+    container_name: obshub-ssl-monitor
+    restart: always
+    environment:
+      TZ: Asia/Shanghai
+      SSL_MONITOR_HOST: "0.0.0.0"
+      SSL_MONITOR_PORT: "19690"
+      SSL_STATE_DIR: "/state"
+      N9E_BASE_URL: "http://obshub-n9e:17000"
+    volumes:
+      - /data/software/obshub/ssl-state:/state
+    networks:
+      - compose-rds_nightingale
+    depends_on:
+      - obshub-n9e
+
+  obshub-gateway:
+    image: docker.m.daocloud.io/library/nginx:1.27-alpine
+    container_name: obshub-gateway
+    restart: always
+    ports:
+      - "17000:80"
+    volumes:
+      - /data/software/obshub/deploy/nginx-dev02.conf:/etc/nginx/conf.d/default.conf:ro
+      - /data/software/obshub/services/n9e-extension:/etc/nginx/obshub:ro
+    networks:
+      - compose-rds_nightingale
+    depends_on:
+      - obshub-n9e
+      - obshub-log-engine
+      - obshub-ssl-monitor

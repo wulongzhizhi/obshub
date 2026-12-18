@@ -14,6 +14,9 @@ import os
 import sqlite3
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -84,6 +87,39 @@ def _prom_escape(val: str) -> str:
     return str(val).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
+_AUTH_CACHE: dict[str, float] = {}
+
+
+def _verify_n9e_jwt(headers) -> tuple[bool, str]:
+    base_url = os.environ.get("N9E_BASE_URL", "").rstrip("/")
+    if not base_url:
+        return True, ""
+    auth = (headers.get("Authorization") or "").strip()
+    if not auth.lower().startswith("bearer "):
+        return False, "请先登录夜莺"
+    token = auth[7:].strip()
+    if not token:
+        return False, "缺少有效夜莺 Token"
+    now = time.time()
+    if _AUTH_CACHE.get(token, 0) > now:
+        return True, ""
+    req = urllib.request.Request(
+        f"{base_url}/api/n9e/self/profile",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if data.get("err") or not (data.get("dat") or {}).get("username"):
+                return False, "夜莺登录态无效"
+            _AUTH_CACHE[token] = now + 30.0
+            return True, ""
+    except urllib.error.HTTPError:
+        return False, "夜莺登录态已失效，请重新登录"
+    except Exception as exc:
+        return False, f"夜莺认证校验失败: {exc}"
+
+
 class SSLHandler(BaseHTTPRequestHandler):
     server_version = "obshub-ssl-monitor/0.2.0"
 
@@ -145,6 +181,11 @@ class SSLHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            ok, auth_err = _verify_n9e_jwt(self.headers)
+            if not ok:
+                self._send_json(401, {"error": auth_err})
+                return
+
             if method == "GET" and path == "/api/v1/ssl/certs":
                 with DB_LOCK:
                     conn = open_db()

@@ -941,3 +941,108 @@ html[data-n9e-theme="dark"] .lq-more-list button:hover {
 .lq-results .log-hist .chart {
   height: 74px !important;
 }
+
+/* ============================================================================
+ * 8. Log Detail Modal, Expanded Row & Structured JSON <pre> Light/Dark Fixes (v0.2.1)
+ * ============================================================================ */
+
+/* Light mode: fix dark-on-dark <pre>, expanded log detail, table pre, and sticky modal header */
+html[data-n9e-theme="light"] pre,
+html[data-n9e-theme="light"] .tablebox td pre,
+html[data-n9e-theme="light"] #dialog-body pre {
+  background: #f6f7f9 !important;
+  color: #181c25 !important;
+  border: 1px solid #e2e2e4 !important;
+  border-radius: 6px !important;
+  padding: 10px 12px !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  font-size: 12px !important;
+  line-height: 1.6 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-detail,
+html[data-n9e-theme="light"] .lq-result-row.expanded .lq-result-detail {
+  background: #f9f9fb !important;
+  border: 1px solid #e2e2e4 !important;
+  border-radius: 6px !important;
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-values {
+  background: transparent !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-values dt {
+  color: #5720b6 !important;
+  font-weight: 600 !important;
+}
+
+html[data-n9e-theme="light"] .lq-result-values dd {
+  color: #181c25 !important;
+}
+
+html[data-n9e-theme="light"] dialog {
+  background: #ffffff !important;
+  color: #181c25 !important;
+  border: 1px solid #e2e2e4 !important;
+  box-shadow: 0 18px 48px rgba(12, 16, 24, 0.18) !important;
+}
+
+html[data-n9e-theme="light"] dialog::backdrop {
+  background: rgba(12, 16, 24, 0.42) !important;
+}
+
+html[data-n9e-theme="light"] dialog header,
+html[data-n9e-theme="light"] #dialog-body > .toolbar:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e2e4 !important;
+  padding-bottom: 10px;
+}
+
+html[data-n9e-theme="light"] #dialog-body .pairs dt {
+  color: #657386 !important;
+}
+
+html[data-n9e-theme="light"] #dialog-body .pairs dd {
+  color: #181c25 !important;
+}
+
+/* Dark mode: consistent high-contrast surface for <pre>, expanded detail, and modal */
+html[data-n9e-theme="dark"] pre,
+html[data-n9e-theme="dark"] .tablebox td pre,
+html[data-n9e-theme="dark"] #dialog-body pre {
+  background: #1b1b1d !important;
+  color: #e5e7eb !important;
+  border: 1px solid #2c2c30 !important;
+  border-radius: 6px !important;
+  padding: 10px 12px !important;
+}
+
+html[data-n9e-theme="dark"] .lq-result-detail,
+html[data-n9e-theme="dark"] .lq-result-row.expanded .lq-result-detail {
+  background: #1b1b1d !important;
+  border: 1px solid #2c2c30 !important;
+  border-radius: 6px !important;
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] .lq-result-values dt {
+  color: #c4b5fd !important;
+}
+
+html[data-n9e-theme="dark"] .lq-result-values dd {
+  color: #f2f2f2 !important;
+}
+
+html[data-n9e-theme="dark"] dialog header,
+html[data-n9e-theme="dark"] #dialog-body > .toolbar:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #161618 !important;
+  border-bottom: 1px solid #2c2c30 !important;
+  padding-bottom: 10px;
+}

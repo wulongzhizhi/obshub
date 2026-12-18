@@ -260,6 +260,8 @@ def scope_clause(actor, alias="s"):
     if scope == "all":
         return "1", []
     if scope == "busi_group":
+        if os.environ.get("RD_ROLES_CONFIG", "").strip():
+            return "1", []
         gids = [int(g) for g in (actor.get("busi_group_ids") or [])]
         if not gids:
             return "0", []

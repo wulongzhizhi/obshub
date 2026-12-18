@@ -36,7 +36,9 @@ import collector_hub  # noqa: E402
 import dashboard_stats  # noqa: E402
 import dataflow  # noqa: E402
 import logdata  # noqa: E402
+import mysql_db  # noqa: E402
 import ops  # noqa: E402
+import runtime_mysql  # noqa: E402
 import sysinput  # noqa: E402
 from n9e_bridge.auth import AuthError, authenticate_request  # noqa: E402
 from n9e_bridge.datasource_sync import NightingaleSyncClient  # noqa: E402
@@ -66,7 +68,13 @@ CREATE TABLE IF NOT EXISTS users(
 """
 
 
-def open_db() -> sqlite3.Connection:
+def _use_external_mysql() -> bool:
+    return bool(os.environ.get("RD_ROLES_CONFIG", "").strip())
+
+
+def open_db():
+    if _use_external_mysql():
+        return mysql_db.connect(runtime_mysql.read_profile())
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     db_path = STATE_DIR / "yxl_slim.db"
     conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
@@ -77,6 +85,15 @@ def open_db() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    if _use_external_mysql():
+        # Reuse existing YXL RDS MySQL schema as-is (zero DDL risk)
+        with DB_LOCK:
+            conn = open_db()
+            try:
+                conn.execute("SELECT 1").fetchone()
+            finally:
+                conn.close()
+        return
     with DB_LOCK:
         conn = open_db()
         try:
@@ -271,8 +288,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                 with DB_LOCK:
                     conn = open_db()
                     try:
-                        # Ensure Nightingale user exists in local users table for FK consistency
-                        if actor is not None:
+                        # Ensure Nightingale user exists in local SQLite users table for FK consistency
+                        if actor is not None and not _use_external_mysql():
                             conn.execute(
                                 "INSERT OR IGNORE INTO users(id,username,role,scope,nickname) VALUES(?,?,?,?,?)",
                                 (actor["id"], actor["username"], actor["role"], actor["scope"], actor["nickname"]),

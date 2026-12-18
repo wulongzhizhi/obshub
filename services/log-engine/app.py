@@ -56,7 +56,15 @@ FUSED_PAGE_IDS = {
 FUSED_PAGES = [p for p in catalog.PAGES if p["id"] in FUSED_PAGE_IDS]
 
 SLIM_MODULES = (logdata, sysinput, ops, dataflow, agent_setup, collector_hub)
-AGENT_OPEN = {"/rd/agent-file-backup", "/rd/ingest", "/rd/agent-heartbeat", "/rd/agent-batch"}
+AGENT_OPEN = {
+    "/rd/agent-file-backup",
+    "/rd/ingest",
+    "/rd/agent-heartbeat",
+    "/rd/agent-batch",
+    "/rd/collectors/agent-sync.py",
+    "/rd/collectors/heartbeat",
+    "/rd/collectors/sync",
+}
 
 MINIMAL_CORE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -295,11 +303,19 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 (actor["id"], actor["username"], actor["role"], actor["scope"], actor["nickname"]),
                             )
                         dispatched = None
-                        for module in SLIM_MODULES:
-                            result = module.dispatch(conn, method, path, qs, body, None if path in AGENT_OPEN else actor)
-                            if result is not None:
-                                dispatched = result
-                                break
+                        if path in ("/rd/collectors/agent-sync.py", "/rd/collectors/heartbeat", "/rd/collectors/sync"):
+                            dispatched = collector_hub.dispatch_node(conn, method, path, qs, body, self.headers)
+                            if dispatched is not None and path == "/rd/collectors/agent-sync.py":
+                                status, payload = dispatched
+                                if status == 200 and isinstance(payload, dict) and "script" in payload:
+                                    self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
+                                    return
+                        if dispatched is None:
+                            for module in SLIM_MODULES:
+                                result = module.dispatch(conn, method, path, qs, body, None if path in AGENT_OPEN else actor)
+                                if result is not None:
+                                    dispatched = result
+                                    break
                         if dispatched is None:
                             self._send_json(404, {"error": f"接口不存在: {method} {path}"})
                             return

@@ -61,11 +61,40 @@ def open_db() -> sqlite3.Connection:
     return conn
 
 
+def _normalize_host(raw: str, default_port: int = 443) -> tuple[str, int]:
+    s = (raw or "").strip().lower()
+    if "://" in s:
+        s = s.split("://", 1)[1]
+    s = s.split("/", 1)[0].strip()
+    port = default_port
+    if ":" in s and not s.startswith("["):
+        host_part, port_part = s.rsplit(":", 1)
+        if port_part.isdigit():
+            s = host_part.strip()
+            port = int(port_part)
+    if not s:
+        raise ValueError("请输入有效的域名或 IP")
+    if port <= 0 or port > 65535:
+        raise ValueError("端口必须在 1-65535 之间")
+    return s, port
+
+
 def init_db() -> None:
     with DB_LOCK:
         conn = open_db()
         try:
             conn.executescript(SCHEMA)
+            # Normalize existing domains & deduplicate historical duplicates (keep latest id)
+            conn.execute("UPDATE ssl_certs SET domain = LOWER(TRIM(domain)) WHERE domain != LOWER(TRIM(domain))")
+            conn.execute(
+                """DELETE FROM ssl_certs
+                   WHERE id NOT IN (
+                     SELECT MAX(id) FROM ssl_certs GROUP BY source, domain, port
+                   )"""
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_ssl_certs_target ON ssl_certs(source, domain, port)"
+            )
             conn.commit()
         finally:
             conn.close()
@@ -121,7 +150,7 @@ def _verify_n9e_jwt(headers) -> tuple[bool, str]:
 
 
 class SSLHandler(BaseHTTPRequestHandler):
-    server_version = "obshub-ssl-monitor/0.2.0"
+    server_version = "obshub-ssl-monitor/0.2.4"
 
     def log_message(self, fmt: str, *args) -> None:
         sys.stdout.write(f"[ssl-monitor] {self.address_string()} - {fmt % args}\n")
@@ -206,44 +235,102 @@ class SSLHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 pem = body.get("pem") or ""
                 parsed = parse_pem_bytes(pem)
-                name = (body.get("name") or parsed["domain"]).strip()
+                domain = (parsed["domain"] or "").strip().lower()
+                name = (body.get("name") or domain).strip()
                 owner = (body.get("owner") or "").strip()
                 note = (body.get("note") or "").strip()
                 now = _now_iso()
+                updated = False
                 with DB_LOCK:
                     conn = open_db()
                     try:
-                        cur = conn.execute(
-                            """INSERT INTO ssl_certs
-                               (name, source, domain, port, sni_name, san_json, issuer, serial_number,
-                                valid_from, valid_to, owner, note, last_checked_at, created_at)
-                               VALUES(?, 'import', ?, 443, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (
-                                name,
-                                parsed["domain"],
-                                json.dumps(parsed["san_list"], ensure_ascii=False),
-                                parsed["issuer"],
-                                parsed["serial_number"],
-                                parsed["valid_from"],
-                                parsed["valid_to"],
-                                owner,
-                                note,
-                                now,
-                                now,
-                            ),
-                        )
-                        conn.commit()
-                        row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (cur.lastrowid,)).fetchone()
+                        existing = conn.execute(
+                            "SELECT * FROM ssl_certs WHERE source='import' AND domain=? AND port=443",
+                            (domain,),
+                        ).fetchone()
+                        if existing is not None:
+                            if existing["serial_number"] == parsed["serial_number"]:
+                                self._send_json(
+                                    409,
+                                    {
+                                        "error": f"证书 {domain}（相同序列号）已存在，无需重复导入",
+                                        "existing_id": existing["id"],
+                                    },
+                                )
+                                return
+                            conn.execute(
+                                """UPDATE ssl_certs
+                                   SET name=?, san_json=?, issuer=?, serial_number=?,
+                                       valid_from=?, valid_to=?, owner=?, note=?, last_checked_at=?
+                                   WHERE id=?""",
+                                (
+                                    name or existing["name"],
+                                    json.dumps(parsed["san_list"], ensure_ascii=False),
+                                    parsed["issuer"],
+                                    parsed["serial_number"],
+                                    parsed["valid_from"],
+                                    parsed["valid_to"],
+                                    owner or existing["owner"],
+                                    note or existing["note"],
+                                    now,
+                                    existing["id"],
+                                ),
+                            )
+                            conn.commit()
+                            row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (existing["id"],)).fetchone()
+                            updated = True
+                        else:
+                            cur = conn.execute(
+                                """INSERT INTO ssl_certs
+                                   (name, source, domain, port, sni_name, san_json, issuer, serial_number,
+                                    valid_from, valid_to, owner, note, last_checked_at, created_at)
+                                   VALUES(?, 'import', ?, 443, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                (
+                                    name,
+                                    domain,
+                                    json.dumps(parsed["san_list"], ensure_ascii=False),
+                                    parsed["issuer"],
+                                    parsed["serial_number"],
+                                    parsed["valid_from"],
+                                    parsed["valid_to"],
+                                    owner,
+                                    note,
+                                    now,
+                                    now,
+                                ),
+                            )
+                            conn.commit()
+                            row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (cur.lastrowid,)).fetchone()
                     finally:
                         conn.close()
-                self._send_json(200, _enrich_row(row))
+                res_obj = _enrich_row(row)
+                res_obj["updated"] = updated
+                self._send_json(200, res_obj)
                 return
 
             if method == "POST" and path == "/api/v1/ssl/probe":
                 body = self._read_json()
-                hostname = (body.get("hostname") or "").strip()
-                port = int(body.get("port") or 443)
-                sni_name = (body.get("sni_name") or hostname).strip()
+                raw_port = int(body.get("port") or 443)
+                hostname, port = _normalize_host(body.get("hostname") or "", default_port=raw_port)
+                sni_name = (body.get("sni_name") or hostname).strip().lower()
+                with DB_LOCK:
+                    conn = open_db()
+                    try:
+                        existing = conn.execute(
+                            "SELECT id FROM ssl_certs WHERE source='probe' AND domain=? AND port=?",
+                            (hostname, port),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                if existing is not None:
+                    self._send_json(
+                        409,
+                        {
+                            "error": f"域名 {hostname}:{port} 已在监控列表中，无需重复添加（可在列表行点击「检测」刷新）",
+                            "existing_id": existing["id"],
+                        },
+                    )
+                    return
                 parsed = probe_remote_tls(hostname, port=port, sni_name=sni_name)
                 name = (body.get("name") or f"{hostname}:{port}").strip()
                 owner = (body.get("owner") or "").strip()
@@ -259,7 +346,7 @@ class SSLHandler(BaseHTTPRequestHandler):
                                VALUES(?, 'probe', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
                                 name,
-                                parsed["domain"],
+                                hostname,
                                 port,
                                 sni_name,
                                 json.dumps(parsed["san_list"], ensure_ascii=False),
@@ -275,9 +362,55 @@ class SSLHandler(BaseHTTPRequestHandler):
                         )
                         conn.commit()
                         row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (cur.lastrowid,)).fetchone()
+                    except sqlite3.IntegrityError:
+                        self._send_json(
+                            409,
+                            {"error": f"域名 {hostname}:{port} 已在监控列表中，无需重复添加"},
+                        )
+                        return
                     finally:
                         conn.close()
                 self._send_json(200, _enrich_row(row))
+                return
+
+            if method == "POST" and path.startswith("/api/v1/ssl/certs/") and path.endswith("/check"):
+                cid = int(path.split("/")[-2])
+                with DB_LOCK:
+                    conn = open_db()
+                    try:
+                        row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (cid,)).fetchone()
+                    finally:
+                        conn.close()
+                if row is None:
+                    self._send_json(404, {"error": "证书记录不存在"})
+                    return
+                if row["source"] != "probe":
+                    self._send_json(400, {"error": "导入的离线证书不支持远程探测，请直接重新导入新证书覆盖更新"})
+                    return
+                parsed = probe_remote_tls(row["domain"], port=int(row["port"]), sni_name=row["sni_name"] or row["domain"])
+                now = _now_iso()
+                with DB_LOCK:
+                    conn = open_db()
+                    try:
+                        conn.execute(
+                            """UPDATE ssl_certs
+                               SET san_json=?, issuer=?, serial_number=?, valid_from=?, valid_to=?, last_checked_at=?
+                               WHERE id=?""",
+                            (
+                                json.dumps(parsed["san_list"], ensure_ascii=False),
+                                parsed["issuer"],
+                                parsed["serial_number"],
+                                parsed["valid_from"],
+                                parsed["valid_to"],
+                                now,
+                                cid,
+                            ),
+                        )
+                        conn.commit()
+                        updated_row = conn.execute("SELECT * FROM ssl_certs WHERE id=?", (cid,)).fetchone()
+                    finally:
+                        conn.close()
+                self._send_json(200, _enrich_row(updated_row))
                 return
 
             if method == "DELETE" and path.startswith("/api/v1/ssl/certs/"):

@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.2.4] - 2026-12-18
+
+### 证书管理防重复与节点同步接管准备
+- **证书管理去重、续签友好与单行检测**（`services/ssl-monitor/app.py`、`console.html`）：
+  - 域名入库前统一归一化（去空格、转小写、自动剥离 `https://` 与路径、支持直接粘贴 `domain:port`）；
+  - 为 `ssl_certs` 建立 `UNIQUE(source, domain, port)` 唯一索引，启动时自动清理历史重复记录（保留最新一条），同时彻底消除 Prometheus `/metrics` 重复标签样本隐患；
+  - 重复探测相同域名返回 `409 Conflict` 明确提示；导入证书时同序列号拦截防重、同域名新序列号（续签）自动覆盖更新；
+  - 列表每行新增「检测」按钮一键即时刷新证书有效期，并精简与名称完全重复的副标题显示。
+- **放行节点采集同步机器接口**（`services/log-engine/app.py`）：
+  - 在 `AGENT_OPEN` 白名单新增 `/rd/collectors/agent-sync.py`、`/rd/collectors/heartbeat`、`/rd/collectors/sync`（走节点接入令牌鉴权），支持后续停掉旧 YXL 后直接由 ObsHub `:17000` 接管全部节点同步。
+
 ## [v0.2.3] - 2026-12-18
 
 ### 全站浅色/深色主题加固与弹窗表格体验修复

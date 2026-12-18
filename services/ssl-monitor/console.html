@@ -431,6 +431,10 @@ async function loadCerts() {
   renderTable();
 }
 
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
 function renderTable() {
   const q = document.getElementById("filterQ").value.trim().toLowerCase();
   const st = document.getElementById("filterStatus").value;
@@ -442,19 +446,43 @@ function renderTable() {
   document.getElementById("tbody").innerHTML = list.map(c => {
     const cls = c.status === "expired" ? "tag-err" : c.status === "expiring_soon" ? "tag-warn" : "tag-ok";
     const lbl = c.status === "expired" ? "已过期" : c.status === "expiring_soon" ? "即将到期" : "正常";
+    const addr = c.source === "probe" ? `${c.domain}:${c.port}` : c.domain;
+    const showSub = (c.name && c.name.toLowerCase() !== addr.toLowerCase()) || Boolean(c.owner);
+    const subParts = [];
+    if (c.name && c.name.toLowerCase() !== addr.toLowerCase()) subParts.push(addr);
+    if (c.owner) subParts.push(c.owner);
+    const checkBtn = c.source === "probe"
+      ? `<button class="btn-sm" onclick="checkCert(${c.id}, this)">检测</button> `
+      : "";
     return `<tr>
       <td>
-        <strong>${c.name}</strong>
-        <div style="font-size:11.5px;color:var(--muted)">${c.domain}${c.source === "probe" ? ":" + c.port : ""}${c.owner ? " · " + c.owner : ""}</div>
+        <strong>${esc(c.name || addr)}</strong>
+        ${showSub ? `<div style="font-size:11.5px;color:var(--muted)">${esc(subParts.join(" · "))}</div>` : ""}
       </td>
       <td><span class="tag tag-src">${c.source === "import" ? "证书导入" : "域名探测"}</span></td>
-      <td>${c.issuer}</td>
-      <td>${(c.valid_to || "").slice(0, 19).replace("T", " ")}</td>
+      <td>${esc(c.issuer)}</td>
+      <td>${esc((c.valid_to || "").slice(0, 19).replace("T", " "))}</td>
       <td><strong>${c.days_left} 天</strong></td>
       <td><span class="tag ${cls}">${lbl}</span></td>
-      <td><button class="btn-sm" onclick="delCert(${c.id})">删除</button></td>
+      <td style="white-space:nowrap">${checkBtn}<button class="btn-sm" onclick="delCert(${c.id})">删除</button></td>
     </tr>`;
   }).join("") || '<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:24px">暂无证书，请点击右上角「+ 添加」录入域名或导入证书文件</td></tr>';
+}
+
+async function checkCert(id, btnEl) {
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "检测中..."; }
+  try {
+    const res = await fetch(API + "/api/v1/ssl/certs/" + id + "/check", {
+      method: "POST",
+      headers: authHeaders()
+    });
+    const d = await res.json();
+    if (!res.ok) return toast(d.error || "检测失败");
+    toast(`检测完成：${d.domain}，剩余 ${d.days_left} 天`);
+    loadCerts();
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = "检测"; }
+  }
 }
 
 async function submitAdd() {
@@ -491,7 +519,7 @@ async function submitAdd() {
       });
       const d = await res.json();
       if (!res.ok) return toast(d.error || "导入失败");
-      toast(`导入成功：${d.domain}，剩余 ${d.days_left} 天`);
+      toast(d.updated ? `已更新为新证书：${d.domain}，剩余 ${d.days_left} 天` : `导入成功：${d.domain}，剩余 ${d.days_left} 天`);
       document.getElementById("impPem").value = "";
       document.getElementById("impName").value = "";
       document.getElementById("pemFile").value = "";

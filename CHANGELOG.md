@@ -2,6 +2,13 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.2.6] - 2026-12-18
+
+### 日志查询极简高性能优化（仅 ~25 行核心改动）
+- **解除 MySQL 模式全局 `DB_LOCK` 串行阻塞**（`services/log-engine/app.py`）：外部 RDS MySQL 模式放开并发查询，前端 `search` / `histogram` / `fields` / `label-values` 真正并行执行，不再排队互锁（本地 SQLite 仍保持线程安全锁）。
+- **ES 按查询时间范围精准裁剪日期索引**（`services/log-engine/engine/pilot_search.py`）：14 天内查询自动收缩为命中的 `YYYY-MM-DD` 索引列表，避免跨历史日期分片扇出。
+- **单字段 `ts` BKD 树剪枝排序**（`services/log-engine/engine/pilot_search.py`）：移除冗余二级 `id` 排序，千万级单分片下显著降低 ES 排序扫描耗时。
+
 ## [v0.2.5] - 2026-12-18
 
 ### 日志/采集零白屏秒切与性能全面提速

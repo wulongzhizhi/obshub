@@ -80,6 +80,10 @@ def _use_external_mysql() -> bool:
     return bool(os.environ.get("RD_ROLES_CONFIG", "").strip())
 
 
+def _db_guard():
+    return contextlib.nullcontext() if _use_external_mysql() else DB_LOCK
+
+
 def open_db():
     if _use_external_mysql():
         return mysql_db.connect(runtime_mysql.read_profile())
@@ -293,7 +297,7 @@ class SlimHandler(BaseHTTPRequestHandler):
         if path.startswith("/rd/"):
             try:
                 body = _read_json_body(self) if method != "GET" else {}
-                with DB_LOCK:
+                with _db_guard():
                     conn = open_db()
                     try:
                         # Ensure Nightingale user exists in local SQLite users table for FK consistency

@@ -1,7 +1,7 @@
 """Per-store read-side cutover from authoritative database rows to indexed documents."""
 import argparse
 import contextlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 from heapq import nsmallest
 from itertools import groupby
@@ -206,15 +206,29 @@ def kafka_filters(data):
     return clauses
 
 
+def _scoped_index_path(ns, ids, data):
+    store_pat = f"-s{ids[0]}" if ids and len(ids) == 1 else "-s*"
+    start, end = data.get("start"), data.get("end")
+    if start and end:
+        try:
+            d0 = datetime.fromisoformat(logdata.iso(start).replace("Z", "+00:00")).date()
+            d1 = datetime.fromisoformat(logdata.iso(end).replace("Z", "+00:00")).date()
+            if 0 <= (d1 - d0).days <= 14:
+                days = [(d0 + timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)]
+                return "/" + ",".join(f"{ns}{store_pat}-{d}" for d in days) + "/_search"
+        except Exception:
+            pass
+    return f"/{ns}{store_pat}-*/_search"
+
+
 def scoped_documents(db, actor, data, body, selection=None, *, pit=None, allow_partial=False):
     ids = dataflow.allowed(db, actor, data) if selection is None else selection
     clauses = [{"terms": {"store_id": ids}}, *kafka_filters(data)] if ids else None
     query = {"bool": {"filter": clauses}} if clauses else {"match_none": {}}
     options = {"allow_partial_search_results": "true" if allow_partial else "false"}
     if pit is None:
-        # 单日志库查询时精准限定索引前缀，避免跨无关库分片扇出
-        suffix = f"-s{ids[0]}-*" if ids and len(ids) == 1 else "-s*"
-        path = "/" + dataflow.namespace(db) + suffix + "/_search"
+        # 按日志库与查询时间范围精准裁剪 ES 索引，避免无关库与历史日期分片扇出
+        path = _scoped_index_path(dataflow.namespace(db), ids, data)
         options.update(ignore_unavailable="true", allow_no_indices="true")
     else:
         path = "/_search"
@@ -239,9 +253,9 @@ def kafka_read(db, actor, data, max_limit, oldest):
     selection = dataflow.allowed(db, actor, data)
     if not selection:
         return {"total": 0, "items": [], "limit": limit, "offset": offset, "query_backend": "elasticsearch"}
-    # 优化：使用 date 字段 ts 排序（BKD 树）+ track_total_hits=10000 提前剪枝，避免百万级全量扫描计数
+    # 优化：纯 ts 单字段排序（BKD 树提前剪枝）+ track_total_hits=10000，避免千万级双字段排序扫描
     result = scoped_documents(db, actor, data, {
-        "track_total_hits": 10000, "sort": [{"ts": direction}, {"id": direction}],
+        "track_total_hits": 10000, "sort": [{"ts": direction}],
         "size": limit, "from": offset,
     }, selection)["hits"]
     definitions = logdata.derived_defs(db, actor)

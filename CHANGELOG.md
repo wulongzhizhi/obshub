@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.2.5] - 2026-12-18
+
+### 日志/采集零白屏秒切与性能全面提速
+- **iframe 内 SPA 路由直切（消灭 16 个子菜单切换白屏）**（`services/n9e-extension/obshub-menu.js` + `services/log-engine/static/app.js`）：
+  - `log-engine` 暴露 `window.obshubNavigate(href)`，在「日志管理（9 页）」与「日志采集（7 页）」间切换时不再重建 iframe，直接通过 `history.pushState` + `showPage()` 瞬时切页（< 50ms）；
+  - 双 iframe 保活（Keep-Alive）：日志 SPA 与「证书管理」各自独立保活，从告警/证书页面切回日志查询时保留原有查询结果与滚动位置；
+  - 登录后利用浏览器空闲时间（`requestIdleCallback`）静默预热日志 iframe，并在首次冷启动时展示纤细夜莺紫顶部进度条。
+- **Nginx 网关开启 Gzip 压缩**（`deploy/nginx-dev02.conf`）：
+  - 对 JS/CSS/JSON/SVG 启用 `gzip on`（5 级压缩），首次公网传输体积压减 ~75%+；`/obshub-menu.js` 附加 `?v=0.2.5` 防缓存。
+- **证书管理「刷新列表」加载反馈**（`services/ssl-monitor/console.html`）：点击刷新显示「刷新中...」状态、`cache: "no-store"` 强拉最新数据并弹出条数提示。
+
 ## [v0.2.4] - 2026-12-18
 
 ### 证书管理防重复与节点同步接管准备

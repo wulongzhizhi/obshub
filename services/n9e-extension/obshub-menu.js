@@ -1,6 +1,8 @@
-/* ObsHub Nightingale Sidebar Extension v0.2.0
+/* ObsHub Nightingale Sidebar Extension v0.2.5
  * - Mounts 日志管理 (9 pages), 日志采集 (7 pages), 证书管理 into Nightingale native sidebar
- * - Real-time Light/Dark theme synchronization into embedded iframes
+ * - Dual Keep-Alive iframes (log SPA + SSL console) — zero reload when switching back
+ * - Instant SPA navigation via obshubNavigate() across all 16 log/collector pages (zero white flash)
+ * - Idle background pre-warming of the log SPA + real-time Light/Dark theme sync
  */
 (function () {
   "use strict";
@@ -50,6 +52,7 @@
     '<svg width="1em" height="1em" fill="currentColor" viewBox="0 0 24 24"><path d="m14.471 11.529-3.333-3.334a.667.667 0 0 0-.943.943L13.057 12l-2.862 2.862a.668.668 0 0 0 .47 1.146.668.668 0 0 0 .473-.203l3.333-3.334a.666.666 0 0 0 0-.942Z"></path></svg>';
 
   let activeHref = null;
+  let prewarmed = false;
   const openState = { "obshub-log-mgmt": true, "obshub-log-collect": false, "obshub-ssl": false };
 
   function currentTheme() {
@@ -60,10 +63,12 @@
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    const iframe = document.getElementById("obshub-iframe");
-    if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
-      iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
-    }
+    ["obshub-iframe-log", "obshub-iframe-ssl"].forEach((id) => {
+      const iframe = document.getElementById(id);
+      if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
+        iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
+      }
+    });
   }
 
   function ensureStyles() {
@@ -75,29 +80,101 @@
       .obshub-group.is-open .obshub-chev { transform: rotate(90deg); }
       .obshub-subitem.is-active { background: var(--fc-sidemenu-item-active-bg, rgba(108, 83, 177, 0.14)) !important; font-weight: 600; }
       .obshub-subitem.is-active span { color: var(--fc-sidemenu-item-active-text, #6c53b1) !important; }
-      #obshub-pane { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 40; background: var(--fc-fill-1, #fff); display: none; }
-      #obshub-pane iframe { width: 100%; height: 100%; border: none; display: block; }
+      #obshub-pane { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 40; background: var(--fc-fill-1, #f7f7f8); display: none; }
+      #obshub-pane iframe { width: 100%; height: 100%; border: none; display: none; }
+      #obshub-pane iframe.is-visible { display: block; }
+      #obshub-loading-bar { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 50; background: linear-gradient(90deg, #6c53b1, #9470ff, #6c53b1); background-size: 200% 100%; animation: obshubBar 1s linear infinite; display: none; }
+      @keyframes obshubBar { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
     `;
     document.head.appendChild(style);
   }
 
-  function showEmbedded(href) {
+  function ensurePane() {
     const content = document.querySelector("#root > div > div.content");
-    if (!content) return;
+    if (!content) return null;
     if (getComputedStyle(content).position === "static") content.style.position = "relative";
     let pane = document.getElementById("obshub-pane");
     if (!pane) {
       pane = document.createElement("div");
       pane.id = "obshub-pane";
-      pane.innerHTML = '<iframe id="obshub-iframe" title="ObsHub"></iframe>';
+      pane.innerHTML =
+        '<div id="obshub-loading-bar"></div>' +
+        '<iframe id="obshub-iframe-log" title="ObsHub Logs"></iframe>' +
+        '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>';
       content.appendChild(pane);
-      pane.querySelector("iframe").addEventListener("load", syncIframeTheme);
+      ["obshub-iframe-log", "obshub-iframe-ssl"].forEach((id) => {
+        const f = document.getElementById(id);
+        f.addEventListener("load", () => {
+          f.dataset.loaded = "1";
+          const bar = document.getElementById("obshub-loading-bar");
+          if (bar) bar.style.display = "none";
+          syncIframeTheme();
+          if (id === "obshub-iframe-log" && f.dataset.pendingHref) {
+            const pending = f.dataset.pendingHref;
+            delete f.dataset.pendingHref;
+            try {
+              if (f.contentWindow && typeof f.contentWindow.obshubNavigate === "function") {
+                f.contentWindow.obshubNavigate(pending);
+              }
+            } catch (_) {}
+          }
+        });
+      });
     }
-    const iframe = pane.querySelector("iframe");
+    return pane;
+  }
+
+  function prewarmLogIframe() {
+    if (prewarmed) return;
+    if (!localStorage.getItem("access_token")) return;
+    const pane = ensurePane();
+    if (!pane) return;
+    const logFrame = document.getElementById("obshub-iframe-log");
+    if (!logFrame || logFrame.getAttribute("src")) return;
+    prewarmed = true;
+    logFrame.setAttribute("src", "/view/search?embed=1&theme=" + currentTheme());
+  }
+
+  function showEmbedded(href) {
+    const pane = ensurePane();
+    if (!pane) return;
+    const logFrame = document.getElementById("obshub-iframe-log");
+    const sslFrame = document.getElementById("obshub-iframe-ssl");
+    const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
-    const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
-    if (iframe.getAttribute("src") !== target) iframe.setAttribute("src", target);
+    const isLog = href.startsWith("/view/");
+
     pane.style.display = "block";
+    if (isLog) {
+      sslFrame.classList.remove("is-visible");
+      logFrame.classList.add("is-visible");
+      let navigated = false;
+      if (logFrame.dataset.loaded === "1") {
+        try {
+          if (logFrame.contentWindow && typeof logFrame.contentWindow.obshubNavigate === "function") {
+            navigated = Boolean(logFrame.contentWindow.obshubNavigate(href));
+          }
+        } catch (_) {}
+      }
+      if (!navigated) {
+        if (logFrame.getAttribute("src") && logFrame.dataset.loaded !== "1") {
+          logFrame.dataset.pendingHref = href;
+          if (bar) bar.style.display = "block";
+        } else {
+          if (bar) bar.style.display = "block";
+          logFrame.setAttribute("src", href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme);
+        }
+      }
+    } else {
+      logFrame.classList.remove("is-visible");
+      sslFrame.classList.add("is-visible");
+      const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+      if (!sslFrame.getAttribute("src")) {
+        if (bar) bar.style.display = "block";
+        sslFrame.setAttribute("src", target);
+      }
+    }
+
     syncIframeTheme();
     activeHref = href;
     document.querySelectorAll(".obshub-subitem").forEach((a) => a.classList.toggle("is-active", a.dataset.href === activeHref));
@@ -174,6 +251,10 @@
       side.addEventListener("click", (e) => {
         if (!e.target.closest(".obshub-group") && e.target.closest("a")) hideEmbedded();
       });
+    }
+    if (!prewarmed) {
+      const sched = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
+      sched(prewarmLogIframe, { timeout: 2500 });
     }
   }
 

@@ -271,7 +271,7 @@
   <div class="head">
     <h2>🔒 证书管理</h2>
     <div class="head-actions">
-      <button onclick="loadCerts()">刷新列表</button>
+      <button id="refreshBtn" onclick="loadCerts(true)">刷新列表</button>
       <button class="primary" onclick="openAddModal()">+ 添加</button>
     </div>
   </div>
@@ -418,17 +418,24 @@ function readFile(input) {
   r.readAsText(f);
 }
 
-async function loadCerts() {
-  const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders() });
-  const d = await res.json();
-  if (!res.ok) return toast(d.error || "请先登录夜莺");
-  const s = d.summary || {};
-  allItems = d.items || [];
-  document.getElementById("kTotal").textContent = s.total ?? 0;
-  document.getElementById("kNormal").textContent = s.normal ?? 0;
-  document.getElementById("kWarn").textContent = s.expiring_soon ?? 0;
-  document.getElementById("kExpired").textContent = s.expired ?? 0;
-  renderTable();
+async function loadCerts(showFeedback = false) {
+  const btn = document.getElementById("refreshBtn");
+  if (showFeedback && btn) { btn.disabled = true; btn.textContent = "刷新中..."; }
+  try {
+    const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders(), cache: "no-store" });
+    const d = await res.json();
+    if (!res.ok) return toast(d.error || "请先登录夜莺");
+    const s = d.summary || {};
+    allItems = d.items || [];
+    document.getElementById("kTotal").textContent = s.total ?? 0;
+    document.getElementById("kNormal").textContent = s.normal ?? 0;
+    document.getElementById("kWarn").textContent = s.expiring_soon ?? 0;
+    document.getElementById("kExpired").textContent = s.expired ?? 0;
+    renderTable();
+    if (showFeedback) toast(`列表已刷新（共 ${allItems.length} 条证书）`);
+  } finally {
+    if (showFeedback && btn) { btn.disabled = false; btn.textContent = "刷新列表"; }
+  }
 }
 
 function esc(s) {

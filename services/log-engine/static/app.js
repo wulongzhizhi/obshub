@@ -744,6 +744,22 @@ async function showPage(opts = {}) {
     area.replaceChildren(message(e.message), btn("重新读取", () => showPage({ force: true })));
   }
 }
+window.obshubNavigate = function (href) {
+  if (!href || !href.startsWith("/view/")) return false;
+  if (!view || !pages || !pages.length) return false;
+  if (dialog && dialog.open) dialog.close();
+  const basePath = href.split("?")[0];
+  const nextUrl = href + (href.includes("?") ? "&" : "?") + "embed=1";
+  if (location.pathname !== basePath) {
+    history.pushState({}, "", nextUrl);
+    showPage();
+  }
+  return true;
+};
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== location.origin || !ev.data || ev.data.type !== "obshub:navigate") return;
+  window.obshubNavigate(ev.data.href);
+});
 function columnLabel(key) {
   return keyText[key] || key;
 }

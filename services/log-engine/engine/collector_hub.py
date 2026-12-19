@@ -739,16 +739,26 @@ def _render_http_response_toml(host, probes):
         lines.append(f'response_timeout = "{int(p["timeout_sec"])}s"')
         lines.append(f"follow_redirects = {'true' if p['follow_redirects'] else 'false'}")
         lines.append(f"insecure_skip_verify = {'true' if p['insecure_skip_verify'] else 'false'}")
-        if int(p["expect_code"]) > 0:
-            lines.append(f"expect_response_status_code = {int(p['expect_code'])}")
+        lines.append("trace = true")
+        expect_code = int(p["expect_code"])
+        if expect_code == 200:
+            lines.append('expect_response_status_codes = "200|301|302"')
+        elif expect_code > 0:
+            lines.append(f"expect_response_status_code = {expect_code}")
         headers = p.get("headers") or {}
         if headers:
             flat_headers = []
             for k, v in headers.items():
                 flat_headers.extend([k, v])
             lines.append(f"headers = {_toml_list(flat_headers)}")
-        merged_labels = {"probe_name": p["name"], "category": p["category"]}
-        for k, v in (p.get("labels") or {}).items():
+        user_labels = dict(p.get("labels") or {})
+        merged_labels = {
+            "probe_name": p["name"],
+            "probe": user_labels.get("probe") or p["name"],
+            "compare_group": user_labels.get("compare_group") or p["name"],
+            "category": p["category"],
+        }
+        for k, v in user_labels.items():
             merged_labels[k] = v
         lines.append("[instances.labels]")
         for k, v in merged_labels.items():

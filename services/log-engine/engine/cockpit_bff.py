@@ -29,6 +29,7 @@ RANGE_SPECS = {
     "6h": (6 * 3600, 300),
     "24h": (24 * 3600, 900),
 }
+PROBE_WINDOWS = ("1m", "3m", "5m", "15m")
 
 _SSL_LINE_RE = re.compile(r'^obshub_ssl_cert_days_left\{([^}]*)\}\s+(-?\d+(?:\.\d+)?)')
 _SSL_LABEL_RE = re.compile(r'(\w+)="((?:\\.|[^"\\])*)"')
@@ -237,13 +238,14 @@ def _build_series_list(raw_series: list[dict], label_key: str = "agent_hostname"
     return out
 
 
-def get_overview(env: str, range_key: str, auth_header: str, force: bool = False) -> dict:
+def get_overview(env: str, range_key: str, auth_header: str, force: bool = False, probe_window: str = "3m") -> dict:
     env_norm = (env or "prod").strip().lower()
     if env_norm not in ("prod", "test", "all"):
         env_norm = "prod"
     rng = range_key if range_key in RANGE_SPECS else "1h"
+    pw = probe_window if probe_window in PROBE_WINDOWS else "3m"
     duration_sec, step_sec = RANGE_SPECS[rng]
-    cache_key = f"{env_norm}:{rng}"
+    cache_key = f"{env_norm}:{rng}:{pw}"
     now = time.time()
 
     if not force:
@@ -276,11 +278,11 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
     q_proc_up = _with_matcher("procstat_uptime_minimum", "", env_sel)
 
     q_http_rt = _with_matcher("http_response_response_time", "", env_sel)
-    q_http_avg3m = "avg_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + "[3m]) * 1000"
-    q_http_max3m = "max_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + "[3m]) * 1000"
+    q_http_avg3m = f"avg_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}]) * 1000"
+    q_http_max3m = f"max_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}]) * 1000"
     q_http_rc = _with_matcher("http_response_result_code", "", env_sel)
     q_http_sc = _with_matcher("http_response_response_code", "", env_sel)
-    q_http_fail3m = "max_over_time(" + _with_matcher("http_response_result_code", "", env_sel) + "[3m])"
+    q_http_fail3m = f"max_over_time(" + _with_matcher("http_response_result_code", "", env_sel) + f"[{pw}])"
     q_http_rt_rng = _with_matcher("http_response_response_time", "", env_sel) + " * 1000"
     q_http_dns_rng = "avg(" + _with_matcher("http_response_dns_time", "", env_sel) + ") * 1000"
     q_http_tcp_rng = "avg(" + _with_matcher("http_response_connect_time", "", env_sel) + ") * 1000"
@@ -793,7 +795,8 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
         "services": all_services,
         "business_services": business_services,
         "middleware_services": middleware_services,
-        "probes": probes[:25],
+        "probes": probes[:100],
+        "probe_window": pw,
         "probe_stats": probe_stats,
         "alerts": alerts_data,
         "ssl": ssl_data,
@@ -1202,8 +1205,9 @@ def dispatch(method: str, path: str, query: dict, headers) -> tuple[int, dict] |
     if path == "/rd/cockpit/overview":
         env = query.get("env", "prod")
         rng = query.get("range", "1h")
+        pw = query.get("probe_window", "3m")
         force = query.get("refresh") in ("1", "true")
-        return 200, get_overview(env, rng, auth_header, force=force)
+        return 200, get_overview(env, rng, auth_header, force=force, probe_window=pw)
     if path == "/rd/cockpit/infra":
         env = query.get("env", "prod")
         host = query.get("host", "all")

@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.6] - 2026-12-19
+
+### 业务延时排行可视化配置 & 生产 `jn-erp01` 拨测接管
+- **业务延时排行「⚙ 排行设置」弹窗（`services/log-engine/static/cockpit.html`、`engine/cockpit_bff.py`）**：
+  - 支持网页自定义 **统计窗口**（`1m / 3m / 5m / 15m`，后端 `/rd/cockpit/overview?probe_window=...` 动态聚合并按窗口独立缓存）、**显示条数**（`Top 5 / 8 / 12 / 20 / 全部`）、**预警/严重阈值（ms）**，以及按环境勾选/隐藏参与排行的探测项（全选 / 反选 / 恢复默认），偏好自动保存在浏览器 `localStorage`。
+  - 异常双统计（平均/峰值预警、严重数与异常探测项）实时跟随自定义阈值与勾选过滤结果更新；接口上限从 25 项放宽至 100 项。
+- **拨测 TOML 渲染器增强与节点同步插件隔离（`services/log-engine/engine/collector_hub.py`、`engine/tools/yxl_collector_sync.py`）**：
+  - `_render_http_response_toml()` 默认开启 `trace = true`（确保 DNS / TCP / TLS / TTFB 链路分解可用），`expect_code = 200` 自动输出 `expect_response_status_codes = "200|301|302"`，并无损保留用户自定义 `probe / compare_group / probe_type / env / service / team` 等标签；
+  - `yxl_collector_sync.py` 新增 `--categraf-plugins` 白名单参数（如 `--categraf-plugins http_response`），允许生产节点仅托管拨测插件，**绝不触碰** `config.toml`、`procstat.toml`、`nginx.toml` 与 Vector。
+- **生产 `jn-erp01` 接入**：已将原有 3 个生产探测项（`供应链首页`、`lms-管理`、`lms-学员`）无损迁入 `collector_http_probes`，并在 `jn-erp01` 启用轻量受限服务 `obshub-probe-sync.service`（`CPUQuota=5%`、`MemoryLimit=64M`），实现网页修改拨测后 15 秒内自动热同步生效。
+
 ## [v0.3.5] - 2026-12-19
 
 ### 业务应用服务总览表统一升级

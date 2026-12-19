@@ -380,14 +380,17 @@
     <div class="two-col" id="probePanel">
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">业务延时排行（3分钟平均）</div>
-          <button class="btn" id="btnGoProbes">配置拨测 ↗</button>
+          <div class="panel-title" id="bgAvgTitle">业务延时排行（3分钟平均）</div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn" id="btnProbeCfg" title="自定义统计窗口、Top N、阈值及参与排行的探测项">⚙ 排行设置</button>
+            <button class="btn" id="btnGoProbes">配置拨测 ↗</button>
+          </div>
         </div>
         <div class="bg-list" id="bgAvgBox"></div>
       </div>
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">业务延时排行（3分钟最大）</div>
+          <div class="panel-title" id="bgMaxTitle">业务延时排行（3分钟最大）</div>
           <span class="badge info" id="probeCountBadge">0 项</span>
         </div>
         <div class="bg-list" id="bgMaxBox"></div>
@@ -398,7 +401,7 @@
     <div class="two-col-left">
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">异常服务概览（3分钟平均/峰值双统计）</div>
+          <div class="panel-title" id="probeAnomalyTitle">异常服务概览（3分钟平均/峰值双统计）</div>
         </div>
         <div class="stat-lines" id="probeAnomalyBox"></div>
       </div>
@@ -648,6 +651,65 @@
     </div>
   </section>
 
+  <!-- Latency Ranking Settings Modal -->
+  <div class="drawer-mask" id="probeCfgMask" style="align-items:center;justify-content:center;">
+    <div style="width:min(520px,94vw);max-height:88vh;overflow-y:auto;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);">
+      <div class="drawer-head" style="margin-bottom:12px;padding-bottom:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:700;">业务延时排行 · 面板设置</div>
+          <div style="font-size:11.5px;color:var(--muted);">配置自动保存在当前浏览器，按环境分别记忆</div>
+        </div>
+        <button class="btn" id="probeCfgClose">关闭</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);">
+          <span>统计窗口</span>
+          <select class="btn" id="cfgProbeWin" style="width:100%;">
+            <option value="1m">最近 1 分钟</option>
+            <option value="3m">最近 3 分钟（默认）</option>
+            <option value="5m">最近 5 分钟</option>
+            <option value="15m">最近 15 分钟</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);">
+          <span>最多显示条数</span>
+          <select class="btn" id="cfgProbeTopN" style="width:100%;">
+            <option value="5">Top 5</option>
+            <option value="8">Top 8（默认）</option>
+            <option value="12">Top 12</option>
+            <option value="20">Top 20</option>
+            <option value="0">显示全部</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);">
+          <span>预警阈值（黄色，ms）</span>
+          <input class="search-input" id="cfgProbeWarn" type="number" min="50" max="30000" step="50" style="width:100%;" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);">
+          <span>严重阈值（红色，ms）</span>
+          <input class="search-input" id="cfgProbeCrit" type="number" min="100" max="60000" step="100" style="width:100%;" />
+        </label>
+      </div>
+      <div style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;color:var(--muted);">
+          <span>参与排行的探测项（取消勾选可隐藏）</span>
+          <span style="display:flex;gap:8px;">
+            <button type="button" class="btn-link" id="cfgProbeAll">全选</button>
+            <button type="button" class="btn-link" id="cfgProbeInvert">反选</button>
+          </span>
+        </div>
+        <div id="cfgProbeList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <button type="button" class="btn" id="cfgProbeReset">恢复默认</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="cfgProbeCancel">取消</button>
+          <button type="button" class="btn" id="cfgProbeSave" style="background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600;">保存并应用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Service Detail Drawer -->
   <div class="drawer-mask" id="drawerMask">
     <div class="drawer">
@@ -679,12 +741,34 @@
         infra: "服务器深度体检：CPU / iowait / 内存 / 磁盘 / 网卡 / 耗资源进程排行",
         middleware: "网关、缓存、消息队列、数据库句柄占比与连续运行时长监控",
       };
+      const PROBE_CFG_KEY = "obshub_probe_rank_cfg_v1";
+      const DEFAULT_PROBE_CFG = { window: "3m", topN: 8, warnMs: 500, critMs: 3000, hiddenByEnv: {} };
+      function loadProbeCfg() {
+        try {
+          const raw = JSON.parse(localStorage.getItem(PROBE_CFG_KEY) || "{}");
+          return {
+            window: ["1m", "3m", "5m", "15m"].includes(raw.window) ? raw.window : "3m",
+            topN: Number.isFinite(Number(raw.topN)) ? Number(raw.topN) : 8,
+            warnMs: Number(raw.warnMs) > 0 ? Number(raw.warnMs) : 500,
+            critMs: Number(raw.critMs) > 0 ? Number(raw.critMs) : 3000,
+            hiddenByEnv: raw.hiddenByEnv && typeof raw.hiddenByEnv === "object" ? raw.hiddenByEnv : {},
+          };
+        } catch (_) { return JSON.parse(JSON.stringify(DEFAULT_PROBE_CFG)); }
+      }
+      function saveProbeCfg(cfg) {
+        try { localStorage.setItem(PROBE_CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+      }
+      function probeIdOf(p) { return (p.host || "") + "||" + (p.target || p.probe_name || ""); }
+      function fmtWindowLabel(w) { return ({ "1m": "1分钟", "3m": "3分钟", "5m": "5分钟", "15m": "15分钟" }[w] || "3分钟"); }
+      function fmtMsThresh(ms) { return ms >= 1000 && ms % 1000 === 0 ? (ms / 1000) + "s" : ms + "ms"; }
+
       const initTab = new URLSearchParams(location.search).get("tab");
       const state = {
         tab: ["overview", "business", "infra", "middleware"].includes(initTab) ? initTab : "overview",
         env: "prod",
         range: "1h",
         refreshMs: 15000,
+        probeCfg: loadProbeCfg(),
         timer: null,
         data: null,
         infraData: null,
@@ -1120,20 +1204,34 @@
           });
         }
 
-        // Grafana BarGauge Latency Rankings (3m avg & 3m max)
-        const probes = d.probes || [];
-        document.getElementById("probeCountBadge").textContent = `${probes.length} 项`;
+        // Grafana BarGauge Latency Rankings (configurable window / topN / thresholds / visibility)
+        const pc = state.probeCfg;
+        const winTxt = fmtWindowLabel(d.probe_window || pc.window);
+        document.getElementById("bgAvgTitle").textContent = `业务延时排行（${winTxt}平均）`;
+        document.getElementById("bgMaxTitle").textContent = `业务延时排行（${winTxt}最大）`;
+        document.getElementById("probeAnomalyTitle").textContent = `异常服务概览（${winTxt}平均/峰值双统计）`;
+
+        const allProbes = d.probes || [];
+        const hiddenSet = new Set((pc.hiddenByEnv && pc.hiddenByEnv[state.env]) || []);
+        const probes = allProbes.filter((p) => !hiddenSet.has(probeIdOf(p)));
+        const shownLabel = allProbes.length !== probes.length
+          ? `${probes.length} / ${allProbes.length} 项`
+          : `${probes.length} 项`;
+        document.getElementById("probeCountBadge").textContent = shownLabel;
         function renderBarGauge(containerId, list, field) {
           const box = document.getElementById(containerId);
           if (!list.length) {
-            box.innerHTML = '<div class="empty-box">暂无探测数据，点击「配置拨测」添加阿里云 CDN/ESA/前端域名。</div>';
+            box.innerHTML = allProbes.length
+              ? '<div class="empty-box">所有探测项已被隐藏，点击「⚙ 排行设置」重新勾选显示。</div>'
+              : '<div class="empty-box">暂无探测数据，点击「配置拨测」添加阿里云 CDN/ESA/前端域名。</div>';
             return;
           }
-          const top = [...list].sort((a, b) => (b[field] || 0) - (a[field] || 0)).slice(0, 8);
+          const sorted = [...list].sort((a, b) => (b[field] || 0) - (a[field] || 0));
+          const top = pc.topN > 0 ? sorted.slice(0, pc.topN) : sorted;
           const maxV = Math.max(100, ...top.map((x) => x[field] || 0));
           box.innerHTML = top.map((p) => {
             const v = p[field] || 0;
-            const cls = !p.ok || v > 3000 ? "crit" : (v > 500 ? "warn" : "ok");
+            const cls = !p.ok || v > pc.critMs ? "crit" : (v > pc.warnMs ? "warn" : "ok");
             const w = Math.max(6, Math.min(100, (v / maxV) * 100));
             return `
               <div class="bg-item" title="${esc(p.target)} (${esc(p.host)})">
@@ -1152,14 +1250,18 @@
         renderBarGauge("bgAvgBox", probes, "avg3m_ms");
         renderBarGauge("bgMaxBox", probes, "max3m_ms");
 
-        // Anomaly Dual Stats
-        const ps = d.probe_stats || {};
+        // Anomaly Dual Stats (computed from visible probes & custom thresholds)
+        const avgWarn = probes.filter((p) => p.avg3m_ms > pc.warnMs && p.avg3m_ms <= pc.critMs).length;
+        const avgCrit = probes.filter((p) => p.avg3m_ms > pc.critMs).length;
+        const maxWarn = probes.filter((p) => p.max3m_ms > pc.warnMs && p.max3m_ms <= pc.critMs).length;
+        const maxCrit = probes.filter((p) => p.max3m_ms > pc.critMs).length;
+        const failCnt = probes.filter((p) => p.fail3m || !p.ok).length;
         const statsRows = [
-          { lbl: "平均预警服务数 (>500ms)", val: ps.avg_warn_500 || 0, cls: (ps.avg_warn_500 || 0) > 0 ? "warn" : "warn" },
-          { lbl: "平均严重服务数 (>3s)", val: ps.avg_crit_3000 || 0, cls: "crit" },
-          { lbl: "峰值预警服务数 (>500ms)", val: ps.max_warn_500 || 0, cls: "warn" },
-          { lbl: "峰值严重服务数 (>3s)", val: ps.max_crit_3000 || 0, cls: "crit" },
-          { lbl: "最近 3 分钟 HTTP 异常探测项", val: ps.fail3m_count || 0, cls: (ps.fail3m_count || 0) > 0 ? "crit" : "ok" },
+          { lbl: `平均预警服务数 (>${fmtMsThresh(pc.warnMs)})`, val: avgWarn, cls: "warn" },
+          { lbl: `平均严重服务数 (>${fmtMsThresh(pc.critMs)})`, val: avgCrit, cls: "crit" },
+          { lbl: `峰值预警服务数 (>${fmtMsThresh(pc.warnMs)})`, val: maxWarn, cls: "warn" },
+          { lbl: `峰值严重服务数 (>${fmtMsThresh(pc.critMs)})`, val: maxCrit, cls: "crit" },
+          { lbl: `最近 ${winTxt} HTTP 异常探测项`, val: failCnt, cls: failCnt > 0 ? "crit" : "ok" },
         ];
         document.getElementById("probeAnomalyBox").innerHTML = statsRows.map((r) => `
           <div class="stat-line ${r.cls}">
@@ -1644,7 +1746,7 @@
           btn.textContent = "刷新中...";
         }
         try {
-          const url = `/rd/cockpit/overview?env=${encodeURIComponent(state.env)}&range=${encodeURIComponent(state.range)}${force ? "&refresh=1" : ""}&_t=${Date.now()}`;
+          const url = `/rd/cockpit/overview?env=${encodeURIComponent(state.env)}&range=${encodeURIComponent(state.range)}&probe_window=${encodeURIComponent(state.probeCfg.window)}${force ? "&refresh=1" : ""}&_t=${Date.now()}`;
           const d = await apiGet(url);
           state.data = d;
           errEl.style.display = "none";
@@ -1806,6 +1908,76 @@
         if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
         else document.exitFullscreen().catch(() => {});
       });
+      // Latency Ranking Settings Modal Logic
+      function openProbeCfgModal() {
+        const pc = state.probeCfg;
+        document.getElementById("cfgProbeWin").value = pc.window;
+        document.getElementById("cfgProbeTopN").value = String(pc.topN);
+        document.getElementById("cfgProbeWarn").value = String(pc.warnMs);
+        document.getElementById("cfgProbeCrit").value = String(pc.critMs);
+        const listEl = document.getElementById("cfgProbeList");
+        const allProbes = (state.data && state.data.probes) || [];
+        const hiddenSet = new Set((pc.hiddenByEnv && pc.hiddenByEnv[state.env]) || []);
+        if (!allProbes.length) {
+          listEl.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:6px;">当前环境暂无探测项</div>';
+        } else {
+          listEl.innerHTML = allProbes.map((p) => {
+            const id = probeIdOf(p);
+            const checked = !hiddenSet.has(id) ? "checked" : "";
+            return `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;cursor:pointer;padding:3px 4px;border-radius:5px;">
+              <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                <input type="checkbox" class="cfg-probe-cb" value="${esc(id)}" ${checked} />
+                <b style="white-space:nowrap;">${esc(p.probe_name)}</b>
+                <span style="color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.target)}</span>
+              </span>
+              <span style="color:var(--muted);font-size:11px;white-space:nowrap;">${esc(p.host)}</span>
+            </label>`;
+          }).join("");
+        }
+        document.getElementById("probeCfgMask").classList.add("open");
+      }
+      function closeProbeCfgModal() {
+        document.getElementById("probeCfgMask").classList.remove("open");
+      }
+      document.getElementById("btnProbeCfg").addEventListener("click", openProbeCfgModal);
+      document.getElementById("probeCfgClose").addEventListener("click", closeProbeCfgModal);
+      document.getElementById("cfgProbeCancel").addEventListener("click", closeProbeCfgModal);
+      document.getElementById("probeCfgMask").addEventListener("click", (e) => {
+        if (e.target.id === "probeCfgMask") closeProbeCfgModal();
+      });
+      document.getElementById("cfgProbeAll").addEventListener("click", () => {
+        document.querySelectorAll(".cfg-probe-cb").forEach((cb) => { cb.checked = true; });
+      });
+      document.getElementById("cfgProbeInvert").addEventListener("click", () => {
+        document.querySelectorAll(".cfg-probe-cb").forEach((cb) => { cb.checked = !cb.checked; });
+      });
+      document.getElementById("cfgProbeReset").addEventListener("click", () => {
+        state.probeCfg = JSON.parse(JSON.stringify(DEFAULT_PROBE_CFG));
+        saveProbeCfg(state.probeCfg);
+        closeProbeCfgModal();
+        loadData(true);
+      });
+      document.getElementById("cfgProbeSave").addEventListener("click", () => {
+        const prevWin = state.probeCfg.window;
+        const win = document.getElementById("cfgProbeWin").value;
+        const topN = Number(document.getElementById("cfgProbeTopN").value);
+        const warnMs = Math.max(10, Number(document.getElementById("cfgProbeWarn").value) || 500);
+        const critMs = Math.max(warnMs + 10, Number(document.getElementById("cfgProbeCrit").value) || 3000);
+        const hidden = [];
+        document.querySelectorAll(".cfg-probe-cb").forEach((cb) => { if (!cb.checked) hidden.push(cb.value); });
+        state.probeCfg = {
+          window: win,
+          topN: Number.isFinite(topN) ? topN : 8,
+          warnMs,
+          critMs,
+          hiddenByEnv: Object.assign({}, state.probeCfg.hiddenByEnv, { [state.env]: hidden }),
+        };
+        saveProbeCfg(state.probeCfg);
+        closeProbeCfgModal();
+        if (prevWin !== win) loadData(true);
+        else if (state.data) renderBusiness(state.data);
+      });
+
       document.getElementById("btnGoProbes").addEventListener("click", () => navParentHref("/view/collectors"));
       document.getElementById("btnGoSsl").addEventListener("click", () => navParentHref("/ssl-console"));
       document.getElementById("drawerClose").addEventListener("click", () => document.getElementById("drawerMask").classList.remove("open"));

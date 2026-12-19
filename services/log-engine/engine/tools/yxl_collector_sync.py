@@ -116,13 +116,18 @@ def _apply_vector(toml_text, config_path, container):
     return True, ""
 
 
-def _apply_categraf(bundle, conf_dir, service):
+def _apply_categraf(bundle, conf_dir, service, only_plugins=None):
     if not conf_dir or not os.path.isdir(conf_dir):
         return True, ""
     files = bundle.get("files") or {}
+    allowed_prefixes = None
+    if only_plugins:
+        allowed_prefixes = tuple(f"input.{p.strip()}/" for p in only_plugins if p.strip())
     changed = False
     for rel, content in files.items():
         if ".." in rel or rel.startswith("/"):
+            continue
+        if allowed_prefixes is not None and not rel.startswith(allowed_prefixes):
             continue
         target = os.path.join(conf_dir, rel)
         if _read_text(target) == content:
@@ -151,9 +156,11 @@ def main():
     p.add_argument("--vector-config", default="/data/software/yxl/vector.toml", help="本机 vector.toml 路径")
     p.add_argument("--categraf-service", default="categraf", help="本机 Categraf systemd 服务名")
     p.add_argument("--categraf-conf-dir", default="", help="可选：本机 Categraf conf 目录（为空时仅上报心跳）")
+    p.add_argument("--categraf-plugins", default="", help="可选：仅同步指定 Categraf 插件（逗号分隔，如 http_response）")
     p.add_argument("--interval", type=int, default=15, help="心跳与配置轮询间隔秒数")
     p.add_argument("--once", action="store_true", help="仅执行一轮同步与心跳后退出")
     args = p.parse_args()
+    only_plugins = [x.strip() for x in args.categraf_plugins.split(",") if x.strip()] or None
 
     base = args.server.rstrip("/")
     ip = _detect_ip()
@@ -186,7 +193,7 @@ def main():
             c_cfg = bundle.get("categraf") or {}
             c_rev = int(c_cfg.get("revision") or 0)
             if c_rev and c_rev != applied_c_rev:
-                ok, err = _apply_categraf(c_cfg, args.categraf_conf_dir, args.categraf_service)
+                ok, err = _apply_categraf(c_cfg, args.categraf_conf_dir, args.categraf_service, only_plugins=only_plugins)
                 if ok:
                     applied_c_rev = c_rev
                     c_err = ""

@@ -306,6 +306,18 @@
     .ov-hbar-pct { text-align: right; font-weight: 700; font-size: 12.5px; font-variant-numeric: tabular-nums; }
     .ov-alert-wrap { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 14px; align-items: center; }
     @media (max-width: 720px) { .ov-alert-wrap { grid-template-columns: 1fr; } }
+    .kpi-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+    @media (max-width: 1100px) { .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .kpi-grid-4 { grid-template-columns: 1fr; } }
+    .biz-anom-wrap { display: grid; grid-template-columns: 114px minmax(0, 1fr); gap: 14px; align-items: center; }
+    @media (max-width: 680px) { .biz-anom-wrap { grid-template-columns: 1fr; } }
+    .tbl-bar-cell { display: inline-flex; align-items: center; gap: 6px; }
+    .ssl-bar-list { display: flex; flex-direction: column; gap: 8px; }
+    .ssl-bar-row {
+      display: grid; grid-template-columns: minmax(140px, 1.1fr) minmax(130px, 1fr) 1.2fr 92px;
+      align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    @media (max-width: 760px) { .ssl-bar-row { grid-template-columns: 1fr auto; } }
     .ov-donut-box { display: flex; flex-direction: column; align-items: center; gap: 6px; }
     .ov-donut-leg { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; font-size: 11px; color: var(--muted); }
     .ov-donut-leg i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
@@ -445,6 +457,9 @@
 
   <!-- ================= VIEW 2: BUSINESS ================= -->
   <section class="view-section" id="sec-business">
+    <!-- Top 4 Visual KPI Ring Cards -->
+    <div class="kpi-grid-4" id="bizKpiGrid"></div>
+
     <!-- Grafana Row 1: Latency BarGauge Rankings -->
     <div class="two-col" id="probePanel">
       <div class="panel">
@@ -472,7 +487,10 @@
         <div class="panel-head">
           <div class="panel-title" id="probeAnomalyTitle">异常服务概览（3分钟平均/峰值双统计）</div>
         </div>
-        <div class="stat-lines" id="probeAnomalyBox"></div>
+        <div class="biz-anom-wrap">
+          <div class="ov-donut-box" id="probeAnomDonut"></div>
+          <div class="stat-lines" id="probeAnomalyBox"></div>
+        </div>
       </div>
       <div class="panel">
         <div class="panel-head">
@@ -555,6 +573,9 @@
     </div>
 
     <div id="infraHostsWrap">
+    <!-- Top 4 Infrastructure KPI Ring Cards -->
+    <div class="kpi-grid-4" id="infraKpiGrid"></div>
+
     <!-- Layer 1: Full Server Resource Table -->
     <div class="panel">
       <div class="panel-head">
@@ -636,6 +657,19 @@
 
     <!-- Docker Containers Sub-View -->
     <div id="infraDockerWrap" style="display:none;">
+      <div class="two-col-left" id="dockerVisualRow">
+        <div class="panel">
+          <div class="panel-head"><div class="panel-title">容器健康状态分布</div></div>
+          <div class="ov-donut-box" id="dockerDonut" style="padding:10px 0;"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">容器内存占用排行 Top 5</div>
+            <span style="font-size:11.5px;color:var(--muted);">按实际内存占用排序</span>
+          </div>
+          <div id="dockerTopMem"></div>
+        </div>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <div class="panel-title">Docker 容器运行总览表 <span class="badge ok" id="dockerSummaryBadge">0 个</span></div>
@@ -659,6 +693,24 @@
 
   <!-- ================= VIEW 4: MIDDLEWARE (Table-First + Component Deep Panels) ================= -->
   <section class="view-section" id="sec-middleware">
+    <!-- Top 4 Middleware KPI Ring Cards -->
+    <div class="kpi-grid-4" id="mwKpiGrid"></div>
+
+    <!-- Middle 2-Col Visuals: Kind Distribution Donut + FD Risk Top 6 -->
+    <div class="two-col-left">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">中间件分类分布</div></div>
+        <div class="ov-donut-box" id="mwKindDonut" style="padding:10px 0;"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">文件句柄风险排行 Top 6 (FD%)</div>
+          <span style="font-size:11.5px;color:var(--muted);">&gt;60% 偏高 · &gt;80% 危险（点击看趋势）</span>
+        </div>
+        <div id="mwFdTop"></div>
+      </div>
+    </div>
+
     <!-- Top: Unified Middleware Overview Table -->
     <div class="panel">
       <div class="panel-head">
@@ -1083,6 +1135,62 @@
         </div>`;
       }
 
+      function renderGenericDonut(el, centerVal, centerLbl, centerColor, segs) {
+        if (!el) return;
+        const r = 38, cx = 50, cy = 50, c = 2 * Math.PI * r;
+        const total = (segs || []).reduce((sum, s) => sum + Math.max(0, Number(s.n || 0)), 0);
+        if (total <= 0) {
+          el.innerHTML = `<svg width="100" height="100" viewBox="0 0 100 100">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="11"/>
+            <text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="var(--muted)" font-size="15" font-weight="700">—</text>
+          </svg><div class="ov-donut-leg"><span>暂无数据</span></div>`;
+          return;
+        }
+        let acc = 0, arcs = "";
+        for (const s of segs) {
+          const n = Math.max(0, Number(s.n || 0));
+          if (!n) continue;
+          const len = (n / total) * c;
+          arcs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="11"
+            stroke-dasharray="${len.toFixed(1)} ${(c - len).toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}"
+            transform="rotate(-90 ${cx} ${cy})"/>`;
+          acc += len;
+        }
+        el.innerHTML = `<svg width="100" height="100" viewBox="0 0 100 100">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="11"/>
+          ${arcs}
+          <text x="${cx}" y="${cy + 2}" text-anchor="middle" fill="${centerColor || "var(--text)"}" font-size="16" font-weight="700">${esc(String(centerVal))}</text>
+          <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="var(--muted)" font-size="9.5">${esc(centerLbl || "")}</text>
+        </svg>
+        <div class="ov-donut-leg">
+          ${segs.filter((s) => !s.hideZero || s.n > 0).map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}:${s.n}</span>`).join("")}
+        </div>`;
+      }
+
+      function renderMiniCellBar(pct, cls) {
+        const w = Math.max(3, Math.min(100, Number(pct || 0)));
+        return `<div class="tbl-bar-cell"><span class="cell-pill ${cls}">${pct}%</span><div class="bar-track" style="width:48px;height:5px;"><div class="bar-fill ${cls}" style="width:${w.toFixed(1)}%"></div></div></div>`;
+      }
+
+      function renderSimpleHBar(el, rows, emptyText) {
+        if (!el) return;
+        if (!rows || !rows.length) {
+          el.innerHTML = `<div class="empty-box">${esc(emptyText || "暂无数据")}</div>`;
+          return;
+        }
+        el.innerHTML = `<div class="ov-hbar-list">${rows.map((r, idx) => {
+          const w = Math.max(3, Math.min(100, Number(r.pct || 0)));
+          const valColor = r.cls === "crit" ? "var(--red)" : (r.cls === "warn" ? "var(--amber)" : (r.cls === "info" ? "var(--accent)" : "var(--green)"));
+          return `
+            <div class="ov-hbar-row" style="grid-template-columns:minmax(110px,140px) 76px 1fr 64px;${r.clickable ? "cursor:pointer;" : "cursor:default;"}" data-hbidx="${idx}" title="${esc(r.title || "")}">
+              <div class="ov-hbar-name">${esc(r.name)}</div>
+              <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.sub || "")}</div>
+              <div class="ov-hbar-track"><div class="ov-hbar-fill ${r.cls || "ok"}" style="width:${w.toFixed(1)}%"></div></div>
+              <div class="ov-hbar-pct" style="color:${valColor};">${esc(r.valText)}</div>
+            </div>`;
+        }).join("")}</div>`;
+      }
+
       function renderHostGroupedBars(container, hosts) {
         if (!hosts || !hosts.length) {
           container.innerHTML = '<div class="empty-box">暂无主机数据</div>';
@@ -1420,8 +1528,8 @@
                       <td><span class="btn-link" data-jumphost="${esc(s.host)}" title="查看该服务器资源">${esc(s.host)}</span></td>
                       <td><span class="cell-pill ${stCls}">${stTxt}</span></td>
                       <td><b>${s.count}</b></td>
-                      <td><span class="cell-pill ${levelClass(s.cpu_pct)}">${s.cpu_pct}%</span></td>
-                      <td><span class="cell-pill ${levelClass(s.mem_pct)}">${s.mem_pct}%</span></td>
+                      <td>${renderMiniCellBar(s.cpu_pct, levelClass(s.cpu_pct))}</td>
+                      <td>${renderMiniCellBar(s.mem_pct, levelClass(s.mem_pct))}</td>
                       <td>${s.threads}</td>
                       <td>${recentRestart ? `<span class="badge warn" title="1小时内刚重启">${fmtUptime(s.uptime_sec)}</span>` : fmtUptime(s.uptime_sec)}</td>
                       <td>
@@ -1519,36 +1627,110 @@
           </div>
         `).join("");
 
+        const pCrit = probes.filter((p) => !p.ok || p.avg3m_ms > pc.critMs || p.max3m_ms > pc.critMs).length;
+        const pWarn = probes.filter((p) => p.ok && p.avg3m_ms <= pc.critMs && p.max3m_ms <= pc.critMs && (p.avg3m_ms > pc.warnMs || p.max3m_ms > pc.warnMs)).length;
+        const pOk = Math.max(0, probes.length - pCrit - pWarn);
+        const pOkPct = probes.length ? Math.round((pOk / probes.length) * 100) : 100;
+        renderGenericDonut(
+          document.getElementById("probeAnomDonut"),
+          probes.length ? `${pOkPct}%` : "—",
+          "站点健康",
+          pCrit > 0 ? "var(--red)" : (pWarn > 0 ? "var(--amber)" : "var(--green)"),
+          probes.length ? [
+            { n: pOk, color: "#22c55e", label: "正常" },
+            { n: pWarn, color: "#f59e0b", label: "预警" },
+            { n: pCrit, color: "#ef4444", label: "异常" },
+          ] : []
+        );
+
         // Probe Trend or Phase Breakdown Chart
         renderProbeTrendChart(d);
 
         // Java 3-panel multi-service trends
         const tr = d.trends || {};
-        function drawMiniTrend(chartId, legId, series, unit) {
-          const leg = renderSvgChart(document.getElementById(chartId), series, { unit, height: 170 });
+        function drawMiniTrend(chartId, legId, series, unit, gradPrefix, threshold) {
+          const leg = renderSvgChart(document.getElementById(chartId), series, {
+            unit, height: 170, area: true, gradPrefix, threshold
+          });
           document.getElementById(legId).innerHTML = leg.slice(0, 8).map((l) =>
             `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}${unit}</b></span>`
           ).join("");
         }
-        drawMiniTrend("javaCpuChart", "javaCpuLegend", tr.java_cpu || [], "%");
-        drawMiniTrend("javaMemChart", "javaMemLegend", tr.java_mem || [], "%");
-        drawMiniTrend("javaThrChart", "javaThrLegend", tr.java_threads || [], "");
+        drawMiniTrend("javaCpuChart", "javaCpuLegend", tr.java_cpu || [], "%", "jcpu", 80);
+        drawMiniTrend("javaMemChart", "javaMemLegend", tr.java_mem || [], "%", "jmem", 85);
+        drawMiniTrend("javaThrChart", "javaThrLegend", tr.java_threads || [], "", "jthr");
 
         const ssl = d.ssl || {};
-        document.getElementById("sslBox").innerHTML = (ssl.urgent && ssl.urgent.length) ? `
-          <table class="list-table">
-            <thead><tr><th>证书名称</th><th>域名</th><th>剩余有效期</th></tr></thead>
-            <tbody>
-              ${ssl.urgent.map((c) => `
-                <tr>
-                  <td>${esc(c.name)}</td>
-                  <td style="color:var(--muted);">${esc(c.domain)}</td>
-                  <td><span class="badge ${c.days_left <= 7 ? "crit" : "warn"}">${c.days_left <= 0 ? "已过期" : `剩余 ${c.days_left} 天`}</span></td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        ` : `<div class="empty-box" style="color:var(--green);">✓ 共托管 ${ssl.total || 0} 张 SSL 证书，均大于 30 天有效期</div>`;
+        const sslTotal = Number(ssl.total || 0);
+        const sslUrgent = ssl.urgent || [];
+        const sslSafe = Math.max(0, sslTotal - sslUrgent.length);
+        document.getElementById("sslBox").innerHTML = sslUrgent.length ? `
+          <div class="ssl-bar-list">
+            ${sslUrgent.map((c) => {
+              const days = Number(c.days_left || 0);
+              const cls = days <= 7 ? "crit" : "warn";
+              const pct = days <= 0 ? 100 : Math.max(8, Math.min(100, ((30 - days) / 30) * 100));
+              return `
+                <div class="ssl-bar-row">
+                  <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</div>
+                  <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.domain)}</div>
+                  <div class="ov-hbar-track" style="height:9px;"><div class="ov-hbar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
+                  <div style="text-align:right;"><span class="badge ${cls}">${days <= 0 ? "已过期" : `剩余 ${days} 天`}</span></div>
+                </div>
+              `;
+            }).join("")}
+            <div style="font-size:11.5px;color:var(--muted);padding-top:2px;">其余 ${sslSafe} 张证书有效期均大于 30 天（共托管 ${sslTotal} 张）</div>
+          </div>
+        ` : `<div class="empty-box" style="color:var(--green);">✓ 共托管 ${sslTotal} 张 SSL 证书，均大于 30 天有效期</div>`;
+
+        // Top 4 Business KPI Ring Cards
+        const bizHealthPct = services.length ? Math.round((up / services.length) * 100) : 100;
+        const probeAvail = probes.length ? Math.round((probes.filter((p) => p.ok).length / probes.length) * 100) : 100;
+        const probeAvgMs = probes.length ? (probes.reduce((acc, p) => acc + Number(p.avg3m_ms || 0), 0) / probes.length).toFixed(1) : "—";
+        const javaSvcs = services.filter((s) => (s.layer || "").toLowerCase() === "java");
+        const peakJavaMem = javaSvcs.length ? Math.max(...javaSvcs.map((s) => Number(s.mem_pct || 0))) : 0;
+        const peakJavaCpu = javaSvcs.length ? Math.max(...javaSvcs.map((s) => Number(s.cpu_pct || 0))) : 0;
+        const sslSafePct = sslTotal > 0 ? Math.round((sslSafe / sslTotal) * 100) : 100;
+        const bizCards = [
+          {
+            label: "业务服务健康率", val: `${up}/${services.length}`, sub: down > 0 ? `${down} 个进程异常` : "全部业务进程在线",
+            cls: down > 0 ? "crit" : "ok", pct: bizHealthPct, ringTxt: `${bizHealthPct}%`,
+            ringColor: down > 0 ? "var(--red)" : "var(--green)", scrollTo: "bizGroups",
+          },
+          {
+            label: "拨测可用率 · 平均延迟", val: probes.length ? `${probeAvgMs} ms` : "—", sub: `可用 ${probes.filter((p) => p.ok).length}/${probes.length} 项 · 阈值 ${fmtMsThresh(pc.warnMs)}`,
+            cls: failCnt > 0 ? "crit" : (avgWarn + avgCrit > 0 ? "warn" : "ok"), pct: probeAvail, ringTxt: `${probeAvail}%`,
+            ringColor: failCnt > 0 ? "var(--red)" : (avgWarn + avgCrit > 0 ? "var(--amber)" : "var(--green)"), scrollTo: "probePanel",
+          },
+          {
+            label: "Java 峰值内存 / CPU", val: javaSvcs.length ? `${peakJavaMem}%` : "—", sub: `CPU 峰值 ${peakJavaCpu}% · Java 实例 ${javaSvcs.length} 个`,
+            cls: peakJavaMem >= 85 || peakJavaCpu >= 85 ? "crit" : (peakJavaMem >= 70 || peakJavaCpu >= 70 ? "warn" : "ok"),
+            pct: peakJavaMem, ringTxt: `${Math.round(peakJavaMem)}%`,
+            ringColor: peakJavaMem >= 85 ? "var(--red)" : (peakJavaMem >= 70 ? "var(--amber)" : "#38bdf8"), scrollTo: "javaCpuChart",
+          },
+          {
+            label: "SSL 证书安全率", val: `${sslSafe}/${sslTotal}`, sub: sslUrgent.length > 0 ? `${sslUrgent.length} 张 30 天内到期` : "全部证书充足",
+            cls: sslUrgent.some((c) => (c.days_left || 0) <= 7) ? "crit" : (sslUrgent.length > 0 ? "warn" : "ok"),
+            pct: sslSafePct, ringTxt: `${sslSafePct}%`,
+            ringColor: sslUrgent.length > 0 ? "var(--amber)" : "var(--green)", scrollTo: "sslBox",
+          },
+        ];
+        document.getElementById("bizKpiGrid").innerHTML = bizCards.map((c) => `
+          <div class="kpi-card-v2 ${c.cls}" data-bscroll="${c.scrollTo}">
+            <div class="kpi-meta">
+              <div class="kpi-label">${esc(c.label)}</div>
+              <div class="kpi-val">${esc(c.val)}</div>
+              <div class="kpi-sub">${esc(c.sub)}</div>
+            </div>
+            ${renderRingSvg(c.pct, c.ringColor, c.ringTxt)}
+          </div>
+        `).join("");
+        document.querySelectorAll("#bizKpiGrid [data-bscroll]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const target = document.getElementById(el.dataset.bscroll);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        });
       }
 
       function renderProbeTrendChart(d) {
@@ -1558,7 +1740,9 @@
           ? "当前探测链路耗时分解（DNS / TCP / TLS / 首包 TTFB，ms）"
           : "探测延迟趋势（按探测项，ms）";
         const series = isPhase ? (tr.probe_phases || []) : (tr.probe_latency || []);
-        const leg = renderSvgChart(document.getElementById("probeTrendChart"), series, { unit: "ms", height: 220 });
+        const leg = renderSvgChart(document.getElementById("probeTrendChart"), series, {
+          unit: "ms", height: 220, area: true, gradPrefix: "ptrend"
+        });
         document.getElementById("probeTrendLegend").innerHTML = leg.map((l) =>
           `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal} ms</b></span>`
         ).join("");
@@ -1623,6 +1807,74 @@
         const seg = document.getElementById("infraHostSeg");
         seg.innerHTML = `<button data-h="all" class="${state.infraHost === "all" ? "active" : ""}">全部汇总</button>` +
           hosts.map((h) => `<button data-h="${esc(h.host)}" class="${state.infraHost === h.host ? "active" : ""}">${esc(h.host)}</button>`).join("");
+
+        // Top 4 Infrastructure KPI Ring Cards (Cluster Avg/Peak or Focused Host)
+        const kpiHosts = (inf && inf.hosts) || hosts || [];
+        const focusHost = state.infraHost !== "all" ? kpiHosts.find((h) => h.host === state.infraHost) : null;
+        const targetHosts = focusHost ? [focusHost] : kpiHosts;
+        const scopeName = focusHost ? focusHost.host : `集群 ${targetHosts.length} 台均值`;
+        const avgNum = (fn) => targetHosts.length ? Number((targetHosts.reduce((a, h) => a + Number(fn(h) || 0), 0) / targetHosts.length).toFixed(1)) : 0;
+        const maxNum = (fn) => targetHosts.length ? Number(Math.max(...targetHosts.map((h) => Number(fn(h) || 0))).toFixed(1)) : 0;
+        const infScore = avgNum((h) => h.health_score ?? 100);
+        const infCpu = avgNum((h) => h.cpu_pct);
+        const infMem = avgNum((h) => h.mem_pct);
+        const infDisk = maxNum((h) => h.disk_max_pct ?? h.disk_pct);
+        const infCpuPeak = maxNum((h) => h.cpu_pct);
+        const infMemPeak = maxNum((h) => h.mem_pct);
+        const infCards = [
+          {
+            label: focusHost ? `${focusHost.host} 健康分` : "集群平均健康评分",
+            val: targetHosts.length ? `${infScore} 分` : "—",
+            sub: `${scopeName} · Load1 ${avgNum((h) => h.load1)}`,
+            cls: infScore < 70 ? "crit" : (infScore < 85 ? "warn" : "ok"),
+            pct: infScore, ringTxt: `${Math.round(infScore)}`,
+            ringColor: infScore < 70 ? "var(--red)" : (infScore < 85 ? "var(--amber)" : "var(--green)"),
+            scrollTo: "infraTableBox",
+          },
+          {
+            label: focusHost ? "CPU 使用率" : "集群 CPU 平均 / 峰值",
+            val: targetHosts.length ? `${infCpu}%` : "—",
+            sub: focusHost ? `${focusHost.ncpus || "—"} 核 · Load1 ${focusHost.load1 ?? "—"}` : `峰值主机 ${infCpuPeak}%`,
+            cls: levelClass(infCpuPeak),
+            pct: infCpu, ringTxt: `${Math.round(infCpu)}%`,
+            ringColor: infCpuPeak >= 85 ? "var(--red)" : (infCpuPeak >= 70 ? "var(--amber)" : "#38bdf8"),
+            scrollTo: "infChartCpu",
+          },
+          {
+            label: focusHost ? "内存使用率" : "集群内存平均 / 峰值",
+            val: targetHosts.length ? `${infMem}%` : "—",
+            sub: focusHost ? `总内存 ${focusHost.mem_total_gib || "—"} GiB` : `峰值水位 ${infMemPeak}%`,
+            cls: levelClass(infMemPeak),
+            pct: infMem, ringTxt: `${Math.round(infMem)}%`,
+            ringColor: infMemPeak >= 85 ? "var(--red)" : (infMemPeak >= 75 ? "var(--amber)" : "#a78bfa"),
+            scrollTo: "infChartMem",
+          },
+          {
+            label: "最高磁盘分区占用",
+            val: targetHosts.length ? `${infDisk}%` : "—",
+            sub: focusHost ? `IOUtil ${focusHost.ioutil_pct ?? 0}%` : `各主机最大分区使用率`,
+            cls: levelClass(infDisk),
+            pct: infDisk, ringTxt: `${Math.round(infDisk)}%`,
+            ringColor: infDisk >= 85 ? "var(--red)" : (infDisk >= 75 ? "var(--amber)" : "var(--green)"),
+            scrollTo: "infChartIoutil",
+          },
+        ];
+        document.getElementById("infraKpiGrid").innerHTML = infCards.map((c) => `
+          <div class="kpi-card-v2 ${c.cls}" data-iscroll="${c.scrollTo}">
+            <div class="kpi-meta">
+              <div class="kpi-label">${esc(c.label)}</div>
+              <div class="kpi-val">${esc(c.val)}</div>
+              <div class="kpi-sub">${esc(c.sub)}</div>
+            </div>
+            ${renderRingSvg(c.pct, c.ringColor, c.ringTxt)}
+          </div>
+        `).join("");
+        document.querySelectorAll("#infraKpiGrid [data-iscroll]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const target = document.getElementById(el.dataset.iscroll);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        });
 
         // Layer 1: Grafana Full Resource Table
         const tBox = document.getElementById("infraTableBox");
@@ -1692,43 +1944,42 @@
         if (inf && inf.charts) {
           const c = inf.charts;
           function drawInfChart(cid, lid, series, unit, opts = {}) {
-            renderSvgChart(document.getElementById(cid), series, Object.assign({ unit, height: opts.height || 170 }, opts));
+            renderSvgChart(document.getElementById(cid), series, Object.assign({ unit, height: opts.height || 170, area: true }, opts));
             renderMiniLegendTable(lid, series, unit);
           }
-          drawInfChart("infChartCpu", "infLegCpu", c.cpu, "%", { threshold: 85 });
-          drawInfChart("infChartMem", "infLegMem", c.mem, "%", { percent: true, threshold: 85 });
-          drawInfChart("infChartDiskIo", "infLegDiskIo", c.disk_io, " MB/s");
-          drawInfChart("infChartNetBw", "infLegNetBw", c.net_bw, " MB/s", { height: 180 });
-          drawInfChart("infChartNetErr", "infLegNetErr", c.net_err, "/s", { height: 180, minMaxY: 5 });
-          drawInfChart("infChartLoad", "infLegLoad", c.load, "", { minMaxY: 2 });
-          drawInfChart("infChartProcs", "infLegProcs", c.procs, "");
-          drawInfChart("infChartIoutil", "infLegIoutil", c.ioutil, "%", { threshold: 80 });
-          drawInfChart("infChartTcp", "infLegTcp", c.tcp, "", { height: 180 });
+          drawInfChart("infChartCpu", "infLegCpu", c.cpu, "%", { threshold: 85, gradPrefix: "icpu" });
+          drawInfChart("infChartMem", "infLegMem", c.mem, "%", { percent: true, threshold: 85, gradPrefix: "imem" });
+          drawInfChart("infChartDiskIo", "infLegDiskIo", c.disk_io, " MB/s", { gradPrefix: "idio" });
+          drawInfChart("infChartNetBw", "infLegNetBw", c.net_bw, " MB/s", { height: 180, gradPrefix: "inbw" });
+          drawInfChart("infChartNetErr", "infLegNetErr", c.net_err, "/s", { height: 180, minMaxY: 5, gradPrefix: "iner" });
+          drawInfChart("infChartLoad", "infLegLoad", c.load, "", { minMaxY: 2, gradPrefix: "ild" });
+          drawInfChart("infChartProcs", "infLegProcs", c.procs, "", { gradPrefix: "iprc" });
+          drawInfChart("infChartIoutil", "infLegIoutil", c.ioutil, "%", { threshold: 80, gradPrefix: "iiou" });
+          drawInfChart("infChartTcp", "infLegTcp", c.tcp, "", { height: 180, gradPrefix: "itcp" });
         }
 
-        // Top resource-consuming processes
+        // Top resource-consuming processes (horizontal gradient bars, clickable)
         const allSvcs = ((d && d.services) || []).filter((s) => state.infraHost === "all" || s.host === state.infraHost);
-        const sorted = [...allSvcs].sort((a, b) => state.topProcBy === "mem" ? (b.mem_pct - a.mem_pct) : (b.cpu_pct - a.cpu_pct)).slice(0, 10);
-        document.getElementById("topProcBox").innerHTML = sorted.length ? `
-          <table class="list-table">
-            <thead><tr><th>服务名</th><th>主机</th><th>类型</th><th>内存占比</th><th>CPU 占比</th><th>进程数</th></tr></thead>
-            <tbody>
-              ${sorted.map((s) => `
-                <tr style="cursor:pointer;" data-tphost="${esc(s.host)}" data-tpsvc="${esc(s.service)}">
-                  <td><b>${esc(s.service)}</b></td>
-                  <td style="color:var(--muted);">${esc(s.host)}</td>
-                  <td><span class="badge info">${s.is_middleware ? "中间件" : esc(s.project)}</span></td>
-                  <td style="font-weight:700;color:${s.mem_pct >= 15 ? "var(--amber)" : "inherit"};">${s.mem_pct}%</td>
-                  <td>${s.cpu_pct}%</td>
-                  <td>${s.count}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        ` : '<div class="empty-box">该节点暂无 procstat 进程资源数据</div>';
-        document.querySelectorAll("[data-tpsvc]").forEach((tr) => {
-          tr.addEventListener("click", () => {
-            const obj = allSvcs.find((x) => x.host === tr.dataset.tphost && x.service === tr.dataset.tpsvc);
+        const sorted = [...allSvcs].sort((a, b) => state.topProcBy === "mem" ? (b.mem_pct - a.mem_pct) : (b.cpu_pct - a.cpu_pct)).slice(0, 8);
+        const isMemTop = state.topProcBy === "mem";
+        const topBox = document.getElementById("topProcBox");
+        const maxTopVal = Math.max(25, ...sorted.map((s) => Number(isMemTop ? s.mem_pct : s.cpu_pct) || 0));
+        renderSimpleHBar(topBox, sorted.map((s) => {
+          const val = Number(isMemTop ? s.mem_pct : s.cpu_pct) || 0;
+          const cls = val >= 75 ? "crit" : (val >= 35 ? "warn" : (val >= 15 ? "info" : "ok"));
+          return {
+            name: s.service,
+            sub: `${s.host} · ${s.count}进程`,
+            pct: (val / maxTopVal) * 100,
+            valText: `${val}%`,
+            cls,
+            clickable: true,
+            title: `${s.service} (${s.host}) · 内存 ${s.mem_pct}% / CPU ${s.cpu_pct}% · 点击查看趋势`,
+          };
+        }), "该节点暂无 procstat 进程资源数据");
+        topBox.querySelectorAll("[data-hbidx]").forEach((rowEl) => {
+          rowEl.addEventListener("click", () => {
+            const obj = sorted[Number(rowEl.dataset.hbidx)];
             if (obj) openServiceDrawer(obj);
           });
         });
@@ -1742,11 +1993,37 @@
       }
 
       function renderDockerTable(containers) {
-        const running = containers.filter((c) => c.status === "running" && c.oom_killed === 0).length;
+        const cleanRunning = containers.filter((c) => c.status === "running" && c.oom_killed === 0 && (c.restarts || 0) === 0).length;
+        const restarted = containers.filter((c) => c.status === "running" && c.oom_killed === 0 && (c.restarts || 0) > 0).length;
+        const running = cleanRunning + restarted;
         const issue = containers.length - running;
         const badge = document.getElementById("dockerSummaryBadge");
         badge.className = "badge " + (issue > 0 ? "crit" : "ok");
         badge.textContent = containers.length ? (issue > 0 ? `运行 ${running} · 异常 ${issue}` : `全部运行中 (${running})`) : "0 个";
+
+        // Docker Top Visuals: Health Donut + Top 5 Memory Horizontal Bars
+        const dOkPct = containers.length ? Math.round((running / containers.length) * 100) : 100;
+        renderGenericDonut(
+          document.getElementById("dockerDonut"),
+          containers.length ? `${dOkPct}%` : "—",
+          containers.length ? "运行中" : "无容器",
+          issue > 0 ? "var(--red)" : (restarted > 0 ? "var(--amber)" : "var(--green)"),
+          containers.length ? [
+            { n: cleanRunning, color: "#22c55e", label: "健康" },
+            { n: restarted, color: "#f59e0b", label: "有重启" },
+            { n: issue, color: "#ef4444", label: "异常/OOM" },
+          ] : []
+        );
+        const topMemContainers = [...containers].sort((a, b) => (b.mem_mb || 0) - (a.mem_mb || 0)).slice(0, 5);
+        const maxDockerMb = Math.max(128, ...topMemContainers.map((c) => Number(c.mem_mb || 0)));
+        renderSimpleHBar(document.getElementById("dockerTopMem"), topMemContainers.map((c) => ({
+          name: c.name,
+          sub: c.host,
+          pct: (Number(c.mem_mb || 0) / maxDockerMb) * 100,
+          valText: c.mem_mb >= 1024 ? `${(c.mem_mb / 1024).toFixed(1)}G` : `${c.mem_mb}M`,
+          cls: c.mem_pct >= 80 ? "crit" : (c.mem_pct >= 50 ? "warn" : "info"),
+          title: `${c.name} (${c.host}) · 内存占比 ${c.mem_pct}%`,
+        })), "暂未采集到容器内存数据");
 
         const q = state.dockerQuery.trim().toLowerCase();
         const filtered = containers.filter((c) => {
@@ -1792,9 +2069,9 @@
                     <td style="color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;" title="${esc(c.image)}">${esc(c.image)}</td>
                     <td style="color:var(--muted);">${esc(c.host)}</td>
                     <td><span class="cell-pill ${stCls}">${esc(stTxt)}</span></td>
-                    <td><span class="cell-pill ${levelClass(c.cpu_pct)}">${c.cpu_pct}%</span></td>
+                    <td>${renderMiniCellBar(c.cpu_pct, levelClass(c.cpu_pct))}</td>
                     <td><b>${c.mem_mb >= 1024 ? (c.mem_mb / 1024).toFixed(2) + " GiB" : c.mem_mb + " MB"}</b></td>
-                    <td><span class="cell-pill ${levelClass(c.mem_pct)}">${c.mem_pct}%</span></td>
+                    <td>${renderMiniCellBar(c.mem_pct, levelClass(c.mem_pct))}</td>
                     <td><span class="cell-pill ${rCls}">${c.restarts}</span></td>
                     <td>${c.oom_killed > 0 ? '<span class="cell-pill crit">是</span>' : '<span style="color:var(--muted);">否</span>'}</td>
                     <td>${fmtUptime(c.uptime_sec)}</td>
@@ -1812,11 +2089,11 @@
         document.getElementById("mwDeepNginx").style.display = state.mwDeep === "nginx" ? "grid" : "none";
         document.getElementById("mwDeepRedis").style.display = state.mwDeep === "redis" ? "grid" : "none";
         if (state.mwDeep === "nginx") {
-          const nLeg = renderSvgChart(document.getElementById("nginxConnChart"), tr.nginx_conn || [], { unit: "", height: 195 });
+          const nLeg = renderSvgChart(document.getElementById("nginxConnChart"), tr.nginx_conn || [], { unit: "", height: 195, area: true, gradPrefix: "ncnn" });
           document.getElementById("nginxConnLegend").innerHTML = nLeg.map((l) =>
             `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${Math.round(l.lastVal)}</b></span>`
           ).join("");
-          const rLeg = renderSvgChart(document.getElementById("nginxRpsChart"), tr.nginx_rps || [], { unit: "/s", height: 195 });
+          const rLeg = renderSvgChart(document.getElementById("nginxRpsChart"), tr.nginx_rps || [], { unit: "/s", height: 195, area: true, gradPrefix: "nrps" });
           document.getElementById("nginxRpsLegend").innerHTML = rLeg.map((l) =>
             `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal} req/s</b></span>`
           ).join("");
@@ -1829,11 +2106,11 @@
             document.getElementById("redisPerfLegend").innerHTML = "";
             document.getElementById("redisMemLegend").innerHTML = "";
           } else {
-            const pLeg = renderSvgChart(document.getElementById("redisPerfChart"), pSeries, { unit: "", height: 195 });
+            const pLeg = renderSvgChart(document.getElementById("redisPerfChart"), pSeries, { unit: "", height: 195, area: true, gradPrefix: "rprf" });
             document.getElementById("redisPerfLegend").innerHTML = pLeg.map((l) =>
               `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}</b></span>`
             ).join("");
-            const mLeg = renderSvgChart(document.getElementById("redisMemChart"), mSeries, { unit: "", height: 195 });
+            const mLeg = renderSvgChart(document.getElementById("redisMemChart"), mSeries, { unit: "", height: 195, area: true, gradPrefix: "rmem" });
             document.getElementById("redisMemLegend").innerHTML = mLeg.map((l) =>
               `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}</b></span>`
             ).join("");
@@ -1857,6 +2134,91 @@
           kindCounts[k] = (kindCounts[k] || 0) + 1;
         }
         const kinds = Object.keys(kindCounts).sort();
+
+        // Top 4 Middleware KPI Ring Cards
+        const mwHealthPct = mws.length ? Math.round((up / mws.length) * 100) : 100;
+        const maxFdSvc = mws.length ? [...mws].sort((a, b) => (b.fd_pct || 0) - (a.fd_pct || 0))[0] : null;
+        const maxMemSvc = mws.length ? [...mws].sort((a, b) => (b.mem_pct || 0) - (a.mem_pct || 0))[0] : null;
+        const recentMwRestarts = mws.filter((s) => s.uptime_sec > 0 && s.uptime_sec < 3600).length;
+        const stablePct = mws.length ? Math.round(((mws.length - recentMwRestarts) / mws.length) * 100) : 100;
+        const maxFdVal = maxFdSvc ? Number(maxFdSvc.fd_pct || 0) : 0;
+        const maxMemVal = maxMemSvc ? Number(maxMemSvc.mem_pct || 0) : 0;
+        const mwCards = [
+          {
+            label: "中间件健康率", val: `${up}/${mws.length}`,
+            sub: down > 0 ? `${down} 个组件已停止` : `共 ${kinds.length} 类组件全部在线`,
+            cls: down > 0 ? "crit" : "ok", pct: mwHealthPct, ringTxt: `${mwHealthPct}%`,
+            ringColor: down > 0 ? "var(--red)" : "var(--green)", scrollTo: "mwGroups",
+          },
+          {
+            label: "最高句柄占用 (FD%)", val: maxFdSvc ? `${maxFdVal}%` : "—",
+            sub: maxFdSvc ? `${maxFdSvc.service} (${maxFdSvc.fds}/${maxFdSvc.fd_limit || "—"})` : "暂无 FD 数据",
+            cls: maxFdVal >= 80 ? "crit" : (maxFdVal >= 60 ? "warn" : "ok"),
+            pct: maxFdVal, ringTxt: `${Math.round(maxFdVal)}%`,
+            ringColor: maxFdVal >= 80 ? "var(--red)" : (maxFdVal >= 60 ? "var(--amber)" : "var(--green)"),
+            scrollTo: "mwFdTop",
+          },
+          {
+            label: "最高内存占用", val: maxMemSvc ? `${maxMemVal}%` : "—",
+            sub: maxMemSvc ? `${maxMemSvc.service} (${maxMemSvc.host})` : "暂无内存数据",
+            cls: levelClass(maxMemVal), pct: maxMemVal, ringTxt: `${Math.round(maxMemVal)}%`,
+            ringColor: maxMemVal >= 85 ? "var(--red)" : (maxMemVal >= 70 ? "var(--amber)" : "#a78bfa"),
+            scrollTo: "mwGroups",
+          },
+          {
+            label: "1 小时内重启", val: `${recentMwRestarts} 项`,
+            sub: `稳定运行 ${Math.max(0, mws.length - recentMwRestarts)}/${mws.length} 项`,
+            cls: recentMwRestarts > 0 ? "warn" : "ok", pct: stablePct, ringTxt: `${stablePct}%`,
+            ringColor: recentMwRestarts > 0 ? "var(--amber)" : "var(--green)",
+            scrollTo: "mwDeepNginx",
+          },
+        ];
+        document.getElementById("mwKpiGrid").innerHTML = mwCards.map((c) => `
+          <div class="kpi-card-v2 ${c.cls}" data-mscroll="${c.scrollTo}">
+            <div class="kpi-meta">
+              <div class="kpi-label">${esc(c.label)}</div>
+              <div class="kpi-val">${esc(c.val)}</div>
+              <div class="kpi-sub">${esc(c.sub)}</div>
+            </div>
+            ${renderRingSvg(c.pct, c.ringColor, c.ringTxt)}
+          </div>
+        `).join("");
+        document.querySelectorAll("#mwKpiGrid [data-mscroll]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const target = document.getElementById(el.dataset.mscroll);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        });
+
+        // Middleware Kind Donut & Top 6 FD% Horizontal Bars
+        renderGenericDonut(
+          document.getElementById("mwKindDonut"),
+          mws.length || "—",
+          `${kinds.length} 类`,
+          "var(--text)",
+          kinds.map((k, idx) => ({ n: kindCounts[k], color: COLORS[idx % COLORS.length], label: k }))
+        );
+        const topFdMws = [...mws].sort((a, b) => (b.fd_pct || 0) - (a.fd_pct || 0)).slice(0, 6);
+        const fdBox = document.getElementById("mwFdTop");
+        renderSimpleHBar(fdBox, topFdMws.map((s) => {
+          const pct = Number(s.fd_pct || 0);
+          const cls = pct >= 80 ? "crit" : (pct >= 60 ? "warn" : "ok");
+          return {
+            name: s.service,
+            sub: `${s.host} · ${s.mw_kind || ""}`,
+            pct,
+            valText: s.fd_limit ? `${pct}%` : `${s.fds}`,
+            cls,
+            clickable: true,
+            title: `${s.service} (${s.host}) · FD ${s.fds}/${s.fd_limit || "—"} (${pct}%) · 点击查看趋势`,
+          };
+        }), "暂无中间件句柄数据");
+        fdBox.querySelectorAll("[data-hbidx]").forEach((rowEl) => {
+          rowEl.addEventListener("click", () => {
+            const obj = topFdMws[Number(rowEl.dataset.hbidx)];
+            if (obj) openServiceDrawer(obj);
+          });
+        });
         if (state.mwKind !== "all" && !kinds.includes(state.mwKind)) state.mwKind = "all";
         const kindSel = document.getElementById("mwKindSel");
         const allBtn = document.getElementById("mwKindAllBtn");
@@ -1923,8 +2285,8 @@
                     <td><span class="btn-link" data-mjumphost="${esc(s.host)}" title="查看该主机资源">${esc(s.host)}</span></td>
                     <td><span class="cell-pill ${stCls}">${stTxt}</span></td>
                     <td><b>${s.count}</b></td>
-                    <td><span class="cell-pill ${levelClass(s.cpu_pct)}">${s.cpu_pct}%</span></td>
-                    <td><span class="cell-pill ${levelClass(s.mem_pct)}">${s.mem_pct}%</span></td>
+                    <td>${renderMiniCellBar(s.cpu_pct, levelClass(s.cpu_pct))}</td>
+                    <td>${renderMiniCellBar(s.mem_pct, levelClass(s.mem_pct))}</td>
                     <td>${s.threads}</td>
                     <td>
                       <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;">
@@ -1977,8 +2339,8 @@
         document.getElementById("drawerMemChart").innerHTML = '<div class="empty-box">加载趋势中...</div>';
         try {
           const d = await apiGet(`/rd/cockpit/service-detail?env=${encodeURIComponent(state.env)}&host=${encodeURIComponent(svc.host)}&service=${encodeURIComponent(svc.service)}&range=6h`);
-          renderSvgChart(document.getElementById("drawerCpuChart"), [{ name: "CPU %", points: d.cpu }], { unit: "%", height: 145 });
-          renderSvgChart(document.getElementById("drawerMemChart"), [{ name: "内存 %", points: d.mem_pct }], { unit: "%", height: 145 });
+          renderSvgChart(document.getElementById("drawerCpuChart"), [{ name: "CPU %", points: d.cpu }], { unit: "%", height: 145, area: true, gradPrefix: "dcpu" });
+          renderSvgChart(document.getElementById("drawerMemChart"), [{ name: "内存 %", points: d.mem_pct }], { unit: "%", height: 145, area: true, gradPrefix: "dmem" });
         } catch (e) {
           document.getElementById("drawerCpuChart").innerHTML = `<div class="empty-box">加载失败：${esc(e.message)}</div>`;
         }

@@ -33,6 +33,7 @@ if str(ENGINE_DIR) not in sys.path:
 import agent_setup  # noqa: E402
 import catalog  # noqa: E402
 import collector_hub  # noqa: E402
+import cockpit_bff  # noqa: E402
 import dashboard_stats  # noqa: E402
 import dataflow  # noqa: E402
 import logdata  # noqa: E402
@@ -98,11 +99,36 @@ def open_db():
 
 def init_db() -> None:
     if _use_external_mysql():
-        # Reuse existing YXL RDS MySQL schema as-is (zero DDL risk)
+        # Reuse existing YXL RDS MySQL schema as-is, only ensuring newly added ObsHub tables exist
         with DB_LOCK:
             conn = open_db()
             try:
                 conn.execute("SELECT 1").fetchone()
+                ddl = """
+                CREATE TABLE IF NOT EXISTS collector_http_probes (
+                  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                  name VARCHAR(96) NOT NULL UNIQUE,
+                  host VARCHAR(128) NOT NULL,
+                  category VARCHAR(32) NOT NULL DEFAULT 'cdn',
+                  targets_json TEXT NOT NULL,
+                  method VARCHAR(16) NOT NULL DEFAULT 'GET',
+                  interval_sec INT NOT NULL DEFAULT 30,
+                  timeout_sec INT NOT NULL DEFAULT 5,
+                  expect_code INT NOT NULL DEFAULT 200,
+                  follow_redirects TINYINT NOT NULL DEFAULT 1,
+                  insecure_skip_verify TINYINT NOT NULL DEFAULT 0,
+                  headers_json TEXT NOT NULL,
+                  labels_json TEXT NOT NULL,
+                  enabled TINYINT NOT NULL DEFAULT 1,
+                  revision INT NOT NULL DEFAULT 1,
+                  updated_at BIGINT NOT NULL DEFAULT 0
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+                if hasattr(conn, "execute_native"):
+                    conn.execute_native(ddl)
+                else:
+                    conn.execute(ddl)
+                conn.commit()
             finally:
                 conn.close()
         return
@@ -206,6 +232,9 @@ class SlimHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/fusion":
             self._send_static_file(ROOT / "fusion.html", "text/html")
             return
+        if method == "GET" and path == "/view/cockpit":
+            self._send_static_file(STATIC_DIR / "cockpit.html", "text/html")
+            return
         if method == "GET" and (path.startswith("/view/") or path == "/view" or path == "/dashboard"):
             self._send_static_file(STATIC_DIR / "index.html", "text/html")
             return
@@ -291,6 +320,18 @@ class SlimHandler(BaseHTTPRequestHandler):
                     "n9e_sync_enabled": sync_client.enabled,
                 },
             )
+            return
+
+        if path.startswith("/rd/cockpit"):
+            try:
+                res = cockpit_bff.dispatch(method, path, qs, self.headers)
+                if res is None:
+                    self._send_json(404, {"error": f"接口不存在: {method} {path}"})
+                else:
+                    self._send_json(res[0], res[1])
+            except Exception as exc:
+                st, msg = _extract_error(exc)
+                self._send_json(st, {"error": msg})
             return
 
         # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)

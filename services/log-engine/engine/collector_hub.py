@@ -82,6 +82,24 @@ CREATE TABLE IF NOT EXISTS collector_store_keys(
  api_key TEXT NOT NULL,
  updated_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS collector_http_probes(
+ id INTEGER PRIMARY KEY,
+ name TEXT UNIQUE NOT NULL,
+ host TEXT NOT NULL,
+ category TEXT NOT NULL DEFAULT 'cdn',
+ targets_json TEXT NOT NULL DEFAULT '[]',
+ method TEXT NOT NULL DEFAULT 'GET',
+ interval_sec INTEGER NOT NULL DEFAULT 30,
+ timeout_sec INTEGER NOT NULL DEFAULT 5,
+ expect_code INTEGER NOT NULL DEFAULT 200,
+ follow_redirects INTEGER NOT NULL DEFAULT 1,
+ insecure_skip_verify INTEGER NOT NULL DEFAULT 0,
+ headers_json TEXT NOT NULL DEFAULT '{}',
+ labels_json TEXT NOT NULL DEFAULT '{}',
+ enabled INTEGER NOT NULL DEFAULT 1,
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # 节点心跳超时判定阈值（秒）
@@ -120,6 +138,10 @@ CATEGRAF_PLUGINS = (
 )
 
 HOST_RE = re.compile(r"^(\*|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")
+HTTP_URL_RE = re.compile(r"^https?://[^\s\"'<>]{1,2048}$", re.IGNORECASE)
+HTTP_METHODS = ("GET", "HEAD", "POST")
+PROBE_CATEGORIES = ("esa", "cdn", "frontend", "site")
+LABEL_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 
 def _now():
@@ -574,19 +596,189 @@ def list_categraf_configs(db):
     return out
 
 
+def _clean_http_targets(val):
+    items = _clean_str_list(val, "拨测目标 URL", max_items=128)
+    if not items:
+        logdata.fail("至少填写一个 http:// 或 https:// 拨测目标 URL")
+    bad = [u for u in items if not HTTP_URL_RE.fullmatch(u)]
+    if bad:
+        logdata.fail("URL 格式无效（须以 http:// 或 https:// 开头）：" + ", ".join(bad[:3]))
+    return items
+
+
+def _clean_kv_map(val, label, sep=":", key_re=None, max_items=32):
+    if val is None or val == "":
+        return {}
+    out = {}
+    if isinstance(val, dict):
+        pairs = list(val.items())
+    elif isinstance(val, str):
+        pairs = []
+        for raw in val.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if sep not in line:
+                logdata.fail(f"{label} 格式错误，每行须为 Key{sep}Value：{line}")
+            k, v = line.split(sep, 1)
+            pairs.append((k, v))
+    else:
+        logdata.fail(f"{label} 须为对象或每行 Key{sep}Value 文本")
+    if len(pairs) > max_items:
+        logdata.fail(f"{label} 最多支持 {max_items} 项")
+    for k, v in pairs:
+        ks = str(k).strip()
+        vs = str(v).strip()
+        if not ks:
+            continue
+        if key_re and not key_re.fullmatch(ks):
+            logdata.fail(f"{label} 键名无效（仅允许字母、数字、下划线且不能数字开头）：{ks}")
+        if "\n" in ks or "\r" in ks or "\n" in vs or "\r" in vs:
+            logdata.fail(f"{label} 不可包含换行符")
+        out[ks[:64]] = vs[:512]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Categraf HTTP / CDN / ESA 站点延迟拨测配置 CRUD
+# ---------------------------------------------------------------------------
+def save_http_probe(db, actor, body):
+    logdata.require_admin(actor)
+    probe_id = body.get("id")
+    name = logdata.text_field(body.get("name"), "拨测任务名称", 96).strip()
+    host = _clean_host(body.get("host"), allow_wildcard=True)
+    category = str(body.get("category") or "cdn").strip().lower()
+    if category not in PROBE_CATEGORIES:
+        logdata.fail("不支持的拨测分类：" + category)
+    targets = _clean_http_targets(body.get("targets"))
+    method = str(body.get("method") or "GET").strip().upper()
+    if method not in HTTP_METHODS:
+        logdata.fail("不支持的请求方法：" + method)
+    interval = logdata.integer(body.get("interval_sec", 30), "探测间隔（秒）", 5, 3600)
+    timeout = logdata.integer(body.get("timeout_sec", 5), "超时时间（秒）", 1, 120)
+    expect_code = logdata.integer(body.get("expect_code", 200), "期望状态码", 0, 599)
+    follow_redirects = 1 if body.get("follow_redirects", True) else 0
+    insecure_skip_verify = 1 if body.get("insecure_skip_verify", False) else 0
+    headers = _clean_kv_map(body.get("headers"), "自定义请求头", sep=":")
+    labels = _clean_kv_map(body.get("labels"), "自定义标签", sep="=", key_re=LABEL_KEY_RE)
+    enabled = 1 if body.get("enabled", True) else 0
+    now_ts = _now()
+
+    if probe_id not in (None, ""):
+        pid = logdata.integer(probe_id, "拨测编号", 1)
+        prev = db.execute("SELECT revision FROM collector_http_probes WHERE id=?", (pid,)).fetchone()
+        if not prev:
+            logdata.fail("站点拨测任务不存在", 404)
+        rev = int(prev[0]) + 1
+        db.execute(
+            """UPDATE collector_http_probes
+               SET name=?, host=?, category=?, targets_json=?, method=?, interval_sec=?,
+                   timeout_sec=?, expect_code=?, follow_redirects=?, insecure_skip_verify=?,
+                   headers_json=?, labels_json=?, enabled=?, revision=?, updated_at=?
+               WHERE id=?""",
+            (
+                name, host, category, json.dumps(targets), method, interval,
+                timeout, expect_code, follow_redirects, insecure_skip_verify,
+                json.dumps(headers), json.dumps(labels), enabled, rev, now_ts, pid,
+            ),
+        )
+        return {"id": pid, "name": name, "revision": rev}
+
+    cur = db.execute(
+        """INSERT INTO collector_http_probes(
+            name, host, category, targets_json, method, interval_sec,
+            timeout_sec, expect_code, follow_redirects, insecure_skip_verify,
+            headers_json, labels_json, enabled, revision, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+        (
+            name, host, category, json.dumps(targets), method, interval,
+            timeout, expect_code, follow_redirects, insecure_skip_verify,
+            json.dumps(headers), json.dumps(labels), enabled, now_ts,
+        ),
+    )
+    return {"id": cur.lastrowid, "name": name, "revision": 1}
+
+
+def delete_http_probe(db, actor, probe_id):
+    logdata.require_admin(actor)
+    pid = logdata.integer(probe_id, "拨测编号", 1)
+    db.execute("DELETE FROM collector_http_probes WHERE id=?", (pid,))
+    return {"deleted": pid}
+
+
+def list_http_probes(db):
+    out = []
+    for r in db.execute("SELECT * FROM collector_http_probes ORDER BY id"):
+        item = dict(r)
+        item["targets"] = json.loads(item.pop("targets_json") or "[]")
+        item["headers"] = json.loads(item.pop("headers_json") or "{}")
+        item["labels"] = json.loads(item.pop("labels_json") or "{}")
+        item["follow_redirects"] = bool(item["follow_redirects"])
+        item["insecure_skip_verify"] = bool(item["insecure_skip_verify"])
+        item["enabled"] = bool(item["enabled"])
+        out.append(item)
+    return out
+
+
+def _render_http_response_toml(host, probes):
+    """渲染 Categraf 标准 input.http_response/http_response.toml 配置。"""
+    base_interval = min(int(p["interval_sec"]) for p in probes)
+    lines = [
+        f"# 由 ObsHub 可视化采集中心自动生成 — host={host} plugin=http_response",
+        "# 适用于阿里云 CDN / ESA / 业务前端访问延迟与可用性拨测",
+        f"interval = {base_interval}",
+        "",
+    ]
+    for p in probes:
+        lines.append(f"# 任务：{p['name']}（分类：{p['category']}，节点：{p['host']}）")
+        lines.append("[[instances]]")
+        lines.append(f"targets = {_toml_list(p['targets'])}")
+        if int(p["interval_sec"]) != base_interval:
+            lines.append(f"interval_times = {max(1, round(int(p['interval_sec']) / base_interval))}")
+        lines.append(f"method = {_toml_str(p['method'])}")
+        lines.append(f'response_timeout = "{int(p["timeout_sec"])}s"')
+        lines.append(f"follow_redirects = {'true' if p['follow_redirects'] else 'false'}")
+        lines.append(f"insecure_skip_verify = {'true' if p['insecure_skip_verify'] else 'false'}")
+        if int(p["expect_code"]) > 0:
+            lines.append(f"expect_response_status_code = {int(p['expect_code'])}")
+        headers = p.get("headers") or {}
+        if headers:
+            flat_headers = []
+            for k, v in headers.items():
+                flat_headers.extend([k, v])
+            lines.append(f"headers = {_toml_list(flat_headers)}")
+        merged_labels = {"probe_name": p["name"], "category": p["category"]}
+        for k, v in (p.get("labels") or {}).items():
+            merged_labels[k] = v
+        lines.append("[instances.labels]")
+        for k, v in merged_labels.items():
+            lines.append(f"{k} = {_toml_str(v)}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def render_categraf_bundle(db, host):
-    """为指定主机渲染 Categraf 指标插件配置包（主机专属配置优先覆盖 * 全局配置）。"""
+    """为指定主机渲染 Categraf 指标插件配置包（主机专属配置优先覆盖 * 全局配置，自动合并 http_response 拨测）。"""
     host = _clean_host(host, allow_wildcard=False)
     all_cfgs = [c for c in list_categraf_configs(db) if c["enabled"]]
     matched = [c for c in all_cfgs if c["host"] == host] or [c for c in all_cfgs if c["host"] == "*"]
-    if not matched:
+    matched_probes = [
+        p for p in list_http_probes(db)
+        if p["enabled"] and p["host"] in ("*", host)
+    ]
+    if not matched and not matched_probes:
         return {"host": host, "revision": 0, "plugins": [], "interval_sec": 15, "remote_write_url": "", "files": {}}
 
-    cfg = matched[-1]
-    interval = cfg["interval_sec"]
-    rw_url = cfg["remote_write_url"]
+    cfg = matched[-1] if matched else None
+    interval = cfg["interval_sec"] if cfg else min(int(p["interval_sec"]) for p in matched_probes)
+    rw_url = (
+        cfg["remote_write_url"]
+        if cfg
+        else os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write")
+    )
+    plugins = list(cfg["plugins"]) if cfg else []
     files = {}
-    for plugin in cfg["plugins"]:
+    for plugin in plugins:
         body = [
             f"# 由 YXL 可视化采集中心自动生成 — host={host} plugin={plugin}",
             f"interval = {interval}",
@@ -602,7 +794,12 @@ def render_categraf_bundle(db, host):
             body.append("force_refresh_interval = 60")
         files[f"input.{plugin}/{plugin}.toml"] = "\n".join(body) + "\n"
 
-    if cfg.get("extra_toml", "").strip():
+    if matched_probes:
+        files["input.http_response/http_response.toml"] = _render_http_response_toml(host, matched_probes)
+        if "http_response" not in plugins:
+            plugins.append("http_response")
+
+    if cfg and cfg.get("extra_toml", "").strip():
         files["yxl_custom.toml"] = cfg["extra_toml"].strip() + "\n"
 
     payload_sig = json.dumps({"interval": interval, "rw_url": rw_url, "files": files}, sort_keys=True)
@@ -610,7 +807,7 @@ def render_categraf_bundle(db, host):
     return {
         "host": host,
         "revision": rev,
-        "plugins": cfg["plugins"],
+        "plugins": plugins,
         "interval_sec": interval,
         "remote_write_url": rw_url,
         "files": files,
@@ -630,6 +827,7 @@ def overview(db, actor):
         "nodes": list_nodes(db),
         "vector_tasks": list_vector_tasks(db),
         "categraf_configs": list_categraf_configs(db),
+        "http_probes": list_http_probes(db),
         "tokens": tokens,
         "stores": stores,
         "available_plugins": list(CATEGRAF_PLUGINS),
@@ -696,6 +894,10 @@ def dispatch(db, method, path, query, body, actor):
         return 200, save_categraf_config(db, actor, body)
     if len(tail) == 2 and tail[0] == "categraf-configs" and method == "DELETE":
         return 200, delete_categraf_config(db, actor, tail[1])
+    if tail == ["http-probes"] and method == "POST":
+        return 200, save_http_probe(db, actor, body)
+    if len(tail) == 2 and tail[0] == "http-probes" and method == "DELETE":
+        return 200, delete_http_probe(db, actor, tail[1])
     if tail == ["categraf-preview"] and method == "GET":
         logdata.require_admin(actor)
         host = _clean_host(query.get("host"), allow_wildcard=False)

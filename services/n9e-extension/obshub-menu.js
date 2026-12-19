@@ -1,13 +1,24 @@
-/* ObsHub Nightingale Sidebar Extension v0.2.5
- * - Mounts 日志管理 (9 pages), 日志采集 (7 pages), 证书管理 into Nightingale native sidebar
- * - Dual Keep-Alive iframes (log SPA + SSL console) — zero reload when switching back
- * - Instant SPA navigation via obshubNavigate() across all 16 log/collector pages (zero white flash)
- * - Idle background pre-warming of the log SPA + real-time Light/Dark theme sync
+/* ObsHub Nightingale Sidebar Extension v0.3.4
+ * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理 into Nightingale native sidebar
+ * - Tri Keep-Alive iframes (Cockpit + Log SPA + SSL console) — zero reload & instant tab switching
+ * - Triple-guard injection (characterData + SPA history hook + boot fallback) so menus render on first visit/login
+ * - Collapsed by default with localStorage persistence + real-time Light/Dark theme sync
  */
 (function () {
   "use strict";
 
   const OBSHUB_GROUPS = [
+    {
+      id: "obshub-cockpit",
+      title: "监控驾驶舱",
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
+      items: [
+        { title: "监控总屏", href: "/view/cockpit?tab=overview" },
+        { title: "业务监控", href: "/view/cockpit?tab=business" },
+        { title: "基础设施", href: "/view/cockpit?tab=infra" },
+        { title: "中间件监控", href: "/view/cockpit?tab=middleware" }
+      ]
+    },
     {
       id: "obshub-log-mgmt",
       title: "日志管理",
@@ -53,7 +64,25 @@
 
   let activeHref = null;
   let prewarmed = false;
-  const openState = { "obshub-log-mgmt": true, "obshub-log-collect": false, "obshub-ssl": false };
+  const OPEN_STORAGE_KEY = "obshub_menu_open_v2";
+  const DEFAULT_OPEN_STATE = {
+    "obshub-cockpit": false,
+    "obshub-log-mgmt": false,
+    "obshub-log-collect": false,
+    "obshub-ssl": false,
+  };
+  function loadOpenState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(OPEN_STORAGE_KEY) || "{}");
+      return Object.assign({}, DEFAULT_OPEN_STATE, saved && typeof saved === "object" ? saved : {});
+    } catch (_) {
+      return Object.assign({}, DEFAULT_OPEN_STATE);
+    }
+  }
+  function saveOpenState() {
+    try { localStorage.setItem(OPEN_STORAGE_KEY, JSON.stringify(openState)); } catch (_) {}
+  }
+  const openState = loadOpenState();
 
   function currentTheme() {
     return document.body && document.body.classList.contains("theme-dark") ? "dark" : "light";
@@ -63,7 +92,7 @@
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    ["obshub-iframe-log", "obshub-iframe-ssl"].forEach((id) => {
+    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit"].forEach((id) => {
       const iframe = document.getElementById(id);
       if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
         iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
@@ -100,9 +129,10 @@
       pane.innerHTML =
         '<div id="obshub-loading-bar"></div>' +
         '<iframe id="obshub-iframe-log" title="ObsHub Logs"></iframe>' +
-        '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>';
+        '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>' +
+        '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>';
       content.appendChild(pane);
-      ["obshub-iframe-log", "obshub-iframe-ssl"].forEach((id) => {
+      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit"].forEach((id) => {
         const f = document.getElementById(id);
         f.addEventListener("load", () => {
           f.dataset.loaded = "1";
@@ -140,13 +170,37 @@
     if (!pane) return;
     const logFrame = document.getElementById("obshub-iframe-log");
     const sslFrame = document.getElementById("obshub-iframe-ssl");
+    const cockpitFrame = document.getElementById("obshub-iframe-cockpit");
     const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
-    const isLog = href.startsWith("/view/");
+    const isCockpit = href === "/view/cockpit" || href.startsWith("/view/cockpit?");
+    const isLog = !isCockpit && href.startsWith("/view/");
 
     pane.style.display = "block";
-    if (isLog) {
+    if (isCockpit) {
+      logFrame.classList.remove("is-visible");
       sslFrame.classList.remove("is-visible");
+      cockpitFrame.classList.add("is-visible");
+      const targetTab = (href.match(/[?&]tab=([a-z]+)/) || [])[1] || "overview";
+      let switched = false;
+      if (cockpitFrame.dataset.loaded === "1") {
+        try {
+          if (cockpitFrame.contentWindow && typeof cockpitFrame.contentWindow.obshubCockpitTab === "function") {
+            cockpitFrame.contentWindow.obshubCockpitTab(targetTab);
+            switched = true;
+          }
+        } catch (_) {}
+      }
+      if (!switched) {
+        const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+        if (!cockpitFrame.getAttribute("src")) {
+          if (bar) bar.style.display = "block";
+          cockpitFrame.setAttribute("src", target);
+        }
+      }
+    } else if (isLog) {
+      sslFrame.classList.remove("is-visible");
+      cockpitFrame.classList.remove("is-visible");
       logFrame.classList.add("is-visible");
       let navigated = false;
       if (logFrame.dataset.loaded === "1") {
@@ -167,6 +221,7 @@
       }
     } else {
       logFrame.classList.remove("is-visible");
+      cockpitFrame.classList.remove("is-visible");
       sslFrame.classList.add("is-visible");
       const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
       if (!sslFrame.getAttribute("src")) {
@@ -223,6 +278,7 @@
     header.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation();
       openState[group.id] = !openState[group.id];
+      saveOpenState();
       wrap.classList.toggle("is-open", openState[group.id]);
       subWrap.style.height = openState[group.id] ? "auto" : "0px";
     });
@@ -232,14 +288,31 @@
     return wrap;
   }
 
+  const ANCHOR_LABELS = new Set(["数据查询", "Explorer", "Data Query", "告警通知", "Alerting"]);
+  let injectQueued = false;
+  let bootPollTimer = null;
+
+  function findAnchor(side) {
+    const groups = Array.from(side.querySelectorAll("div.w-full"));
+    const primary = groups.find((g) => {
+      if (!g.firstElementChild) return false;
+      const txt = g.firstElementChild.textContent.trim();
+      return ANCHOR_LABELS.has(txt);
+    });
+    if (primary) return primary;
+    return groups.length > 0 ? groups[0] : null;
+  }
+
   function inject() {
     ensureStyles();
     const side = document.getElementById("#tailwind");
-    if (!side || side.querySelector('[data-obshub-group="obshub-log-mgmt"]')) return;
-    const anchor = Array.from(side.querySelectorAll("div.w-full")).find(
-      (g) => g.firstElementChild && g.firstElementChild.textContent.trim() === "数据查询"
-    );
-    if (!anchor) return;
+    if (!side) return false;
+    if (side.querySelector('[data-obshub-group="obshub-cockpit"]')) {
+      if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+      return true;
+    }
+    const anchor = findAnchor(side);
+    if (!anchor) return false;
     let cursor = anchor;
     OBSHUB_GROUPS.forEach((g) => {
       const el = buildGroup(g);
@@ -252,13 +325,53 @@
         if (!e.target.closest(".obshub-group") && e.target.closest("a")) hideEmbedded();
       });
     }
+    if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
     if (!prewarmed) {
       const sched = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
       sched(prewarmLogIframe, { timeout: 2500 });
     }
+    return true;
   }
 
-  new MutationObserver(inject).observe(document.documentElement, { childList: true, subtree: true });
+  function scheduleInject() {
+    if (injectQueued) return;
+    injectQueued = true;
+    const run = () => { injectQueued = false; inject(); };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+
+  // 1) Observe DOM additions AND async i18n text updates
+  new MutationObserver(scheduleInject).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+
+  // 2) Hook SPA history navigation (e.g. /login -> /landing)
+  ["pushState", "replaceState"].forEach((fn) => {
+    const orig = history[fn];
+    if (typeof orig === "function") {
+      history[fn] = function () {
+        const ret = orig.apply(this, arguments);
+        setTimeout(scheduleInject, 60);
+        setTimeout(scheduleInject, 300);
+        return ret;
+      };
+    }
+  });
+  window.addEventListener("popstate", scheduleInject);
+
+  // 3) Short boot-time fallback polling (stops immediately once mounted or after 8s)
+  let pollTicks = 0;
+  bootPollTimer = setInterval(() => {
+    pollTicks += 1;
+    if (inject() || pollTicks >= 32) {
+      clearInterval(bootPollTimer);
+      bootPollTimer = null;
+    }
+  }, 250);
+
   if (document.body) {
     new MutationObserver(syncIframeTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   } else {
@@ -268,6 +381,6 @@
       }
     });
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", inject);
-  else inject();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scheduleInject);
+  else scheduleInject();
 })();

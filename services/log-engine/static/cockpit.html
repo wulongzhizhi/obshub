@@ -1,0 +1,1739 @@
+<!doctype html>
+<html lang="zh-CN" data-n9e-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ObsHub 监控驾驶舱</title>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var t = q.get("theme");
+      if (!t) {
+        try {
+          t = parent && parent.document && parent.document.body && parent.document.body.classList.contains("theme-dark") ? "dark" : "light";
+        } catch (e) { t = "dark"; }
+      }
+      document.documentElement.dataset.n9eTheme = t === "light" ? "light" : "dark";
+    })();
+  </script>
+  <style>
+    :root, html[data-n9e-theme="dark"] {
+      --bg: #0b0e14;
+      --panel: #131823;
+      --panel-2: #181f2e;
+      --border: #232c3f;
+      --border-hover: #3b4b6b;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #9470ff;
+      --accent-soft: rgba(148, 112, 255, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.16);
+      --blue: #38bdf8;
+      --grid-line: rgba(148, 163, 184, 0.12);
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    html[data-n9e-theme="light"] {
+      --bg: #f3f5f9;
+      --panel: #ffffff;
+      --panel-2: #f8fafc;
+      --border: #e2e8f0;
+      --border-hover: #cbd5e1;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #6c53b1;
+      --accent-soft: rgba(108, 83, 177, 0.12);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+      --blue: #0284c7;
+      --grid-line: rgba(100, 116, 139, 0.15);
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px 18px 28px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Inter", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 16px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; margin-bottom: 12px; box-shadow: var(--shadow);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .pulse-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+    .pulse-dot.warn { background: var(--amber); }
+    .pulse-dot.crit { background: var(--red); }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+      70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+    .brand h1 { margin: 0; font-size: 15.5px; font-weight: 700; }
+    .brand .sub { color: var(--muted); font-size: 11.5px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .seg {
+      display: inline-flex; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 2px;
+    }
+    .seg button {
+      border: none; background: transparent; color: var(--muted);
+      padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; transition: all 0.15s;
+    }
+    .seg button.active { background: var(--accent); color: #fff; font-weight: 600; }
+    .seg button:hover:not(.active) { color: var(--text); }
+    .btn {
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; transition: border-color 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-link {
+      border: none; background: transparent; color: var(--accent); padding: 0; font-size: 12px;
+      cursor: pointer; font-weight: 600;
+    }
+    .btn-link:hover { text-decoration: underline; }
+
+    /* Sub-nav 4 views */
+    .view-tabs {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .view-nav { display: flex; gap: 6px; flex-wrap: wrap; }
+    .view-nav button {
+      border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+      padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s;
+    }
+    .view-nav button.active {
+      background: var(--accent); color: #fff; border-color: var(--accent);
+      box-shadow: 0 4px 12px rgba(108, 83, 177, 0.28);
+    }
+    .view-nav button:hover:not(.active) { color: var(--text); border-color: var(--accent); }
+
+    /* Risk Action Center */
+    .risk-ok {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 11px 16px; border-radius: 10px; margin-bottom: 12px;
+      background: var(--green-soft); border: 1px solid rgba(34, 197, 94, 0.35); color: var(--green);
+      font-weight: 600;
+    }
+    .risk-panel {
+      background: var(--panel); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 10px;
+      padding: 12px 15px; margin-bottom: 12px; box-shadow: var(--shadow);
+    }
+    .risk-panel.has-crit { border-color: rgba(239, 68, 68, 0.55); }
+    .risk-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 700; }
+    .risk-list { display: flex; flex-direction: column; gap: 6px; }
+    .risk-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 10px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .risk-item .left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+    /* KPI Row */
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+    @media (max-width: 1280px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 720px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .kpi-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 14px; position: relative; overflow: hidden; cursor: pointer; transition: border-color 0.15s;
+    }
+    .kpi-card:hover { border-color: var(--accent); }
+    .kpi-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+    .kpi-card.ok::before { background: var(--green); }
+    .kpi-card.warn::before { background: var(--amber); }
+    .kpi-card.crit::before { background: var(--red); }
+    .kpi-label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+    .kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .kpi-sub { color: var(--muted); font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Panels & Grids */
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px; margin-bottom: 12px; box-shadow: var(--shadow);
+    }
+    .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .panel-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge.ok { background: var(--green-soft); color: var(--green); }
+    .badge.warn { background: var(--amber-soft); color: var(--amber); }
+    .badge.crit { background: var(--red-soft); color: var(--red); }
+    .badge.info { background: var(--accent-soft); color: var(--accent); }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .two-col-wide { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; margin-bottom: 12px; }
+    .two-col-left { display: grid; grid-template-columns: 0.72fr 1.28fr; gap: 12px; margin-bottom: 12px; }
+    .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+    @media (max-width: 1180px) { .three-col { grid-template-columns: 1fr; } }
+    @media (max-width: 1080px) { .two-col, .two-col-wide, .two-col-left { grid-template-columns: 1fr; } }
+    .two-col > .panel, .two-col-wide > .panel, .two-col-left > .panel, .three-col > .panel { margin-bottom: 0; }
+
+    /* Grafana BarGauge */
+    .bg-list { display: flex; flex-direction: column; gap: 12px; }
+    .bg-item .bg-name { font-size: 13.5px; font-weight: 600; margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .bg-item .bg-row { display: flex; align-items: center; gap: 10px; }
+    .bg-track { flex: 1; height: 22px; border-radius: 4px; background: rgba(148, 163, 184, 0.12); overflow: hidden; }
+    .bg-fill { height: 100%; border-radius: 4px; transition: width 0.35s; }
+    .bg-fill.ok { background: linear-gradient(90deg, rgba(34,197,94,0.45), rgba(34,197,94,0.88)); border-right: 2px solid #22c55e; }
+    .bg-fill.warn { background: linear-gradient(90deg, rgba(245,158,11,0.45), rgba(245,158,11,0.9)); border-right: 2px solid #f59e0b; }
+    .bg-fill.crit { background: linear-gradient(90deg, rgba(239,68,68,0.45), rgba(239,68,68,0.92)); border-right: 2px solid #ef4444; }
+    .bg-val { min-width: 78px; text-align: right; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .bg-val.ok { color: var(--green); }
+    .bg-val.warn { color: var(--amber); }
+    .bg-val.crit { color: var(--red); }
+
+    /* Grafana Stat Lines */
+    .stat-lines { display: flex; flex-direction: column; gap: 10px; }
+    .stat-line { padding-left: 10px; border-left: 3px solid var(--amber); }
+    .stat-line.crit { border-left-color: var(--red); }
+    .stat-line.ok { border-left-color: var(--green); }
+    .stat-line .sl-lbl { font-size: 12px; color: var(--muted); }
+    .stat-line .sl-val { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .stat-line.ok .sl-val { color: var(--green); }
+    .stat-line.warn .sl-val { color: var(--amber); }
+    .stat-line.crit .sl-val { color: var(--red); }
+
+    /* Business Summary Cards on Overview */
+    .biz-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+    .biz-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px;
+      padding: 12px 13px; cursor: pointer; transition: transform 0.12s, border-color 0.15s;
+    }
+    .biz-card:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .biz-card.crit { border-color: rgba(239, 68, 68, 0.55); background: var(--red-soft); }
+    .biz-card .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .biz-card .name { font-weight: 700; font-size: 14px; text-transform: uppercase; }
+    .biz-card .nums { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+    .biz-card .hosts { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Service & Middleware Tiles */
+    .svc-groups { display: flex; flex-direction: column; gap: 12px; }
+    .svc-group-title { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.4px; margin-bottom: 7px; display: flex; align-items: center; gap: 8px; }
+    .svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 9px; }
+    .svc-tile {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; cursor: pointer; transition: transform 0.12s, border-color 0.15s;
+    }
+    .svc-tile:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .svc-tile.down { border-color: rgba(239, 68, 68, 0.55); background: var(--red-soft); }
+    .svc-tile.warn { border-color: rgba(245, 158, 11, 0.5); }
+    .svc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+    .svc-name { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--amber); }
+    .dot.down { background: var(--red); }
+    .svc-host { color: var(--muted); font-size: 11px; margin-bottom: 6px; display: flex; justify-content: space-between; }
+    .svc-meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+    /* Bars & Tables */
+    .bar-track { height: 7px; border-radius: 4px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
+    .bar-fill.ok { background: var(--green); }
+    .bar-fill.warn { background: var(--amber); }
+    .bar-fill.crit { background: var(--red); }
+    .list-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .list-table th, .list-table td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .list-table th { color: var(--muted); font-weight: 600; font-size: 11px; }
+    .list-table tbody tr:hover { background: var(--panel-2); }
+    .empty-box {
+      padding: 20px 14px; text-align: center; color: var(--muted);
+      background: var(--panel-2); border: 1px dashed var(--border); border-radius: 8px; font-size: 12.5px;
+    }
+    .search-input {
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+      padding: 5px 10px; border-radius: 7px; font-size: 12px; width: 185px; outline: none;
+    }
+    .search-input:focus { border-color: var(--accent); }
+
+    /* Grafana Table Cell Highlights & Mini Legend Table */
+    .cell-pill { display: inline-block; padding: 2px 7px; border-radius: 4px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 50px; text-align: center; }
+    .cell-pill.ok { background: var(--green-soft); color: var(--green); }
+    .cell-pill.warn { background: var(--amber-soft); color: var(--amber); }
+    .cell-pill.crit { background: var(--red-soft); color: var(--red); }
+    .cell-pill.info { background: var(--accent-soft); color: var(--accent); }
+    .mini-leg { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; color: var(--muted); }
+    .mini-leg th, .mini-leg td { padding: 3px 4px; border-bottom: 1px solid var(--grid-line); text-align: right; font-variant-numeric: tabular-nums; }
+    .mini-leg th:first-child, .mini-leg td:first-child { text-align: left; }
+    .mini-leg i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+    .infra-row-active { background: var(--accent-soft) !important; }
+    .chart-box { width: 100%; min-height: 205px; position: relative; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+    .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .chart-legend i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
+
+    /* Drawer */
+    .drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 90; display: none; justify-content: flex-end; }
+    .drawer-mask.open { display: flex; }
+    .drawer {
+      width: min(560px, 94vw); height: 100%; background: var(--panel); border-left: 1px solid var(--border);
+      padding: 18px 20px; overflow-y: auto; box-shadow: -8px 0 32px rgba(0, 0, 0, 0.45);
+    }
+    .drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .drawer-kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .drawer-kv > div { background: var(--panel-2); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; }
+    .drawer-kv small { color: var(--muted); display: block; font-size: 11px; }
+    .drawer-kv b { font-size: 14.5px; }
+    .err-banner { padding: 10px 14px; border-radius: 8px; background: var(--red-soft); border: 1px solid var(--red); color: var(--red); margin-bottom: 12px; display: none; }
+    .view-section { display: none; }
+    .view-section.active { display: block; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span class="pulse-dot" id="liveDot"></span>
+      <div>
+        <h1>观澜 · 统一监控驾驶舱</h1>
+        <div class="sub" id="lastUpdated">正在加载实时监控数据...</div>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="envSeg">
+        <button data-env="prod" class="active">生产环境 (prod)</button>
+        <button data-env="test">测试环境 (test)</button>
+        <button data-env="all">全部</button>
+      </div>
+      <div class="seg" id="rangeSeg">
+        <button data-range="15m">15m</button>
+        <button data-range="1h" class="active">1h</button>
+        <button data-range="6h">6h</button>
+        <button data-range="24h">24h</button>
+      </div>
+      <select class="btn" id="refreshSel">
+        <option value="15000" selected>每 15s 刷新</option>
+        <option value="30000">每 30s 刷新</option>
+        <option value="0">暂停刷新</option>
+      </select>
+      <button class="btn" id="btnRefresh">立即刷新</button>
+      <button class="btn" id="btnFull">全屏投屏</button>
+    </div>
+  </div>
+
+  <div class="view-tabs">
+    <div class="view-nav" id="viewNav">
+      <button data-tab="overview" class="active">监控总屏</button>
+      <button data-tab="business">业务监控</button>
+      <button data-tab="infra">基础设施</button>
+      <button data-tab="middleware">中间件监控</button>
+    </div>
+    <div style="font-size:12px;color:var(--muted);" id="viewHint">3 秒掌握全平台健康态势与待处理风险</div>
+  </div>
+
+  <div class="err-banner" id="errBanner"></div>
+
+  <!-- ================= VIEW 1: OVERVIEW ================= -->
+  <section class="view-section active" id="sec-overview">
+    <div id="riskCenter"></div>
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="two-col-wide">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">业务线健康总览 <span class="badge info" id="ovBizCount">0 组</span></div>
+          <button class="btn-link" onclick="window.obshubCockpitTab('business')">进入业务监控 →</button>
+        </div>
+        <div class="biz-card-grid" id="ovBizGrid"></div>
+      </div>
+      <div class="panel" id="alertPanel">
+        <div class="panel-head">
+          <div class="panel-title">全平台实时活跃告警 <span class="badge ok" id="alertBadge">0</span></div>
+        </div>
+        <div id="alertBox"></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">服务器资源水位速览</div>
+          <button class="btn-link" onclick="window.obshubCockpitTab('infra')">进入基础设施 →</button>
+        </div>
+        <div id="ovHostSummary"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">中间件运行摘要</div>
+          <button class="btn-link" onclick="window.obshubCockpitTab('middleware')">进入中间件监控 →</button>
+        </div>
+        <div id="ovMwSummary"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= VIEW 2: BUSINESS ================= -->
+  <section class="view-section" id="sec-business">
+    <!-- Grafana Row 1: Latency BarGauge Rankings -->
+    <div class="two-col" id="probePanel">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">业务延时排行（3分钟平均）</div>
+          <button class="btn" id="btnGoProbes">配置拨测 ↗</button>
+        </div>
+        <div class="bg-list" id="bgAvgBox"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">业务延时排行（3分钟最大）</div>
+          <span class="badge info" id="probeCountBadge">0 项</span>
+        </div>
+        <div class="bg-list" id="bgMaxBox"></div>
+      </div>
+    </div>
+
+    <!-- Grafana Row 2: Anomaly Dual Stats + Probe Trends & Phase Breakdown -->
+    <div class="two-col-left">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">异常服务概览（3分钟平均/峰值双统计）</div>
+        </div>
+        <div class="stat-lines" id="probeAnomalyBox"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title" id="probeTrendTitle">探测延迟趋势（按探测项，ms）</div>
+          <div class="seg" id="probeChartSeg">
+            <button data-pm="latency" class="active">总延迟趋势 (ms)</button>
+            <button data-pm="phases">链路耗时分解 (DNS/TCP/TLS/TTFB)</button>
+          </div>
+        </div>
+        <div class="chart-box" id="probeTrendChart"></div>
+        <div class="chart-legend" id="probeTrendLegend"></div>
+      </div>
+    </div>
+
+    <!-- Grafana Row 3: Java Multi-Service Trends -->
+    <div class="three-col">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Java CPU 使用率 (%)</div></div>
+        <div class="chart-box" style="min-height:175px;" id="javaCpuChart"></div>
+        <div class="chart-legend" id="javaCpuLegend"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Java 内存使用率 (%)</div></div>
+        <div class="chart-box" style="min-height:175px;" id="javaMemChart"></div>
+        <div class="chart-legend" id="javaMemLegend"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Java 线程数（汇总）</div></div>
+        <div class="chart-box" style="min-height:175px;" id="javaThrChart"></div>
+        <div class="chart-legend" id="javaThrLegend"></div>
+      </div>
+    </div>
+
+    <!-- Row 4: Business Services Matrix + SSL -->
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">业务应用服务健康矩阵 <span class="badge ok" id="bizSummaryBadge">—</span></div>
+        <div class="controls">
+          <div class="seg" id="bizFilterSeg">
+            <button data-f="all" class="active">全部</button>
+            <button data-f="issue">仅异常</button>
+          </div>
+          <input class="search-input" id="bizSearch" placeholder="搜索业务服务 / 项目 / 主机..." />
+        </div>
+      </div>
+      <div class="svc-groups" id="bizGroups"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">SSL 证书有效期监控</div>
+        <button class="btn" id="btnGoSsl">证书管理 ↗</button>
+      </div>
+      <div id="sslBox"></div>
+    </div>
+  </section>
+
+  <!-- ================= VIEW 3: INFRASTRUCTURE (Host + Docker) ================= -->
+  <section class="view-section" id="sec-infra">
+    <!-- Sub-view Switcher: Hosts vs Docker -->
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <div class="seg" id="infraSubSeg">
+        <button data-sub="hosts" class="active">服务器 / ECS 监控</button>
+        <button data-sub="docker" id="infraDockerTabBtn">Docker 容器监控</button>
+      </div>
+      <div class="controls">
+        <span style="font-size:12px;color:var(--muted);">聚焦节点：</span>
+        <div class="seg" id="infraHostSeg"></div>
+      </div>
+    </div>
+
+    <div id="infraHostsWrap">
+    <!-- Layer 1: Full Server Resource Table -->
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">服务器资源总览表 <span class="badge info" id="infraHostBadge">0 台</span> <span style="font-size:11.5px;color:var(--muted);font-weight:400;">（点击任意主机行可聚焦单机）</span></div>
+      </div>
+      <div style="overflow-x:auto;" id="infraTableBox"></div>
+    </div>
+
+    <!-- Layer 2: Core Trends (CPU / Mem / Disk IO) -->
+    <div class="three-col">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">CPU 使用率趋势</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartCpu"></div>
+        <div id="infLegCpu"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">内存趋势</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartMem"></div>
+        <div id="infLegMem"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">磁盘吞吐趋势 (MB/s)</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartDiskIo"></div>
+        <div id="infLegDiskIo"></div>
+      </div>
+    </div>
+
+    <!-- Layer 4: Network Bandwidth & Anomalies -->
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">网络带宽趋势 (MB/s)</div></div>
+        <div class="chart-box" style="min-height:185px;" id="infChartNetBw"></div>
+        <div id="infLegNetBw"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">网络异常趋势（错误 / 丢包）</div></div>
+        <div class="chart-box" style="min-height:185px;" id="infChartNetErr"></div>
+        <div id="infLegNetErr"></div>
+      </div>
+    </div>
+
+    <!-- Layer 5: Load / Processes / Disk IOUtil + TCP -->
+    <div class="three-col">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">负载趋势 (Load 1/5/15)</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartLoad"></div>
+        <div id="infLegLoad"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">进程与线程状态趋势</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartProcs"></div>
+        <div id="infLegProcs"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">磁盘 IOUtil 趋势 (%)</div></div>
+        <div class="chart-box" style="min-height:175px;" id="infChartIoutil"></div>
+        <div id="infLegIoutil"></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">TCP 连接状态趋势 (TimeWait / 活跃连接)</div></div>
+        <div class="chart-box" style="min-height:185px;" id="infChartTcp"></div>
+        <div id="infLegTcp"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">最耗资源业务进程排行（快速定位元凶）</div>
+          <div class="seg" id="topProcSeg">
+            <button data-by="mem" class="active">按内存</button>
+            <button data-by="cpu">按 CPU</button>
+          </div>
+        </div>
+        <div id="topProcBox"></div>
+      </div>
+    </div>
+    </div><!-- /infraHostsWrap -->
+
+    <!-- Docker Containers Sub-View -->
+    <div id="infraDockerWrap" style="display:none;">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">Docker 容器运行总览表 <span class="badge ok" id="dockerSummaryBadge">0 个</span></div>
+          <div class="controls">
+            <div class="seg" id="dockerFilterSeg">
+              <button data-df="all" class="active">全部</button>
+              <button data-df="issue">异常 / 有重启</button>
+            </div>
+            <div class="seg" id="dockerSortSeg">
+              <button data-ds="mem" class="active">按内存</button>
+              <button data-ds="cpu">按 CPU</button>
+              <button data-ds="restarts">按重启数</button>
+            </div>
+            <input class="search-input" id="dockerSearch" placeholder="搜索容器名 / 镜像 / 主机..." />
+          </div>
+        </div>
+        <div style="overflow-x:auto;" id="dockerTableBox"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= VIEW 4: MIDDLEWARE (Table-First + Component Deep Panels) ================= -->
+  <section class="view-section" id="sec-middleware">
+    <!-- Top: Unified Middleware Overview Table -->
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">中间件运行总览表 <span class="badge ok" id="mwSummaryBadge">—</span> <span style="font-size:11.5px;color:var(--muted);font-weight:400;">（点击任意行查看 6 小时趋势与实时日志）</span></div>
+        <div class="controls">
+          <div class="seg" id="mwKindWrap" style="align-items:center;gap:2px;">
+            <button type="button" id="mwKindAllBtn" class="active">全部分类</button>
+            <select id="mwKindSel" title="按中间件分类筛选" style="border:none;background:transparent;color:var(--muted);padding:4px 8px;border-radius:6px;font-size:12px;cursor:pointer;outline:none;"></select>
+          </div>
+          <div class="seg" id="mwSortSeg">
+            <button data-sort="risk" class="active">风险优先</button>
+            <button data-sort="fd">按句柄%</button>
+            <button data-sort="mem">按内存%</button>
+            <button data-sort="cpu">按 CPU%</button>
+          </div>
+          <div class="seg" id="mwFilterSeg">
+            <button data-f="all" class="active">全部</button>
+            <button data-f="issue">仅异常</button>
+          </div>
+          <input class="search-input" id="mwSearch" placeholder="搜索 Redis / MQ / MySQL / Nginx..." />
+        </div>
+      </div>
+      <div style="overflow-x:auto;" id="mwGroups"></div>
+    </div>
+
+    <!-- Bottom: Component-Specific Deep Metrics (Switchable Tabs) -->
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">组件专属深度趋势</div>
+        <div class="seg" id="mwDeepSeg">
+          <button data-deep="nginx" class="active">Nginx 网关</button>
+          <button data-deep="redis">Redis 缓存</button>
+        </div>
+      </div>
+      <div class="two-col" id="mwDeepNginx" style="margin-bottom:0;">
+        <div>
+          <div style="font-weight:600;margin-bottom:8px;font-size:13px;">Nginx 连接状态（活跃 / 等待 / 写响应）</div>
+          <div class="chart-box" id="nginxConnChart"></div>
+          <div class="chart-legend" id="nginxConnLegend"></div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:8px;font-size:13px;">Nginx 每秒请求数（req/s）</div>
+          <div class="chart-box" id="nginxRpsChart"></div>
+          <div class="chart-legend" id="nginxRpsLegend"></div>
+        </div>
+      </div>
+      <div class="two-col" id="mwDeepRedis" style="margin-bottom:0;display:none;">
+        <div>
+          <div style="font-weight:600;margin-bottom:8px;font-size:13px;">Redis 性能（每秒命令数 OPS / 当前连接数）</div>
+          <div class="chart-box" id="redisPerfChart"></div>
+          <div class="chart-legend" id="redisPerfLegend"></div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:8px;font-size:13px;">Redis 内存 (MB) &amp; 缓存命中率 (%)</div>
+          <div class="chart-box" id="redisMemChart"></div>
+          <div class="chart-legend" id="redisMemLegend"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Service Detail Drawer -->
+  <div class="drawer-mask" id="drawerMask">
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:15px;font-weight:700;" id="drawerTitle">—</div>
+          <div style="font-size:12px;color:var(--muted);" id="drawerSub">—</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="drawerLogsBtn">查实时日志 ↗</button>
+          <button class="btn" id="drawerClose">关闭</button>
+        </div>
+      </div>
+      <div class="drawer-kv" id="drawerKv"></div>
+      <div style="font-weight:600;margin:10px 0 6px;">近 6 小时 CPU 使用率 (%)</div>
+      <div class="chart-box" style="min-height:150px;" id="drawerCpuChart"></div>
+      <div style="font-weight:600;margin:14px 0 6px;">近 6 小时内存占用率 (%)</div>
+      <div class="chart-box" style="min-height:150px;" id="drawerMemChart"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+      const COLORS = ["#38bdf8", "#a78bfa", "#22c55e", "#f59e0b", "#f472b6", "#fb7185", "#2dd4bf"];
+      const TAB_HINTS = {
+        overview: "3 秒掌握全平台健康态势与待处理风险",
+        business: "按业务线查看核心应用进程、CDN/ESA 延迟与 SSL 证书",
+        infra: "服务器深度体检：CPU / iowait / 内存 / 磁盘 / 网卡 / 耗资源进程排行",
+        middleware: "网关、缓存、消息队列、数据库句柄占比与连续运行时长监控",
+      };
+      const initTab = new URLSearchParams(location.search).get("tab");
+      const state = {
+        tab: ["overview", "business", "infra", "middleware"].includes(initTab) ? initTab : "overview",
+        env: "prod",
+        range: "1h",
+        refreshMs: 15000,
+        timer: null,
+        data: null,
+        infraData: null,
+        bizFilter: "all",
+        bizQuery: "",
+        mwFilter: "all",
+        mwQuery: "",
+        mwKind: "all",
+        mwSort: "risk",
+        mwDeep: "nginx",
+        infraHost: "all",
+        infraSub: "hosts",
+        dockerFilter: "all",
+        dockerSort: "mem",
+        dockerQuery: "",
+        infraTrend: "mem",
+        topProcBy: "mem",
+        probeChartMode: "latency",
+      };
+
+      function getToken() {
+        try {
+          return localStorage.getItem("access_token") || (parent && parent.localStorage && parent.localStorage.getItem("access_token")) || "";
+        } catch (e) { return ""; }
+      }
+
+      async function apiGet(url) {
+        const token = getToken();
+        const headers = { Accept: "application/json" };
+        if (token) headers["Authorization"] = "Bearer " + token;
+        const resp = await fetch(url, { headers });
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(json.error || ("HTTP " + resp.status));
+        return json;
+      }
+
+      function esc(s) {
+        return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+
+      function fmtUptime(sec) {
+        sec = Number(sec || 0);
+        if (sec <= 0) return "—";
+        const d = Math.floor(sec / 86400);
+        const h = Math.floor((sec % 86400) / 3600);
+        if (d > 0) return `${d}天${h}时`;
+        const m = Math.floor((sec % 3600) / 60);
+        return h > 0 ? `${h}时${m}分` : `${m}分`;
+      }
+
+      function fmtTime(ms) {
+        const d = new Date(ms);
+        return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      }
+
+      function levelClass(pct) {
+        if (pct == null) return "ok";
+        if (pct >= 90) return "crit";
+        if (pct >= 80) return "warn";
+        return "ok";
+      }
+
+      function navParentHref(href) {
+        try {
+          const link = parent.document.querySelector(`a.obshub-subitem[data-href="${href}"]`);
+          if (link) { link.click(); return; }
+        } catch (e) {}
+        window.open(href, "_blank");
+      }
+
+      function switchTab(tab, opts = {}) {
+        if (!["overview", "business", "infra", "middleware"].includes(tab)) return;
+        state.tab = tab;
+        if (opts.bizQuery !== undefined) {
+          state.bizQuery = opts.bizQuery;
+          document.getElementById("bizSearch").value = opts.bizQuery;
+        }
+        if (opts.mwQuery !== undefined) {
+          state.mwQuery = opts.mwQuery;
+          document.getElementById("mwSearch").value = opts.mwQuery;
+        }
+        if (opts.host !== undefined) {
+          state.infraHost = opts.host;
+        }
+        document.querySelectorAll("#viewNav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+        document.querySelectorAll(".view-section").forEach((s) => s.classList.toggle("active", s.id === "sec-" + tab));
+        document.getElementById("viewHint").textContent = TAB_HINTS[tab] || "";
+        // Sync active state in parent sidebar if embedded
+        try {
+          const targetHref = "/view/cockpit?tab=" + tab;
+          parent.document.querySelectorAll(".obshub-subitem").forEach((a) => {
+            if (a.dataset.href && a.dataset.href.startsWith("/view/cockpit")) {
+              a.classList.toggle("is-active", a.dataset.href === targetHref);
+            }
+          });
+        } catch (e) {}
+        if (state.data) renderActiveView();
+        if (tab === "infra") loadInfra(false);
+      }
+      window.obshubCockpitTab = switchTab;
+
+      function renderSvgChart(container, seriesList, opts = {}) {
+        const valid = (seriesList || []).filter((s) => s.points && s.points.length > 0);
+        if (!valid.length) {
+          container.innerHTML = '<div class="empty-box">暂无时序数据</div>';
+          return [];
+        }
+        const W = Math.max(400, container.clientWidth || 500);
+        const H = opts.height || 205;
+        const pad = { l: 46, r: 14, t: 14, b: 26 };
+        const pw = W - pad.l - pad.r;
+        const ph = H - pad.t - pad.b;
+
+        let minT = Infinity, maxT = -Infinity, maxY = opts.minMaxY || 10;
+        for (const s of valid) {
+          for (const [t, v] of s.points) {
+            if (t < minT) minT = t;
+            if (t > maxT) maxT = t;
+            if (v > maxY) maxY = v;
+          }
+        }
+        if (opts.percent) maxY = Math.max(100, maxY);
+        else maxY = Math.ceil(maxY * 1.15) || 10;
+        if (maxT <= minT) maxT = minT + 60000;
+
+        const xOf = (t) => pad.l + ((t - minT) / (maxT - minT)) * pw;
+        const yOf = (v) => pad.t + ph - (Math.max(0, v) / maxY) * ph;
+
+        let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;overflow:visible;">`;
+        for (let i = 0; i <= 4; i++) {
+          const val = (maxY / 4) * i;
+          const y = yOf(val);
+          svg += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--grid-line)" stroke-width="1"/>`;
+          svg += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" fill="var(--muted)" font-size="10.5">${Math.round(val)}${opts.unit || ""}</text>`;
+        }
+        if (opts.threshold && opts.threshold <= maxY) {
+          const ty = yOf(opts.threshold);
+          svg += `<line x1="${pad.l}" y1="${ty}" x2="${W - pad.r}" y2="${ty}" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1" opacity="0.7"/>`;
+        }
+        for (let i = 0; i <= 4; i++) {
+          const t = minT + ((maxT - minT) / 4) * i;
+          svg += `<text x="${xOf(t)}" y="${H - 6}" text-anchor="middle" fill="var(--muted)" font-size="10.5">${fmtTime(t)}</text>`;
+        }
+        const legend = [];
+        valid.forEach((s, idx) => {
+          const color = COLORS[idx % COLORS.length];
+          const d = s.points.map(([t, v], i) => `${i === 0 ? "M" : "L"}${xOf(t).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+          const last = s.points[s.points.length - 1];
+          svg += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+          svg += `<circle cx="${xOf(last[0]).toFixed(1)}" cy="${yOf(last[1]).toFixed(1)}" r="3" fill="${color}"/>`;
+          legend.push({ name: s.name, color, lastVal: last[1] });
+        });
+        svg += "</svg>";
+        container.innerHTML = svg;
+        return legend;
+      }
+
+      /* ---------- RENDER OVERVIEW ---------- */
+      function renderOverview(d) {
+        const risks = d.risks || [];
+        const hasCrit = risks.some((r) => r.level === "crit");
+        const liveDot = document.getElementById("liveDot");
+        liveDot.className = "pulse-dot" + (hasCrit ? " crit" : (risks.length ? " warn" : ""));
+
+        const rc = document.getElementById("riskCenter");
+        if (!risks.length) {
+          rc.innerHTML = `<div class="risk-ok"><span>✓ 当前环境运行平稳：${d.kpis.hosts_online} 台主机 · ${d.kpis.biz_up} 个业务服务 · ${d.kpis.mw_up} 个中间件全部正常，无待处理风险</span><span>巡检正常</span></div>`;
+        } else {
+          rc.innerHTML = `
+            <div class="risk-panel ${hasCrit ? "has-crit" : ""}">
+              <div class="risk-head">
+                <span style="color:${hasCrit ? "var(--red)" : "var(--amber)"};">⚠ 当前有 ${risks.length} 项待关注风险（点击右侧直接定位）</span>
+              </div>
+              <div class="risk-list">
+                ${risks.map((r, i) => `
+                  <div class="risk-item">
+                    <div class="left">
+                      <span class="badge ${r.level === "crit" ? "crit" : "warn"}">${r.level === "crit" ? "严重" : "关注"}</span>
+                      <span>${esc(r.title)}</span>
+                    </div>
+                    <button class="btn" data-risk-idx="${i}">${esc(r.action)} →</button>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          `;
+          rc.querySelectorAll("button[data-risk-idx]").forEach((b) => {
+            b.addEventListener("click", () => {
+              const r = risks[Number(b.dataset.riskIdx)];
+              if (!r) return;
+              if (r.nav_href) { navParentHref(r.nav_href); return; }
+              if (r.tab === "infra") switchTab("infra", { host: r.host || "all" });
+              else if (r.tab === "business") switchTab("business", { bizQuery: r.filter || "" });
+              else if (r.tab === "middleware") switchTab("middleware", { mwQuery: r.filter || "" });
+              else if (r.anchor) document.getElementById(r.anchor)?.scrollIntoView({ behavior: "smooth" });
+            });
+          });
+        }
+
+        const k = d.kpis;
+        const cards = [
+          { label: "服务器在线", val: `${k.hosts_online} / ${k.hosts_total}`, sub: k.max_mem_host ? `内存最高: ${k.max_mem_host} (${k.max_mem_pct}%)` : "暂无主机", cls: levelClass(k.max_mem_pct), tab: "infra" },
+          { label: "业务应用服务", val: `${k.biz_up} / ${k.biz_total}`, sub: k.biz_down > 0 ? `${k.biz_down} 个业务进程已停` : "全部业务进程正常", cls: k.biz_down > 0 ? "crit" : "ok", tab: "business" },
+          { label: "中间件组件", val: `${k.mw_up} / ${k.mw_total}`, sub: k.mw_down > 0 ? `${k.mw_down} 个中间件异常` : "网关/缓存/MQ/DB 正常", cls: k.mw_down > 0 ? "crit" : "ok", tab: "middleware" },
+          { label: "当前活跃告警", val: `${k.alerts_total}`, sub: `P1 严重: ${k.alerts_p1} · P2 警告: ${k.alerts_p2}`, cls: k.alerts_p1 > 0 ? "crit" : (k.alerts_total > 0 ? "warn" : "ok"), tab: "overview" },
+          { label: "CDN / 站点拨测", val: k.probes_avg_ms != null ? `${k.probes_avg_ms} ms` : "未配置", sub: k.probes_total ? `可用 ${k.probes_ok} / ${k.probes_total}` : "点击前往配置", cls: k.probes_fail > 0 ? "crit" : "ok", tab: "business" },
+          { label: "SSL 证书预警", val: `${k.ssl_risk} / ${k.ssl_total}`, sub: k.ssl_risk > 0 ? `${k.ssl_risk} 张 30 天内到期` : "全部证书有效期充裕", cls: k.ssl_risk > 0 ? "warn" : "ok", nav: "/ssl-console" },
+        ];
+        const kg = document.getElementById("kpiGrid");
+        kg.innerHTML = cards.map((c, idx) => `
+          <div class="kpi-card ${c.cls}" data-kidx="${idx}">
+            <div class="kpi-label">${esc(c.label)}</div>
+            <div class="kpi-val">${esc(c.val)}</div>
+            <div class="kpi-sub">${esc(c.sub)}</div>
+          </div>
+        `).join("");
+        kg.querySelectorAll(".kpi-card").forEach((el) => {
+          el.addEventListener("click", () => {
+            const c = cards[Number(el.dataset.kidx)];
+            if (c.nav) navParentHref(c.nav);
+            else if (c.tab) switchTab(c.tab);
+          });
+        });
+
+        // Business summary
+        const bs = d.biz_summary || [];
+        document.getElementById("ovBizCount").textContent = `${bs.length} 个业务线`;
+        const bg = document.getElementById("ovBizGrid");
+        if (!bs.length) {
+          bg.innerHTML = '<div class="empty-box">暂无业务线服务数据</div>';
+        } else {
+          bg.innerHTML = bs.map((g) => `
+            <div class="biz-card ${g.status}" data-proj="${esc(g.project)}">
+              <div class="top">
+                <span class="name">${esc(g.project)}</span>
+                <span class="badge ${g.status === "crit" ? "crit" : (g.status === "warn" ? "warn" : "ok")}">${g.down > 0 ? `异常 ${g.down}` : "正常"}</span>
+              </div>
+              <div class="nums">${g.up} <span style="font-size:13px;color:var(--muted);font-weight:400;">/ ${g.total} 服务在线</span></div>
+              <div class="hosts">节点：${esc(g.hosts.join(", "))}</div>
+            </div>
+          `).join("");
+          bg.querySelectorAll(".biz-card").forEach((el) => {
+            el.addEventListener("click", () => switchTab("business", { bizQuery: el.dataset.proj }));
+          });
+        }
+
+        // Alerts
+        const alerts = d.alerts || {};
+        const ab = document.getElementById("alertBadge");
+        ab.textContent = String(alerts.total || 0);
+        ab.className = "badge " + (alerts.p1 > 0 ? "crit" : (alerts.total > 0 ? "warn" : "ok"));
+        const box = document.getElementById("alertBox");
+        if (!alerts.items || !alerts.items.length) {
+          box.innerHTML = '<div class="empty-box" style="color:var(--green);border-color:rgba(34,197,94,0.35);">✓ 当前无活跃告警，业务运行平稳</div>';
+        } else {
+          box.innerHTML = `
+            <table class="list-table">
+              <thead><tr><th>级别</th><th>规则名称</th><th>对象</th><th>触发值</th><th>时间</th></tr></thead>
+              <tbody>
+                ${alerts.items.map((a) => `
+                  <tr>
+                    <td><span class="badge ${a.severity === 1 ? "crit" : (a.severity === 2 ? "warn" : "info")}">P${a.severity}</span></td>
+                    <td>${esc(a.rule_name)}</td>
+                    <td>${esc(a.target_ident || a.group_name || "—")}</td>
+                    <td>${esc(a.trigger_value || "—")}</td>
+                    <td style="color:var(--muted);">${a.trigger_time ? fmtTime(a.trigger_time * 1000) : "—"}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          `;
+        }
+
+        // Host quick summary
+        const hosts = d.hosts || [];
+        document.getElementById("ovHostSummary").innerHTML = hosts.length ? `
+          <table class="list-table">
+            <thead><tr><th>主机</th><th>CPU</th><th>内存</th><th>磁盘</th><th>状态</th></tr></thead>
+            <tbody>
+              ${hosts.map((h) => `
+                <tr style="cursor:pointer;" data-ohost="${esc(h.host)}">
+                  <td><b>${esc(h.host)}</b><div style="font-size:11px;color:var(--muted);">${esc(h.note || h.ip || "")}</div></td>
+                  <td>${h.cpu_pct ?? "—"}%</td>
+                  <td style="font-weight:600;color:${(h.mem_pct||0)>=80 ? "var(--amber)" : "inherit"};">${h.mem_pct ?? "—"}%</td>
+                  <td>${h.disk_pct ?? "—"}%</td>
+                  <td><span class="badge ${h.health === "critical" ? "crit" : (h.health === "warn" ? "warn" : "ok")}">${h.health === "ok" ? "健康" : (h.health === "warn" ? "水位偏高" : "严重")}</span></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        ` : '<div class="empty-box">暂无主机数据</div>';
+        document.querySelectorAll("[data-ohost]").forEach((tr) => {
+          tr.addEventListener("click", () => switchTab("infra", { host: tr.dataset.ohost }));
+        });
+
+        // Middleware quick summary
+        const mws = d.middleware_services || [];
+        const byKind = {};
+        for (const m of mws) {
+          const g = byKind[m.mw_kind || "其他"] ||= { total: 0, up: 0, down: 0 };
+          g.total++; if (m.count > 0) g.up++; else g.down++;
+        }
+        document.getElementById("ovMwSummary").innerHTML = mws.length ? `
+          <table class="list-table">
+            <thead><tr><th>中间件分类</th><th>在线 / 总数</th><th>健康状态</th></tr></thead>
+            <tbody>
+              ${Object.entries(byKind).map(([k, v]) => `
+                <tr style="cursor:pointer;" onclick="window.obshubCockpitTab('middleware')">
+                  <td><b>${esc(k)}</b></td>
+                  <td>${v.up} / ${v.total}</td>
+                  <td><span class="badge ${v.down > 0 ? "crit" : "ok"}">${v.down > 0 ? `异常 ${v.down}` : "全部正常"}</span></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        ` : '<div class="empty-box">暂无中间件进程监控</div>';
+      }
+
+      /* ---------- RENDER BUSINESS ---------- */
+      function renderBusiness(d) {
+        const services = d.business_services || [];
+        const up = services.filter((s) => s.count > 0).length;
+        const down = services.length - up;
+        const badge = document.getElementById("bizSummaryBadge");
+        badge.className = "badge " + (down > 0 ? "crit" : "ok");
+        badge.textContent = down > 0 ? `正常 ${up} · 异常 ${down}` : `全部正常 (${up})`;
+
+        const q = state.bizQuery.trim().toLowerCase();
+        const filtered = services.filter((s) => {
+          if (state.bizFilter === "issue" && s.status === "ok") return false;
+          if (q && !s.service.toLowerCase().includes(q) && !s.host.toLowerCase().includes(q) && !s.project.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const wrap = document.getElementById("bizGroups");
+        if (!filtered.length) {
+          wrap.innerHTML = `<div class="empty-box">${services.length ? "没有匹配的业务服务" : "当前环境暂无业务进程监控"}</div>`;
+        } else {
+          const byProj = {};
+          for (const s of filtered) (byProj[s.project || "default"] ||= []).push(s);
+          wrap.innerHTML = Object.entries(byProj).map(([proj, items]) => `
+            <div>
+              <div class="svc-group-title"><span>业务线 · ${esc(proj.toUpperCase())}</span><span class="badge info">${items.length}</span></div>
+              <div class="svc-grid">
+                ${items.map((s) => `
+                  <div class="svc-tile ${s.status}" data-shost="${esc(s.host)}" data-ssvc="${esc(s.service)}">
+                    <div class="svc-top">
+                      <span class="svc-name" title="${esc(s.service)}">${esc(s.service)}</span>
+                      <span class="dot ${s.status}"></span>
+                    </div>
+                    <div class="svc-host">
+                      <span class="btn-link" data-jumphost="${esc(s.host)}" title="查看该服务器资源">${esc(s.host)}</span>
+                      <span>运行 ${fmtUptime(s.uptime_sec)}</span>
+                    </div>
+                    <div class="svc-meta">
+                      <span>进程: <b>${s.count}</b></span>
+                      <span>CPU: <b>${s.cpu_pct}%</b></span>
+                      <span>内存: <b>${s.mem_pct}%</b></span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          `).join("");
+
+          wrap.querySelectorAll("[data-jumphost]").forEach((el) => {
+            el.addEventListener("click", (e) => { e.stopPropagation(); switchTab("infra", { host: el.dataset.jumphost }); });
+          });
+          wrap.querySelectorAll(".svc-tile").forEach((el) => {
+            el.addEventListener("click", () => {
+              const obj = services.find((x) => x.host === el.dataset.shost && x.service === el.dataset.ssvc);
+              if (obj) openServiceDrawer(obj);
+            });
+          });
+        }
+
+        // Grafana BarGauge Latency Rankings (3m avg & 3m max)
+        const probes = d.probes || [];
+        document.getElementById("probeCountBadge").textContent = `${probes.length} 项`;
+        function renderBarGauge(containerId, list, field) {
+          const box = document.getElementById(containerId);
+          if (!list.length) {
+            box.innerHTML = '<div class="empty-box">暂无探测数据，点击「配置拨测」添加阿里云 CDN/ESA/前端域名。</div>';
+            return;
+          }
+          const top = [...list].sort((a, b) => (b[field] || 0) - (a[field] || 0)).slice(0, 8);
+          const maxV = Math.max(100, ...top.map((x) => x[field] || 0));
+          box.innerHTML = top.map((p) => {
+            const v = p[field] || 0;
+            const cls = !p.ok || v > 3000 ? "crit" : (v > 500 ? "warn" : "ok");
+            const w = Math.max(6, Math.min(100, (v / maxV) * 100));
+            return `
+              <div class="bg-item" title="${esc(p.target)} (${esc(p.host)})">
+                <div class="bg-name">
+                  <span>${esc(p.probe_name)}</span>
+                  <span style="font-size:11px;color:var(--muted);">${esc(p.host)} · HTTP ${p.status_code || (p.ok ? 200 : "ERR")}</span>
+                </div>
+                <div class="bg-row">
+                  <div class="bg-track"><div class="bg-fill ${cls}" style="width:${w.toFixed(1)}%"></div></div>
+                  <div class="bg-val ${cls}">${v} <span style="font-size:12px;font-weight:500;">ms</span></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+        }
+        renderBarGauge("bgAvgBox", probes, "avg3m_ms");
+        renderBarGauge("bgMaxBox", probes, "max3m_ms");
+
+        // Anomaly Dual Stats
+        const ps = d.probe_stats || {};
+        const statsRows = [
+          { lbl: "平均预警服务数 (>500ms)", val: ps.avg_warn_500 || 0, cls: (ps.avg_warn_500 || 0) > 0 ? "warn" : "warn" },
+          { lbl: "平均严重服务数 (>3s)", val: ps.avg_crit_3000 || 0, cls: "crit" },
+          { lbl: "峰值预警服务数 (>500ms)", val: ps.max_warn_500 || 0, cls: "warn" },
+          { lbl: "峰值严重服务数 (>3s)", val: ps.max_crit_3000 || 0, cls: "crit" },
+          { lbl: "最近 3 分钟 HTTP 异常探测项", val: ps.fail3m_count || 0, cls: (ps.fail3m_count || 0) > 0 ? "crit" : "ok" },
+        ];
+        document.getElementById("probeAnomalyBox").innerHTML = statsRows.map((r) => `
+          <div class="stat-line ${r.cls}">
+            <div class="sl-lbl">${esc(r.lbl)}</div>
+            <div class="sl-val">${r.val}</div>
+          </div>
+        `).join("");
+
+        // Probe Trend or Phase Breakdown Chart
+        renderProbeTrendChart(d);
+
+        // Java 3-panel multi-service trends
+        const tr = d.trends || {};
+        function drawMiniTrend(chartId, legId, series, unit) {
+          const leg = renderSvgChart(document.getElementById(chartId), series, { unit, height: 170 });
+          document.getElementById(legId).innerHTML = leg.slice(0, 8).map((l) =>
+            `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}${unit}</b></span>`
+          ).join("");
+        }
+        drawMiniTrend("javaCpuChart", "javaCpuLegend", tr.java_cpu || [], "%");
+        drawMiniTrend("javaMemChart", "javaMemLegend", tr.java_mem || [], "%");
+        drawMiniTrend("javaThrChart", "javaThrLegend", tr.java_threads || [], "");
+
+        const ssl = d.ssl || {};
+        document.getElementById("sslBox").innerHTML = (ssl.urgent && ssl.urgent.length) ? `
+          <table class="list-table">
+            <thead><tr><th>证书名称</th><th>域名</th><th>剩余有效期</th></tr></thead>
+            <tbody>
+              ${ssl.urgent.map((c) => `
+                <tr>
+                  <td>${esc(c.name)}</td>
+                  <td style="color:var(--muted);">${esc(c.domain)}</td>
+                  <td><span class="badge ${c.days_left <= 7 ? "crit" : "warn"}">${c.days_left <= 0 ? "已过期" : `剩余 ${c.days_left} 天`}</span></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        ` : `<div class="empty-box" style="color:var(--green);">✓ 共托管 ${ssl.total || 0} 张 SSL 证书，均大于 30 天有效期</div>`;
+      }
+
+      function renderProbeTrendChart(d) {
+        const tr = d.trends || {};
+        const isPhase = state.probeChartMode === "phases";
+        document.getElementById("probeTrendTitle").textContent = isPhase
+          ? "当前探测链路耗时分解（DNS / TCP / TLS / 首包 TTFB，ms）"
+          : "探测延迟趋势（按探测项，ms）";
+        const series = isPhase ? (tr.probe_phases || []) : (tr.probe_latency || []);
+        const leg = renderSvgChart(document.getElementById("probeTrendChart"), series, { unit: "ms", height: 220 });
+        document.getElementById("probeTrendLegend").innerHTML = leg.map((l) =>
+          `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal} ms</b></span>`
+        ).join("");
+      }
+
+      /* ---------- RENDER INFRASTRUCTURE (Grafana 5-Layer) ---------- */
+      function renderMiniLegendTable(elId, series, unit) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        const valid = (series || []).filter((s) => s.points && s.points.length);
+        if (!valid.length) { el.innerHTML = ""; return; }
+        el.innerHTML = `
+          <table class="mini-leg">
+            <thead><tr><th>指标</th><th>当前 (Last)</th><th>峰值 (Max)</th></tr></thead>
+            <tbody>
+              ${valid.map((s, idx) => `
+                <tr>
+                  <td><i style="background:${COLORS[idx % COLORS.length]}"></i>${esc(s.name)}</td>
+                  <td><b>${s.last != null ? s.last : s.points[s.points.length - 1][1]}${unit}</b></td>
+                  <td>${s.max != null ? s.max : "—"}${unit}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+
+      function renderPctBarList(elId, list) {
+        const box = document.getElementById(elId);
+        if (!list || !list.length) { box.innerHTML = '<div class="empty-box">暂无数据</div>'; return; }
+        box.innerHTML = list.map((it) => {
+          const v = it.pct || 0;
+          const cls = levelClass(v);
+          return `
+            <div class="bg-item">
+              <div class="bg-name"><span style="font-size:12.5px;">${esc(it.label)}</span></div>
+              <div class="bg-row">
+                <div class="bg-track" style="height:18px;"><div class="bg-fill ${cls}" style="width:${Math.max(4, Math.min(100, v))}%"></div></div>
+                <div class="bg-val ${cls}" style="font-size:15px;min-width:60px;">${v}%</div>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      async function loadInfra(force = false) {
+        try {
+          const url = `/rd/cockpit/infra?env=${encodeURIComponent(state.env)}&host=${encodeURIComponent(state.infraHost)}&range=${encodeURIComponent(state.range)}${force ? "&refresh=1" : ""}&_t=${Date.now()}`;
+          state.infraData = await apiGet(url);
+          if (state.tab === "infra") renderInfra(state.data || {});
+        } catch (e) {
+          console.error("loadInfra error:", e);
+        }
+      }
+
+      function renderInfra(d) {
+        const inf = state.infraData;
+        const hosts = (inf && inf.hosts) || (d && d.hosts) || [];
+        document.getElementById("infraHostBadge").textContent = `${hosts.length} 台`;
+        if (state.infraHost !== "all" && !hosts.some((h) => h.host === state.infraHost)) state.infraHost = "all";
+
+        const seg = document.getElementById("infraHostSeg");
+        seg.innerHTML = `<button data-h="all" class="${state.infraHost === "all" ? "active" : ""}">全部汇总</button>` +
+          hosts.map((h) => `<button data-h="${esc(h.host)}" class="${state.infraHost === h.host ? "active" : ""}">${esc(h.host)}</button>`).join("");
+
+        // Layer 1: Grafana Full Resource Table
+        const tBox = document.getElementById("infraTableBox");
+        if (!inf || !inf.hosts || !inf.hosts.length) {
+          tBox.innerHTML = '<div class="empty-box">正在加载主机深度监控数据...</div>';
+        } else {
+          tBox.innerHTML = `
+            <table class="list-table">
+              <thead>
+                <tr>
+                  <th>主机名 / 备注</th>
+                  <th>运行天数</th>
+                  <th>内存</th>
+                  <th>核数</th>
+                  <th>Load1</th>
+                  <th>系统健康分</th>
+                  <th>CPU%</th>
+                  <th>内存%</th>
+                  <th>IOUtil%</th>
+                  <th>最高分区%</th>
+                  <th>磁盘读</th>
+                  <th>磁盘写</th>
+                  <th>总线程数</th>
+                  <th>TCP_tw</th>
+                  <th>下载带宽</th>
+                  <th>上传带宽</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${inf.hosts.map((h) => {
+                  const hsCls = h.health_score >= 85 ? "ok" : (h.health_score >= 70 ? "warn" : "crit");
+                  const thrCls = h.threads >= 3000 ? "crit" : (h.threads >= 1500 ? "warn" : "ok");
+                  const twCls = h.tcp_tw >= 2000 ? "crit" : (h.tcp_tw >= 500 ? "warn" : "ok");
+                  return `
+                    <tr style="cursor:pointer;" class="${state.infraHost === h.host ? "infra-row-active" : ""}" data-infhost="${esc(h.host)}">
+                      <td><b>${esc(h.host)}</b><div style="font-size:11px;color:var(--muted);">${esc(h.note || h.ip || "")}</div></td>
+                      <td>${h.uptime_days} 天</td>
+                      <td>${h.mem_total_gib} GiB</td>
+                      <td>${h.ncpus} C</td>
+                      <td>${h.load1}</td>
+                      <td><span class="cell-pill ${hsCls}">${h.health_score}</span></td>
+                      <td><span class="cell-pill ${levelClass(h.cpu_pct)}">${h.cpu_pct}%</span></td>
+                      <td><span class="cell-pill ${levelClass(h.mem_pct)}">${h.mem_pct}%</span></td>
+                      <td><span class="cell-pill ${levelClass(h.ioutil_pct)}">${h.ioutil_pct}%</span></td>
+                      <td><span class="cell-pill ${levelClass(h.disk_max_pct)}">${h.disk_max_pct}%</span></td>
+                      <td>${h.disk_read_mbs} MB/s</td>
+                      <td>${h.disk_write_mbs} MB/s</td>
+                      <td><span class="cell-pill ${thrCls}">${h.threads}</span></td>
+                      <td><span class="cell-pill ${twCls}">${h.tcp_tw}</span></td>
+                      <td>${h.net_rx_mbs} MB/s</td>
+                      <td>${h.net_tx_mbs} MB/s</td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          `;
+          tBox.querySelectorAll("tr[data-infhost]").forEach((tr) => {
+            tr.addEventListener("click", () => {
+              state.infraHost = state.infraHost === tr.dataset.infhost ? "all" : tr.dataset.infhost;
+              loadInfra(false);
+            });
+          });
+        }
+
+        // Layer 2~4: 9 Grafana Charts with Last & Max tables
+        if (inf && inf.charts) {
+          const c = inf.charts;
+          function drawInfChart(cid, lid, series, unit, opts = {}) {
+            renderSvgChart(document.getElementById(cid), series, Object.assign({ unit, height: opts.height || 170 }, opts));
+            renderMiniLegendTable(lid, series, unit);
+          }
+          drawInfChart("infChartCpu", "infLegCpu", c.cpu, "%", { threshold: 85 });
+          drawInfChart("infChartMem", "infLegMem", c.mem, "%", { percent: true, threshold: 85 });
+          drawInfChart("infChartDiskIo", "infLegDiskIo", c.disk_io, " MB/s");
+          drawInfChart("infChartNetBw", "infLegNetBw", c.net_bw, " MB/s", { height: 180 });
+          drawInfChart("infChartNetErr", "infLegNetErr", c.net_err, "/s", { height: 180, minMaxY: 5 });
+          drawInfChart("infChartLoad", "infLegLoad", c.load, "", { minMaxY: 2 });
+          drawInfChart("infChartProcs", "infLegProcs", c.procs, "");
+          drawInfChart("infChartIoutil", "infLegIoutil", c.ioutil, "%", { threshold: 80 });
+          drawInfChart("infChartTcp", "infLegTcp", c.tcp, "", { height: 180 });
+        }
+
+        // Top resource-consuming processes
+        const allSvcs = ((d && d.services) || []).filter((s) => state.infraHost === "all" || s.host === state.infraHost);
+        const sorted = [...allSvcs].sort((a, b) => state.topProcBy === "mem" ? (b.mem_pct - a.mem_pct) : (b.cpu_pct - a.cpu_pct)).slice(0, 10);
+        document.getElementById("topProcBox").innerHTML = sorted.length ? `
+          <table class="list-table">
+            <thead><tr><th>服务名</th><th>主机</th><th>类型</th><th>内存占比</th><th>CPU 占比</th><th>进程数</th></tr></thead>
+            <tbody>
+              ${sorted.map((s) => `
+                <tr style="cursor:pointer;" data-tphost="${esc(s.host)}" data-tpsvc="${esc(s.service)}">
+                  <td><b>${esc(s.service)}</b></td>
+                  <td style="color:var(--muted);">${esc(s.host)}</td>
+                  <td><span class="badge info">${s.is_middleware ? "中间件" : esc(s.project)}</span></td>
+                  <td style="font-weight:700;color:${s.mem_pct >= 15 ? "var(--amber)" : "inherit"};">${s.mem_pct}%</td>
+                  <td>${s.cpu_pct}%</td>
+                  <td>${s.count}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        ` : '<div class="empty-box">该节点暂无 procstat 进程资源数据</div>';
+        document.querySelectorAll("[data-tpsvc]").forEach((tr) => {
+          tr.addEventListener("click", () => {
+            const obj = allSvcs.find((x) => x.host === tr.dataset.tphost && x.service === tr.dataset.tpsvc);
+            if (obj) openServiceDrawer(obj);
+          });
+        });
+
+        // Docker containers table
+        const containers = (inf && inf.containers) || [];
+        document.getElementById("infraDockerTabBtn").textContent = `Docker 容器监控 (${containers.length})`;
+        document.getElementById("infraHostsWrap").style.display = state.infraSub === "hosts" ? "block" : "none";
+        document.getElementById("infraDockerWrap").style.display = state.infraSub === "docker" ? "block" : "none";
+        renderDockerTable(containers);
+      }
+
+      function renderDockerTable(containers) {
+        const running = containers.filter((c) => c.status === "running" && c.oom_killed === 0).length;
+        const issue = containers.length - running;
+        const badge = document.getElementById("dockerSummaryBadge");
+        badge.className = "badge " + (issue > 0 ? "crit" : "ok");
+        badge.textContent = containers.length ? (issue > 0 ? `运行 ${running} · 异常 ${issue}` : `全部运行中 (${running})`) : "0 个";
+
+        const q = state.dockerQuery.trim().toLowerCase();
+        const filtered = containers.filter((c) => {
+          if (state.dockerFilter === "issue" && c.status === "running" && c.restarts === 0 && c.oom_killed === 0) return false;
+          if (q && !c.name.toLowerCase().includes(q) && !c.image.toLowerCase().includes(q) && !c.host.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        const sorted = [...filtered].sort((a, b) => {
+          if (state.dockerSort === "cpu") return b.cpu_pct - a.cpu_pct;
+          if (state.dockerSort === "restarts") return b.restarts - a.restarts;
+          return b.mem_mb - a.mem_mb;
+        });
+
+        const box = document.getElementById("dockerTableBox");
+        if (!sorted.length) {
+          box.innerHTML = `<div class="empty-box">${containers.length ? "没有匹配的容器" : "当前环境暂未采集到 Docker 容器指标（可在目标服务器 Categraf 开启 input.docker 插件自动上报）"}</div>`;
+          return;
+        }
+        box.innerHTML = `
+          <table class="list-table">
+            <thead>
+              <tr>
+                <th>容器名称</th>
+                <th>镜像</th>
+                <th>所在主机</th>
+                <th>状态</th>
+                <th>CPU%</th>
+                <th>内存占用</th>
+                <th>内存占比%</th>
+                <th>重启次数</th>
+                <th>OOM</th>
+                <th>连续运行时长</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map((c) => {
+                const stCls = c.oom_killed > 0 || c.status !== "running" ? "crit" : (c.restarts > 0 ? "warn" : "ok");
+                const stTxt = c.oom_killed > 0 ? "OOMKilled" : (c.status === "running" ? "运行中" : c.status);
+                const rCls = c.restarts >= 5 ? "crit" : (c.restarts > 0 ? "warn" : "ok");
+                return `
+                  <tr>
+                    <td><b>${esc(c.name)}</b></td>
+                    <td style="color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;" title="${esc(c.image)}">${esc(c.image)}</td>
+                    <td style="color:var(--muted);">${esc(c.host)}</td>
+                    <td><span class="cell-pill ${stCls}">${esc(stTxt)}</span></td>
+                    <td><span class="cell-pill ${levelClass(c.cpu_pct)}">${c.cpu_pct}%</span></td>
+                    <td><b>${c.mem_mb >= 1024 ? (c.mem_mb / 1024).toFixed(2) + " GiB" : c.mem_mb + " MB"}</b></td>
+                    <td><span class="cell-pill ${levelClass(c.mem_pct)}">${c.mem_pct}%</span></td>
+                    <td><span class="cell-pill ${rCls}">${c.restarts}</span></td>
+                    <td>${c.oom_killed > 0 ? '<span class="cell-pill crit">是</span>' : '<span style="color:var(--muted);">否</span>'}</td>
+                    <td>${fmtUptime(c.uptime_sec)}</td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+
+      /* ---------- RENDER MIDDLEWARE ---------- */
+      function renderMiddlewareDeep(d) {
+        const tr = (d && d.trends) || {};
+        document.getElementById("mwDeepNginx").style.display = state.mwDeep === "nginx" ? "grid" : "none";
+        document.getElementById("mwDeepRedis").style.display = state.mwDeep === "redis" ? "grid" : "none";
+        if (state.mwDeep === "nginx") {
+          const nLeg = renderSvgChart(document.getElementById("nginxConnChart"), tr.nginx_conn || [], { unit: "", height: 195 });
+          document.getElementById("nginxConnLegend").innerHTML = nLeg.map((l) =>
+            `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${Math.round(l.lastVal)}</b></span>`
+          ).join("");
+          const rLeg = renderSvgChart(document.getElementById("nginxRpsChart"), tr.nginx_rps || [], { unit: "/s", height: 195 });
+          document.getElementById("nginxRpsLegend").innerHTML = rLeg.map((l) =>
+            `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal} req/s</b></span>`
+          ).join("");
+        } else {
+          const pSeries = tr.redis_perf || [];
+          const mSeries = tr.redis_mem || [];
+          if (!pSeries.length && !mSeries.length) {
+            document.getElementById("redisPerfChart").innerHTML = '<div class="empty-box">当前环境未开启 Categraf input.redis 深度插件（可在上方总览表查看 Redis 进程与句柄状态）</div>';
+            document.getElementById("redisMemChart").innerHTML = '<div class="empty-box">开启 input.redis 插件后自动展示内存与缓存命中率趋势</div>';
+            document.getElementById("redisPerfLegend").innerHTML = "";
+            document.getElementById("redisMemLegend").innerHTML = "";
+          } else {
+            const pLeg = renderSvgChart(document.getElementById("redisPerfChart"), pSeries, { unit: "", height: 195 });
+            document.getElementById("redisPerfLegend").innerHTML = pLeg.map((l) =>
+              `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}</b></span>`
+            ).join("");
+            const mLeg = renderSvgChart(document.getElementById("redisMemChart"), mSeries, { unit: "", height: 195 });
+            document.getElementById("redisMemLegend").innerHTML = mLeg.map((l) =>
+              `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}</b></span>`
+            ).join("");
+          }
+        }
+      }
+
+      function renderMiddleware(d) {
+        renderMiddlewareDeep(d);
+
+        const mws = d.middleware_services || [];
+        const up = mws.filter((s) => s.count > 0).length;
+        const down = mws.length - up;
+        const badge = document.getElementById("mwSummaryBadge");
+        badge.className = "badge " + (down > 0 ? "crit" : "ok");
+        badge.textContent = down > 0 ? `正常 ${up} · 异常 ${down}` : `全部正常 (${up})`;
+
+        const kindCounts = {};
+        for (const s of mws) {
+          const k = s.mw_kind || "其他中间件";
+          kindCounts[k] = (kindCounts[k] || 0) + 1;
+        }
+        const kinds = Object.keys(kindCounts).sort();
+        if (state.mwKind !== "all" && !kinds.includes(state.mwKind)) state.mwKind = "all";
+        const kindSel = document.getElementById("mwKindSel");
+        const allBtn = document.getElementById("mwKindAllBtn");
+        kindSel.innerHTML =
+          `<option value="all">默认全部</option>` +
+          kinds.map((k) => `<option value="${esc(k)}">${esc(k)} (${kindCounts[k]})</option>`).join("");
+        kindSel.value = state.mwKind;
+        const isAll = state.mwKind === "all";
+        allBtn.classList.toggle("active", isAll);
+        kindSel.style.background = isAll ? "transparent" : "var(--accent)";
+        kindSel.style.color = isAll ? "var(--muted)" : "#fff";
+        kindSel.style.fontWeight = isAll ? "400" : "600";
+
+        const q = state.mwQuery.trim().toLowerCase();
+        const filtered = mws.filter((s) => {
+          if (state.mwKind !== "all" && (s.mw_kind || "其他中间件") !== state.mwKind) return false;
+          if (state.mwFilter === "issue" && s.status === "ok" && (s.fd_pct || 0) < 60) return false;
+          if (q && !s.service.toLowerCase().includes(q) && !s.host.toLowerCase().includes(q) && !(s.mw_kind || "").toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const sorted = [...filtered].sort((a, b) => {
+          if (state.mwSort === "fd") return (b.fd_pct || 0) - (a.fd_pct || 0);
+          if (state.mwSort === "mem") return (b.mem_pct || 0) - (a.mem_pct || 0);
+          if (state.mwSort === "cpu") return (b.cpu_pct || 0) - (a.cpu_pct || 0);
+          // risk first: down > high fd > high mem/cpu
+          const ra = (a.count <= 0 ? 10000 : 0) + (a.fd_pct || 0) * 10 + (a.mem_pct || 0) + (a.cpu_pct || 0);
+          const rb = (b.count <= 0 ? 10000 : 0) + (b.fd_pct || 0) * 10 + (b.mem_pct || 0) + (b.cpu_pct || 0);
+          return rb - ra;
+        });
+
+        const wrap = document.getElementById("mwGroups");
+        if (!sorted.length) {
+          wrap.innerHTML = `<div class="empty-box">${mws.length ? "没有匹配的中间件" : "当前环境暂无中间件进程监控"}</div>`;
+          return;
+        }
+        wrap.innerHTML = `
+          <table class="list-table">
+            <thead>
+              <tr>
+                <th>中间件名称</th>
+                <th>分类</th>
+                <th>所在主机</th>
+                <th>状态</th>
+                <th>进程数</th>
+                <th>CPU%</th>
+                <th>内存%</th>
+                <th>线程数</th>
+                <th style="min-width:190px;">文件句柄 (FD / 上限)</th>
+                <th>连续运行时长</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map((s) => {
+                const fdCls = (s.fd_pct || 0) >= 80 ? "crit" : ((s.fd_pct || 0) >= 60 ? "warn" : "ok");
+                const stCls = s.count <= 0 ? "crit" : (fdCls === "crit" || s.status === "warn" ? "warn" : "ok");
+                const stTxt = s.count <= 0 ? "已停止" : (fdCls !== "ok" ? "句柄偏高" : "正常");
+                const recentRestart = s.uptime_sec > 0 && s.uptime_sec < 3600;
+                return `
+                  <tr style="cursor:pointer;" data-mhost="${esc(s.host)}" data-msvc="${esc(s.service)}">
+                    <td><b>${esc(s.service)}</b></td>
+                    <td><span class="badge info">${esc(s.mw_kind || "中间件")}</span></td>
+                    <td><span class="btn-link" data-mjumphost="${esc(s.host)}" title="查看该主机资源">${esc(s.host)}</span></td>
+                    <td><span class="cell-pill ${stCls}">${stTxt}</span></td>
+                    <td><b>${s.count}</b></td>
+                    <td><span class="cell-pill ${levelClass(s.cpu_pct)}">${s.cpu_pct}%</span></td>
+                    <td><span class="cell-pill ${levelClass(s.mem_pct)}">${s.mem_pct}%</span></td>
+                    <td>${s.threads}</td>
+                    <td>
+                      <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;">
+                        <span>${s.fds}${s.fd_limit ? " / " + s.fd_limit : ""}</span>
+                        <b style="color:${fdCls === "crit" ? "var(--red)" : (fdCls === "warn" ? "var(--amber)" : "var(--green)")};">${s.fd_limit ? s.fd_pct + "%" : "—"}</b>
+                      </div>
+                      <div class="bar-track" style="height:6px;"><div class="bar-fill ${fdCls}" style="width:${Math.min(100, s.fd_pct || 0)}%"></div></div>
+                    </td>
+                    <td>${recentRestart ? `<span class="badge warn" title="1小时内刚重启">${fmtUptime(s.uptime_sec)}</span>` : fmtUptime(s.uptime_sec)}</td>
+                    <td><button class="btn-link" type="button">6h趋势 →</button></td>
+                  </tr>
+                `;
+              }).join("")}
+            </tbody>
+          </table>
+        `;
+
+        wrap.querySelectorAll("[data-mjumphost]").forEach((el) => {
+          el.addEventListener("click", (e) => { e.stopPropagation(); switchTab("infra", { host: el.dataset.mjumphost }); });
+        });
+        wrap.querySelectorAll("tr[data-msvc]").forEach((tr) => {
+          tr.addEventListener("click", () => {
+            const obj = mws.find((x) => x.host === tr.dataset.mhost && x.service === tr.dataset.msvc);
+            if (obj) openServiceDrawer(obj);
+          });
+        });
+      }
+
+      function renderActiveView() {
+        if (!state.data) return;
+        if (state.tab === "overview") renderOverview(state.data);
+        else if (state.tab === "business") renderBusiness(state.data);
+        else if (state.tab === "infra") renderInfra(state.data);
+        else if (state.tab === "middleware") renderMiddleware(state.data);
+      }
+
+      async function openServiceDrawer(svc) {
+        document.getElementById("drawerMask").classList.add("open");
+        document.getElementById("drawerTitle").textContent = svc.service;
+        document.getElementById("drawerSub").textContent = `主机：${svc.host} · 分组：${svc.is_middleware ? svc.mw_kind : svc.project} · 连续运行：${fmtUptime(svc.uptime_sec)}`;
+        document.getElementById("drawerKv").innerHTML = `
+          <div><small>进程数</small><b style="color:${svc.count > 0 ? "var(--green)" : "var(--red)"}">${svc.count}</b></div>
+          <div><small>CPU / 内存占用</small><b>${svc.cpu_pct}% / ${svc.mem_pct}%</b></div>
+          <div><small>线程 / 句柄 (FD)</small><b>${svc.threads} / ${svc.fds}${svc.fd_limit ? ` (${svc.fd_pct}%)` : ""}</b></div>
+        `;
+        document.getElementById("drawerLogsBtn").onclick = () => {
+          window.open("/view/search?embed=1&service=" + encodeURIComponent(svc.service), "_blank");
+        };
+        document.getElementById("drawerCpuChart").innerHTML = '<div class="empty-box">加载趋势中...</div>';
+        document.getElementById("drawerMemChart").innerHTML = '<div class="empty-box">加载趋势中...</div>';
+        try {
+          const d = await apiGet(`/rd/cockpit/service-detail?env=${encodeURIComponent(state.env)}&host=${encodeURIComponent(svc.host)}&service=${encodeURIComponent(svc.service)}&range=6h`);
+          renderSvgChart(document.getElementById("drawerCpuChart"), [{ name: "CPU %", points: d.cpu }], { unit: "%", height: 145 });
+          renderSvgChart(document.getElementById("drawerMemChart"), [{ name: "内存 %", points: d.mem_pct }], { unit: "%", height: 145 });
+        } catch (e) {
+          document.getElementById("drawerCpuChart").innerHTML = `<div class="empty-box">加载失败：${esc(e.message)}</div>`;
+        }
+      }
+
+      let loadingNow = false;
+      async function loadData(force = false, fromBtn = false) {
+        if (loadingNow) return;
+        loadingNow = true;
+        const errEl = document.getElementById("errBanner");
+        const btn = document.getElementById("btnRefresh");
+        if (fromBtn && btn) {
+          btn.disabled = true;
+          btn.textContent = "刷新中...";
+        }
+        try {
+          const url = `/rd/cockpit/overview?env=${encodeURIComponent(state.env)}&range=${encodeURIComponent(state.range)}${force ? "&refresh=1" : ""}&_t=${Date.now()}`;
+          const d = await apiGet(url);
+          state.data = d;
+          errEl.style.display = "none";
+          document.getElementById("lastUpdated").textContent =
+            `最近更新：${new Date((d.generated_at || Date.now() / 1000) * 1000).toLocaleTimeString()}${d.cached ? "（缓存）" : "（实时）"}`;
+          renderActiveView();
+          if (state.tab === "infra") await loadInfra(force);
+          if (fromBtn && btn) {
+            btn.textContent = "已刷新 ✓";
+            setTimeout(() => { btn.textContent = "立即刷新"; btn.disabled = false; }, 1100);
+          }
+        } catch (e) {
+          errEl.textContent = "数据加载失败：" + e.message;
+          errEl.style.display = "block";
+          if (fromBtn && btn) {
+            btn.textContent = "立即刷新";
+            btn.disabled = false;
+          }
+        } finally {
+          loadingNow = false;
+        }
+      }
+
+      function resetTimer() {
+        if (state.timer) clearInterval(state.timer);
+        if (state.refreshMs > 0) state.timer = setInterval(() => loadData(false), state.refreshMs);
+      }
+
+      // Bindings
+      document.getElementById("viewNav").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-tab]");
+        if (b) switchTab(b.dataset.tab);
+      });
+      document.getElementById("envSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-env]");
+        if (!b) return;
+        state.env = b.dataset.env;
+        state.infraHost = "all";
+        document.querySelectorAll("#envSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        loadData(true);
+      });
+      document.getElementById("rangeSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-range]");
+        if (!b) return;
+        state.range = b.dataset.range;
+        document.querySelectorAll("#rangeSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        loadData(true);
+      });
+      document.getElementById("bizFilterSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-f]");
+        if (!b) return;
+        state.bizFilter = b.dataset.f;
+        document.querySelectorAll("#bizFilterSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderBusiness(state.data);
+      });
+      document.getElementById("bizSearch").addEventListener("input", (e) => {
+        state.bizQuery = e.target.value;
+        if (state.data) renderBusiness(state.data);
+      });
+      document.getElementById("mwDeepSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-deep]");
+        if (!b) return;
+        state.mwDeep = b.dataset.deep;
+        document.querySelectorAll("#mwDeepSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderMiddlewareDeep(state.data);
+      });
+      document.getElementById("infraSubSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-sub]");
+        if (!b) return;
+        state.infraSub = b.dataset.sub;
+        document.querySelectorAll("#infraSubSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data || state.infraData) renderInfra(state.data || {});
+      });
+      document.getElementById("dockerFilterSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-df]");
+        if (!b) return;
+        state.dockerFilter = b.dataset.df;
+        document.querySelectorAll("#dockerFilterSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        renderDockerTable((state.infraData && state.infraData.containers) || []);
+      });
+      document.getElementById("dockerSortSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-ds]");
+        if (!b) return;
+        state.dockerSort = b.dataset.ds;
+        document.querySelectorAll("#dockerSortSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        renderDockerTable((state.infraData && state.infraData.containers) || []);
+      });
+      document.getElementById("dockerSearch").addEventListener("input", (e) => {
+        state.dockerQuery = e.target.value;
+        renderDockerTable((state.infraData && state.infraData.containers) || []);
+      });
+      document.getElementById("mwKindAllBtn").addEventListener("click", () => {
+        state.mwKind = "all";
+        if (state.data) renderMiddleware(state.data);
+      });
+      document.getElementById("mwKindSel").addEventListener("change", (e) => {
+        state.mwKind = e.target.value || "all";
+        if (state.data) renderMiddleware(state.data);
+      });
+      document.getElementById("mwSortSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-sort]");
+        if (!b) return;
+        state.mwSort = b.dataset.sort;
+        document.querySelectorAll("#mwSortSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderMiddleware(state.data);
+      });
+      document.getElementById("mwFilterSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-f]");
+        if (!b) return;
+        state.mwFilter = b.dataset.f;
+        document.querySelectorAll("#mwFilterSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderMiddleware(state.data);
+      });
+      document.getElementById("mwSearch").addEventListener("input", (e) => {
+        state.mwQuery = e.target.value;
+        if (state.data) renderMiddleware(state.data);
+      });
+      document.getElementById("infraHostSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-h]");
+        if (!b) return;
+        state.infraHost = b.dataset.h;
+        loadInfra(false);
+      });
+      document.getElementById("topProcSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-by]");
+        if (!b) return;
+        state.topProcBy = b.dataset.by;
+        document.querySelectorAll("#topProcSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderInfra(state.data);
+      });
+      document.getElementById("probeChartSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-pm]");
+        if (!b) return;
+        state.probeChartMode = b.dataset.pm;
+        document.querySelectorAll("#probeChartSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderProbeTrendChart(state.data);
+      });
+      document.getElementById("refreshSel").addEventListener("change", (e) => {
+        state.refreshMs = Number(e.target.value || 0);
+        resetTimer();
+      });
+      document.getElementById("btnRefresh").addEventListener("click", () => loadData(true, true));
+      document.getElementById("btnFull").addEventListener("click", () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      });
+      document.getElementById("btnGoProbes").addEventListener("click", () => navParentHref("/view/collectors"));
+      document.getElementById("btnGoSsl").addEventListener("click", () => navParentHref("/ssl-console"));
+      document.getElementById("drawerClose").addEventListener("click", () => document.getElementById("drawerMask").classList.remove("open"));
+      document.getElementById("drawerMask").addEventListener("click", (e) => {
+        if (e.target.id === "drawerMask") document.getElementById("drawerMask").classList.remove("open");
+      });
+      window.addEventListener("resize", () => { if (state.tab === "infra" && state.data) renderInfra(state.data); });
+
+      switchTab(state.tab);
+      loadData(true);
+      resetTimer();
+    })();
+  </script>
+</body>
+</html>

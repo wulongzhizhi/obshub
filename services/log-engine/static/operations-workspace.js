@@ -477,11 +477,14 @@ async function agentWorkspace(area,p) {
 // ---------------------------------------------------------------------------
 // Vector（日志面）与 Categraf（指标面）统一可视化采集工作台（yxl-0.017-ha-rc.1）
 // ---------------------------------------------------------------------------
+let collectorHubActiveTab = "nodes";
+
 async function collectorHubWorkspace(area, page) {
   const data = await request("/rd/collectors/overview");
   const nodes = data.nodes || [];
   const vectorTasks = data.vector_tasks || [];
   const categrafConfigs = data.categraf_configs || [];
+  const httpProbes = data.http_probes || [];
   const tokens = data.tokens || [];
   const stores = data.stores || [];
   const hostChoices = [
@@ -681,15 +684,142 @@ async function collectorHubWorkspace(area, page) {
     modal(editing ? `编辑 Categraf 配置 · ${cfg.name}` : "新增 Categraf 指标采集配置", f);
   }
 
+  const probeCategoryNames = {
+    esa: "阿里云 ESA",
+    cdn: "阿里云 CDN",
+    frontend: "业务前端",
+    site: "其他站点/接口",
+  };
+
+  function openProbeAlertGuide() {
+    const promql = [
+      "# 1. 域名/CDN/ESA 不可达或状态码异常（持续 2 分钟触发）",
+      'http_response_result_code != 0',
+      "",
+      "# 2. 访问总延迟超过 2 秒（按拨测任务与目标 URL 维度告警）",
+      'http_response_response_time > 2',
+      "",
+      "# 3. 仅监控阿里云 ESA 或 CDN 分类的慢响应（超过 1.5 秒）",
+      'http_response_response_time{category=~"esa|cdn"} > 1.5',
+      "",
+      "# 4. HTTP 状态码返回 5xx（边缘或回源故障）",
+      'http_response_http_response_code >= 500',
+    ].join("\n");
+    modal("夜莺延迟与可用性告警参考（可直接复制）",
+      el("div", "modal-info-banner",
+        "保存拨测任务后，Categraf 会自动生成 input.http_response/http_response.toml 并将指标写入 VictoriaMetrics。前往夜莺「告警规则」粘贴下方 PromQL 即可完成告警配置。"),
+      makeCodePreview(promql, "复制告警 PromQL"));
+  }
+
+  function openHttpProbeModal(probe = {}) {
+    const editing = Boolean(probe.id);
+    const f = el("form", "stack"), err = el("div");
+    const [nameWrap, nameInput] = field("任务名称（如：阿里云ESA主站、CDN静态资源）", "text", probe.name || "");
+    nameInput.required = true;
+    const catSel = select([
+      { value: "esa", name: "阿里云 ESA（边缘安全加速）" },
+      { value: "cdn", name: "阿里云 CDN（静态内容分发）" },
+      { value: "frontend", name: "业务前端（页面 / API 入口）" },
+      { value: "site", name: "其他站点 / 健康检查接口" },
+    ], null);
+    catSel.value = probe.category || "esa";
+
+    const hostSel = select(hostChoices, null);
+    if (probe.host && hostChoices.some((h) => h.value === probe.host)) hostSel.value = probe.host;
+    else hostSel.value = "*";
+    const [customHostWrap, customHostInput] = field("或手动输入指定探测节点主机名（可选，留空按上方选择）", "text",
+      probe.host && !hostChoices.some((h) => h.value === probe.host) ? probe.host : "");
+
+    const targetArea = el("textarea"); targetArea.rows = 4;
+    targetArea.required = true;
+    targetArea.placeholder = "每行一个完整 URL，例如：\nhttps://www.example.com/\nhttps://cdn.example.com/favicon.ico\nhttps://api.example.com/health";
+    targetArea.value = (probe.targets || []).join("\n");
+
+    const methodSel = select([
+      { value: "GET", name: "GET（推荐，测完整响应耗时）" },
+      { value: "HEAD", name: "HEAD（轻量，仅测响应头与首包）" },
+      { value: "POST", name: "POST" },
+    ], null);
+    methodSel.value = probe.method || "GET";
+
+    const [intWrap, intInput] = field("探测间隔（秒，阿里云 ESA 建议 30~60 秒防频控）", "number", String(probe.interval_sec || 30));
+    const [timeoutWrap, timeoutInput] = field("超时时间（秒）", "number", String(probe.timeout_sec || 5));
+    const [codeWrap, codeInput] = field("期望 HTTP 状态码（填 0 表示不校验状态码）", "number", String(probe.expect_code ?? 200));
+
+    const headerArea = el("textarea"); headerArea.rows = 3;
+    headerArea.placeholder = "每行一条 Key: Value（阿里云 ESA 建议配置专属 Header 并在控制台放行）\nUser-Agent: ObsHub-Probe/1.0\nX-ObsHub-Probe: allow-probe";
+    const defaultHeaders = editing
+      ? Object.entries(probe.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n")
+      : "User-Agent: ObsHub-Probe/1.0";
+    headerArea.value = defaultHeaders;
+
+    const labelArea = el("textarea"); labelArea.rows = 2;
+    labelArea.placeholder = "可选，每行一条 key=value，用于夜莺看板按业务/环境筛选：\nenv=prod\nbiz=mall";
+    labelArea.value = Object.entries(probe.labels || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+
+    const followBox = el("input"); followBox.type = "checkbox";
+    followBox.checked = editing ? Boolean(probe.follow_redirects) : true;
+    const insecureBox = el("input"); insecureBox.type = "checkbox";
+    insecureBox.checked = editing ? Boolean(probe.insecure_skip_verify) : false;
+    const enabledBox = el("input"); enabledBox.type = "checkbox";
+    enabledBox.checked = editing ? Boolean(probe.enabled) : true;
+
+    const save = el("button", "primary", editing ? "保存并下发新版本" : "创建站点拨测任务");
+    save.type = "submit";
+    append(f,
+      el("div", "modal-info-banner",
+        "保存后将自动生成 Categraf 标准 input.http_response/http_response.toml 配置并热下发到所选节点。若目标接入了阿里云 ESA，建议在 ESA 控制台放行探测机 IP 或下方自定义 Header。"),
+      nameWrap,
+      labeled("业务分类", catSel),
+      labeled("探测节点（* 表示全部已接入 Categraf 节点）", hostSel),
+      customHostWrap,
+      labeled("目标 URL 列表（每行一个 http:// 或 https:// 地址）", targetArea),
+      labeled("请求方式", methodSel),
+      intWrap, timeoutWrap, codeWrap,
+      labeled("自定义请求头（可选，每行 Key: Value）", headerArea),
+      labeled("自定义指标标签（可选，每行 key=value）", labelArea),
+      labeled("自动跟随 301/302 重定向", followBox),
+      labeled("忽略自签名 TLS 证书错误", insecureBox),
+      labeled("启用拨测任务", enabledBox),
+      err, save);
+
+    f.onsubmit = async (e) => {
+      e.preventDefault(); save.disabled = true; err.replaceChildren();
+      try {
+        await request("/rd/collectors/http-probes", "POST", {
+          ...(editing ? { id: probe.id } : {}),
+          name: nameInput.value.trim(),
+          category: catSel.value,
+          host: customHostInput.value.trim() || hostSel.value,
+          targets: targetArea.value,
+          method: methodSel.value,
+          interval_sec: Number(intInput.value || 30),
+          timeout_sec: Number(timeoutInput.value || 5),
+          expect_code: Number(codeInput.value === "" ? 200 : codeInput.value),
+          headers: headerArea.value,
+          labels: labelArea.value,
+          follow_redirects: followBox.checked,
+          insecure_skip_verify: insecureBox.checked,
+          enabled: enabledBox.checked,
+        });
+        dialog.close();
+        toast("站点拨测任务已保存，Categraf 节点将自动同步");
+        await showPage();
+      } catch (ex) { err.append(message(ex.message)); save.disabled = false; }
+    };
+    modal(editing ? `编辑站点拨测 · ${probe.name}` : "新增站点 / CDN / ESA 延迟拨测", f);
+  }
+
   // 页面顶部标签切换
   const tabs = el("nav", "op-tabs"), body = el("div", "op-tab");
   const tabDefs = [
     ["nodes", `节点状态（${nodes.length}）`],
     ["vector", `Vector 日志采集（${vectorTasks.length}）`],
     ["categraf", `Categraf 指标采集（${categrafConfigs.length}）`],
+    ["http_probes", `站点 / CDN 拨测（${httpProbes.length}）`],
     ["tokens", `接入令牌（${tokens.length}）`],
   ];
-  let activeTab = "nodes";
+  let activeTab = tabDefs.some(([k]) => k === collectorHubActiveTab) ? collectorHubActiveTab : "nodes";
   const tabButtons = [];
 
   function drawTab() {
@@ -757,6 +887,34 @@ async function collectorHubWorkspace(area, page) {
         ]) : note("暂无 Categraf 指标配置，点击「新增 Categraf 指标配置」勾选主机与组件插件。")));
       return;
     }
+    if (activeTab === "http_probes") {
+      const top = append(el("div", "toolbar"),
+        btn("新增 CDN / ESA / 前端拨测", () => openHttpProbeModal()),
+        btn("预览下发配置", () => previewCategraf(nodes[0]?.host || "dev01-hz")),
+        btn("夜莺告警 PromQL 参考", openProbeAlertGuide));
+      const cols = [
+        ["任务名称", (p) => p.name],
+        ["分类", (p) => probeCategoryNames[p.category] || p.category],
+        ["探测节点", (p) => p.host],
+        ["目标 URL", (p) => {
+          const list = p.targets || [];
+          return list.length <= 2 ? list.join(" , ") : `${list.slice(0, 2).join(" , ")} 等 ${list.length} 个`;
+        }],
+        ["周期 / 超时", (p) => `${p.interval_sec}s / ${p.timeout_sec}s`],
+        ["期望码", (p) => p.expect_code ? String(p.expect_code) : "不限"],
+        ["状态", (p) => opBadge(p.enabled ? `启用 · v${p.revision}` : "停用", p.enabled)],
+      ];
+      body.replaceChildren(panel("站点 / 阿里云 CDN & ESA 延迟拨测（Categraf http_response）", top,
+        httpProbes.length ? opGrid(httpProbes, cols, (p) => [
+          btn("编辑", () => openHttpProbeModal(p)),
+          btn("预览 TOML", () => previewCategraf(p.host)),
+          btn("删除", async () => {
+            await request("/rd/collectors/http-probes/" + p.id, "DELETE");
+            toast("已删除站点拨测任务"); await showPage();
+          }),
+        ]) : note("暂无站点拨测任务。点击「新增 CDN / ESA / 前端拨测」，填写目标 URL 即可自动生成 Categraf http_response 配置并下发到已接入节点。")));
+      return;
+    }
     const top = append(el("div", "toolbar"), btn("生成接入令牌", openTokenModal));
     const cols = [
       ["ID", (t) => t.id],
@@ -774,7 +932,7 @@ async function collectorHubWorkspace(area, page) {
   }
 
   for (const [key, label] of tabDefs) {
-    const b = btn(label, () => { activeTab = key; drawTab(); });
+    const b = btn(label, () => { activeTab = key; collectorHubActiveTab = key; drawTab(); });
     tabButtons.push([key, b]);
     tabs.append(b);
   }

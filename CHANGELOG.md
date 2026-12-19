@@ -2,6 +2,32 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.4] - 2026-12-19
+
+### 监控驾驶舱（Cockpit）4 屏体系与 Grafana 级可视化落地
+- **后端聚合 BFF（`services/log-engine/engine/cockpit_bff.py`、`app.py`）**：
+  - 新增 `/rd/cockpit/overview`、`/rd/cockpit/infra`、`/rd/cockpit/service-detail` 三组聚合接口，内置 12 秒内存 SWR 缓存与多线程并发查询，汇总 VictoriaMetrics、Nightingale 活跃告警与主机备注、SSL-Monitor 证书预警；
+  - 自动生成面向运维新手的中文「待关注风险待办清单（Risk Action Center）」，覆盖活跃告警、停运进程、高水位主机、异常拨测与 30 天内临期证书；
+  - 精准隔离 `env` 维度，支持纯业务应用与中间件自动分类、单机/集群双模式切换、每台主机 0~100 系统健康评分计算，以及 Nginx / Redis / Docker 深度指标聚合。
+- **4 屏一体化前端驾驶舱（`services/log-engine/static/cockpit.html`）**：
+  - **监控总屏**：置顶风险待办条 + 6 张核心 KPI 卡 + 业务线健康摘要卡 + 全局活跃告警流 + 服务器/中间件速览，支持跨屏一键跳转定位；
+  - **业务监控**：对标 Grafana `v12` 业务延迟总览，提供 3 分钟平均/最大 BarGauge 延时排行、500ms/3s 异常双统计、总延迟与 DNS/TCP/TLS/TTFB 链路耗时分解趋势、Java 多服务 CPU/内存/线程数三联图、业务进程健康矩阵（点击弹出 6 小时趋势抽屉与一键查实时日志）与 SSL 证书预警；
+  - **基础设施**：顶部支持「服务器 / ECS 监控」与「Docker 容器监控」双视图切换；服务器视图提供 16 列全维度资源总览表（点击行即聚焦单机）、9 张带 `Last / Max` 统计的深度趋势图（CPU/IOwait、内存、磁盘吞吐、网络带宽、网络错误/丢弃、Load 1/5/15、进程与线程、磁盘 IOUtil、TCP TimeWait/活跃连接）及最耗资源业务进程排行；Docker 视图提供容器状态、内存/CPU、重启数与 OOM 总览表；
+  - **中间件监控**：采用「上表下专」统一结构——顶部为「中间件运行总览表」（含「全部分类 + 默认全部下拉框」紧凑筛选、风险优先排序、文件句柄 `FD / limit` 占比预警进度条、1 小时内重启提示），下方提供可切换的 `Nginx 网关` / `Redis 缓存` 专属深度趋势面板；
+  - 修复「立即刷新」按钮体验：增加防缓存时间戳、`刷新中...` 禁用态与 `已刷新 ✓` 反馈。
+- **侧边栏菜单体验彻底优化（`services/n9e-extension/obshub-menu.js`）**：
+  - 挂载「监控驾驶舱（监控总屏 / 业务监控 / 基础设施 / 中间件监控）」4 个子菜单，独立保活 `#obshub-iframe-cockpit` 并支持毫秒级零刷新切页；
+  - 三重保障修复首次访问/登录后菜单不显示问题（监听 `characterData` 异步 i18n 文案、Hook `history.pushState/replaceState` SPA 路由、首屏短时轮询兜底，兼容中英文锚点）；
+  - 所有扩展菜单默认改为折叠状态（与夜莺原生一致），并通过 `localStorage` 自动记住用户展开/折叠习惯。
+
+## [v0.2.7] - 2026-12-18
+
+### 站点 / 阿里云 CDN & ESA 延迟拨测可视化配置
+- **Categraf `http_response` 可视化托管（`services/log-engine/engine/collector_hub.py`、`static/operations-workspace.js`、`app.py`）**：
+  - 新增 `collector_http_probes` 数据表（兼容本地 SQLite 与外部 RDS MySQL 幂等自动建表）及 `/rd/collectors/http-probes` 增删改接口；
+  - `render_categraf_bundle()` 自动合并全局 `*` 与节点专属拨测任务，渲染标准 Categraf `input.http_response/http_response.toml`（支持自定义请求头以配合阿里云 ESA 白名单放行、期望状态码、超时与指标标签）；
+  - 在「Vector / Categraf 采集」页面新增「站点 / CDN 拨测」标签页与「夜莺告警 PromQL 参考」弹窗。
+
 ## [v0.2.6] - 2026-12-18
 
 ### 日志查询极简高性能优化（仅 ~25 行核心改动）

@@ -275,6 +275,43 @@
     .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
     .chart-legend i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
 
+    /* v0.3.7 Overview Visual Charts (Rings, Grouped Bars, Horizontal Bars, Donut) */
+    .kpi-card-v2 {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 11px;
+      padding: 12px 14px; position: relative; overflow: hidden; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      transition: transform 0.14s, border-color 0.15s, box-shadow 0.15s;
+    }
+    .kpi-card-v2:hover { transform: translateY(-1px); border-color: var(--accent); box-shadow: var(--shadow); }
+    .kpi-card-v2::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+    .kpi-card-v2.ok::before { background: var(--green); }
+    .kpi-card-v2.warn::before { background: var(--amber); }
+    .kpi-card-v2.crit::before { background: var(--red); }
+    .kpi-card-v2 .kpi-meta { min-width: 0; flex: 1; }
+    .kpi-ring { width: 52px; height: 52px; flex-shrink: 0; }
+    .ov-risk-toggle { cursor: pointer; user-select: none; }
+    .ov-hbar-list { display: flex; flex-direction: column; gap: 10px; }
+    .ov-hbar-row {
+      display: grid; grid-template-columns: 96px 56px 1fr 64px; align-items: center; gap: 10px;
+      padding: 6px 8px; border-radius: 7px; cursor: pointer; transition: background 0.12s;
+    }
+    .ov-hbar-row:hover { background: var(--panel-2); }
+    .ov-hbar-name { font-weight: 700; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ov-hbar-track { height: 11px; border-radius: 6px; background: rgba(148, 163, 184, 0.14); overflow: hidden; position: relative; }
+    .ov-hbar-fill { height: 100%; border-radius: 6px; transition: width 0.35s ease; }
+    .ov-hbar-fill.ok { background: linear-gradient(90deg, #16a34a, #4ade80); }
+    .ov-hbar-fill.warn { background: linear-gradient(90deg, #d97706, #fbbf24); }
+    .ov-hbar-fill.crit { background: linear-gradient(90deg, #dc2626, #f87171); }
+    .ov-hbar-fill.info { background: linear-gradient(90deg, #6c53b1, #a78bfa); }
+    .ov-hbar-pct { text-align: right; font-weight: 700; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .ov-alert-wrap { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 14px; align-items: center; }
+    @media (max-width: 720px) { .ov-alert-wrap { grid-template-columns: 1fr; } }
+    .ov-donut-box { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .ov-donut-leg { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; font-size: 11px; color: var(--muted); }
+    .ov-donut-leg i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .ov-gbar-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); }
+    .ov-gbar-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+
     /* Drawer */
     .drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 90; display: none; justify-content: flex-end; }
     .drawer-mask.open { display: flex; }
@@ -335,41 +372,73 @@
 
   <div class="err-banner" id="errBanner"></div>
 
-  <!-- ================= VIEW 1: OVERVIEW ================= -->
+  <!-- ================= VIEW 1: OVERVIEW (Visual Command Center v0.3.7) ================= -->
   <section class="view-section active" id="sec-overview">
     <div id="riskCenter"></div>
     <div class="kpi-grid" id="kpiGrid"></div>
 
-    <div class="two-col-wide">
+    <!-- Row 2: Dual Area/Line Charts (Core Resource & Access Latency Trends) -->
+    <div class="two-col">
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">业务线健康总览 <span class="badge info" id="ovBizCount">0 组</span></div>
+          <div class="panel-title">核心资源均值趋势（CPU / 内存 %）</div>
+          <span class="badge info" id="ovTrendRangeBadge">最近 1h</span>
+        </div>
+        <div class="chart-box" style="min-height:190px;" id="ovResChart"></div>
+        <div class="chart-legend" id="ovResLegend"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">业务访问延迟趋势（ms）</div>
+          <button class="btn-link" onclick="window.obshubCockpitTab('business')">详情与设置 →</button>
+        </div>
+        <div class="chart-box" style="min-height:190px;" id="ovLatencyChart"></div>
+        <div class="chart-legend" id="ovLatencyLegend"></div>
+      </div>
+    </div>
+
+    <!-- Row 3: Business Line Horizontal Bar Chart + Alerts with Donut -->
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">业务线健康与内存占比 <span class="badge info" id="ovBizCount">0 组</span></div>
           <button class="btn-link" onclick="window.obshubCockpitTab('business')">进入业务监控 →</button>
         </div>
-        <div class="biz-card-grid" id="ovBizGrid"></div>
+        <div class="ov-hbar-list" id="ovBizGrid"></div>
       </div>
       <div class="panel" id="alertPanel">
         <div class="panel-head">
           <div class="panel-title">全平台实时活跃告警 <span class="badge ok" id="alertBadge">0</span></div>
         </div>
-        <div id="alertBox"></div>
+        <div class="ov-alert-wrap">
+          <div class="ov-donut-box" id="ovAlertDonut"></div>
+          <div id="alertBox" style="overflow-x:auto;"></div>
+        </div>
       </div>
     </div>
 
+    <!-- Row 4: Server Grouped Bar Chart + Middleware Peak FD% Horizontal Bar Chart -->
     <div class="two-col">
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">服务器资源水位速览</div>
-          <button class="btn-link" onclick="window.obshubCockpitTab('infra')">进入基础设施 →</button>
+          <div class="panel-title">服务器资源水位（分组柱状图）</div>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span class="ov-gbar-legend">
+              <span><i style="background:#38bdf8"></i>CPU%</span>
+              <span><i style="background:#a78bfa"></i>内存%</span>
+              <span><i style="background:#22c55e"></i>磁盘%</span>
+            </span>
+            <button class="btn-link" onclick="window.obshubCockpitTab('infra')">进入基础设施 →</button>
+          </div>
         </div>
-        <div id="ovHostSummary"></div>
+        <div class="chart-box" style="min-height:205px;" id="ovHostSummary"></div>
       </div>
       <div class="panel">
         <div class="panel-head">
-          <div class="panel-title">中间件运行摘要</div>
+          <div class="panel-title">中间件健康与最高句柄占比（FD%）</div>
           <button class="btn-link" onclick="window.obshubCockpitTab('middleware')">进入中间件监控 →</button>
         </div>
-        <div id="ovMwSummary"></div>
+        <div class="ov-hbar-list" id="ovMwSummary"></div>
       </div>
     </div>
   </section>
@@ -903,6 +972,14 @@
         const yOf = (v) => pad.t + ph - (Math.max(0, v) / maxY) * ph;
 
         let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;overflow:visible;">`;
+        if (opts.area) {
+          svg += "<defs>";
+          valid.forEach((s, idx) => {
+            const color = (opts.colors && opts.colors[idx]) || COLORS[idx % COLORS.length];
+            svg += `<linearGradient id="${opts.gradPrefix || "ag"}${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.28"/><stop offset="100%" stop-color="${color}" stop-opacity="0.02"/></linearGradient>`;
+          });
+          svg += "</defs>";
+        }
         for (let i = 0; i <= 4; i++) {
           const val = (maxY / 4) * i;
           const y = yOf(val);
@@ -911,19 +988,26 @@
         }
         if (opts.threshold && opts.threshold <= maxY) {
           const ty = yOf(opts.threshold);
-          svg += `<line x1="${pad.l}" y1="${ty}" x2="${W - pad.r}" y2="${ty}" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1" opacity="0.7"/>`;
+          svg += `<line x1="${pad.l}" y1="${ty}" x2="${W - pad.r}" y2="${ty}" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1" opacity="0.75"/>`;
+          svg += `<text x="${W - pad.r - 2}" y="${ty - 4}" text-anchor="end" fill="var(--amber)" font-size="9.5" opacity="0.85">${opts.threshold}${opts.unit || ""} 警戒线</text>`;
         }
         for (let i = 0; i <= 4; i++) {
           const t = minT + ((maxT - minT) / 4) * i;
           svg += `<text x="${xOf(t)}" y="${H - 6}" text-anchor="middle" fill="var(--muted)" font-size="10.5">${fmtTime(t)}</text>`;
         }
         const legend = [];
+        const baseY = pad.t + ph;
         valid.forEach((s, idx) => {
-          const color = COLORS[idx % COLORS.length];
+          const color = (opts.colors && opts.colors[idx]) || COLORS[idx % COLORS.length];
           const d = s.points.map(([t, v], i) => `${i === 0 ? "M" : "L"}${xOf(t).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+          const first = s.points[0];
           const last = s.points[s.points.length - 1];
+          if (opts.area) {
+            const areaD = `${d} L${xOf(last[0]).toFixed(1)},${baseY.toFixed(1)} L${xOf(first[0]).toFixed(1)},${baseY.toFixed(1)} Z`;
+            svg += `<path d="${areaD}" fill="url(#${opts.gradPrefix || "ag"}${idx})"/>`;
+          }
           svg += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-          svg += `<circle cx="${xOf(last[0]).toFixed(1)}" cy="${yOf(last[1]).toFixed(1)}" r="3" fill="${color}"/>`;
+          svg += `<circle cx="${xOf(last[0]).toFixed(1)}" cy="${yOf(last[1]).toFixed(1)}" r="3.2" fill="${color}"/>`;
           legend.push({ name: s.name, color, lastVal: last[1] });
         });
         svg += "</svg>";
@@ -931,7 +1015,133 @@
         return legend;
       }
 
-      /* ---------- RENDER OVERVIEW ---------- */
+      function renderRingSvg(pct, color, labelTxt) {
+        const r = 21, cx = 26, cy = 26, c = 2 * Math.PI * r;
+        const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+        const offset = c * (1 - clamped / 100);
+        return `<svg class="kpi-ring" viewBox="0 0 52 52">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="5"/>
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="5"
+            stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
+            transform="rotate(-90 ${cx} ${cy})"/>
+          <text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="var(--text)" font-size="11" font-weight="700">${esc(labelTxt)}</text>
+        </svg>`;
+      }
+
+      function avgSeriesByTs(seriesList) {
+        const bucket = new Map();
+        for (const s of (seriesList || [])) {
+          for (const [t, v] of (s.points || [])) {
+            const cur = bucket.get(t) || [0, 0];
+            cur[0] += Number(v || 0);
+            cur[1] += 1;
+            bucket.set(t, cur);
+          }
+        }
+        return Array.from(bucket.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map(([t, [sum, n]]) => [t, Number((sum / n).toFixed(1))]);
+      }
+
+      function renderAlertDonut(el, p1, p2, p3) {
+        const total = p1 + p2 + p3;
+        const r = 38, cx = 50, cy = 50, c = 2 * Math.PI * r;
+        if (total <= 0) {
+          el.innerHTML = `<svg width="100" height="100" viewBox="0 0 100 100">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--green)" stroke-width="11" opacity="0.85"/>
+            <text x="${cx}" y="${cy + 2}" text-anchor="middle" fill="var(--green)" font-size="16" font-weight="700">100%</text>
+            <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="var(--muted)" font-size="10">健康</text>
+          </svg>
+          <div class="ov-donut-leg"><span><i style="background:var(--green)"></i>无告警</span></div>`;
+          return;
+        }
+        const segs = [
+          { n: p1, color: "#ef4444", label: "P1" },
+          { n: p2, color: "#f59e0b", label: "P2" },
+          { n: p3, color: "#38bdf8", label: "P3" },
+        ];
+        let acc = 0;
+        let arcs = "";
+        for (const s of segs) {
+          if (s.n <= 0) continue;
+          const len = (s.n / total) * c;
+          arcs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="11"
+            stroke-dasharray="${len.toFixed(1)} ${(c - len).toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}"
+            transform="rotate(-90 ${cx} ${cy})"/>`;
+          acc += len;
+        }
+        el.innerHTML = `<svg width="100" height="100" viewBox="0 0 100 100">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="11"/>
+          ${arcs}
+          <text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="var(--text)" font-size="19" font-weight="700">${total}</text>
+          <text x="${cx}" y="${cy + 17}" text-anchor="middle" fill="var(--muted)" font-size="10">活跃告警</text>
+        </svg>
+        <div class="ov-donut-leg">
+          <span><i style="background:#ef4444"></i>P1:${p1}</span>
+          <span><i style="background:#f59e0b"></i>P2:${p2}</span>
+          <span><i style="background:#38bdf8"></i>P3:${p3}</span>
+        </div>`;
+      }
+
+      function renderHostGroupedBars(container, hosts) {
+        if (!hosts || !hosts.length) {
+          container.innerHTML = '<div class="empty-box">暂无主机数据</div>';
+          return;
+        }
+        const W = Math.max(420, container.clientWidth || 520);
+        const H = 205;
+        const pad = { l: 38, r: 16, t: 22, b: 36 };
+        const pw = W - pad.l - pad.r;
+        const ph = H - pad.t - pad.b;
+        const maxY = 100;
+        const yOf = (v) => pad.t + ph - (Math.max(0, Math.min(100, v)) / maxY) * ph;
+
+        let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block;overflow:visible;">`;
+        for (let i = 0; i <= 4; i++) {
+          const val = i * 25;
+          const y = yOf(val);
+          svg += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--grid-line)" stroke-width="1"/>`;
+          svg += `<text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" fill="var(--muted)" font-size="10.5">${val}%</text>`;
+        }
+        const ty = yOf(80);
+        svg += `<line x1="${pad.l}" y1="${ty}" x2="${W - pad.r}" y2="${ty}" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1" opacity="0.7"/>`;
+
+        const grpW = pw / hosts.length;
+        const barW = Math.min(28, Math.max(12, (grpW - 26) / 3));
+        const gap = 5;
+        const totalBarsW = barW * 3 + gap * 2;
+        const colorOf = (v, def) => v >= 90 ? "#ef4444" : (v >= 80 ? "#f59e0b" : def);
+
+        hosts.forEach((h, i) => {
+          const gx = pad.l + i * grpW;
+          const startX = gx + (grpW - totalBarsW) / 2;
+          const vals = [
+            { v: Number(h.cpu_pct || 0), c: colorOf(Number(h.cpu_pct || 0), "#38bdf8"), lbl: "CPU" },
+            { v: Number(h.mem_pct || 0), c: colorOf(Number(h.mem_pct || 0), "#a78bfa"), lbl: "内存" },
+            { v: Number(h.disk_pct || 0), c: colorOf(Number(h.disk_pct || 0), "#22c55e"), lbl: "磁盘" },
+          ];
+          svg += `<g class="ov-host-grp" data-ohost="${esc(h.host)}" style="cursor:pointer;">`;
+          vals.forEach((b, j) => {
+            const x = startX + j * (barW + gap);
+            const y = yOf(b.v);
+            const bh = Math.max(3, pad.t + ph - y);
+            svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${b.c}" opacity="0.92"><title>${esc(h.host)} ${b.lbl}: ${b.v}%</title></rect>`;
+            svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(11, y - 5).toFixed(1)}" text-anchor="middle" fill="${b.v >= 80 ? b.c : "var(--muted)"}" font-size="9.5" font-weight="${b.v >= 80 ? "700" : "600"}">${Math.round(b.v)}%</text>`;
+          });
+          const shortName = h.host.length > 14 ? h.host.slice(0, 12) + "…" : h.host;
+          svg += `<text x="${(gx + grpW / 2).toFixed(1)}" y="${H - 14}" text-anchor="middle" fill="var(--text)" font-size="11" font-weight="600">${esc(shortName)}</text>`;
+          svg += `<text x="${(gx + grpW / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle" fill="var(--muted)" font-size="9.5">${esc(h.ip || "")}</text>`;
+          svg += "</g>";
+        });
+        svg += "</svg>";
+        container.innerHTML = svg;
+        container.querySelectorAll(".ov-host-grp").forEach((g) => {
+          g.addEventListener("click", () => switchTab("infra", { host: g.dataset.ohost }));
+        });
+      }
+
+      /* ---------- RENDER OVERVIEW (Visual Command Center v0.3.7) ---------- */
+      let riskExpanded = false;
       function renderOverview(d) {
         const risks = d.risks || [];
         const hasCrit = risks.some((r) => r.level === "crit");
@@ -942,13 +1152,16 @@
         if (!risks.length) {
           rc.innerHTML = `<div class="risk-ok"><span>✓ 当前环境运行平稳：${d.kpis.hosts_online} 台主机 · ${d.kpis.biz_up} 个业务服务 · ${d.kpis.mw_up} 个中间件全部正常，无待处理风险</span><span>巡检正常</span></div>`;
         } else {
+          const showAll = riskExpanded || risks.length <= 2;
+          const visibleRisks = showAll ? risks : risks.slice(0, 1);
           rc.innerHTML = `
-            <div class="risk-panel ${hasCrit ? "has-crit" : ""}">
-              <div class="risk-head">
+            <div class="risk-panel ${hasCrit ? "has-crit" : ""}" style="padding:10px 14px;">
+              <div class="risk-head ov-risk-toggle" id="ovRiskHead" style="margin-bottom:${showAll ? 8 : 6}px;">
                 <span style="color:${hasCrit ? "var(--red)" : "var(--amber)"};">⚠ 当前有 ${risks.length} 项待关注风险（点击右侧直接定位）</span>
+                ${risks.length > 2 ? `<span class="btn-link">${showAll ? "收起 ▲" : `展开全部 ${risks.length} 项 ▼`}</span>` : ""}
               </div>
               <div class="risk-list">
-                ${risks.map((r, i) => `
+                ${visibleRisks.map((r, i) => `
                   <div class="risk-item">
                     <div class="left">
                       <span class="badge ${r.level === "crit" ? "crit" : "warn"}">${r.level === "crit" ? "严重" : "关注"}</span>
@@ -960,8 +1173,13 @@
               </div>
             </div>
           `;
+          const rh = document.getElementById("ovRiskHead");
+          if (rh && risks.length > 2) {
+            rh.addEventListener("click", () => { riskExpanded = !riskExpanded; renderOverview(d); });
+          }
           rc.querySelectorAll("button[data-risk-idx]").forEach((b) => {
-            b.addEventListener("click", () => {
+            b.addEventListener("click", (ev) => {
+              ev.stopPropagation();
               const r = risks[Number(b.dataset.riskIdx)];
               if (!r) return;
               if (r.nav_href) { navParentHref(r.nav_href); return; }
@@ -973,24 +1191,38 @@
           });
         }
 
+        // Row 1: KPI Cards with Percentage Ring Gauges
         const k = d.kpis;
+        const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
+        const hostPct = pct(k.hosts_online, k.hosts_total);
+        const bizPct = pct(k.biz_up, k.biz_total);
+        const mwPct = pct(k.mw_up, k.mw_total);
+        const probePct = pct(k.probes_ok, k.probes_total);
+        const sslOkPct = k.ssl_total > 0 ? Math.round(((k.ssl_total - k.ssl_risk) / k.ssl_total) * 100) : 100;
+        const alertP3 = k.alerts_p3 != null ? k.alerts_p3 : Math.max(0, (k.alerts_total || 0) - (k.alerts_p1 || 0) - (k.alerts_p2 || 0));
+        const alertRingPct = k.alerts_total > 0 ? Math.max(15, 100 - k.alerts_total * 12) : 100;
+        const colOf = (cls) => cls === "crit" ? "#ef4444" : (cls === "warn" ? "#f59e0b" : "#22c55e");
+
         const cards = [
-          { label: "服务器在线", val: `${k.hosts_online} / ${k.hosts_total}`, sub: k.max_mem_host ? `内存最高: ${k.max_mem_host} (${k.max_mem_pct}%)` : "暂无主机", cls: levelClass(k.max_mem_pct), tab: "infra" },
-          { label: "业务应用服务", val: `${k.biz_up} / ${k.biz_total}`, sub: k.biz_down > 0 ? `${k.biz_down} 个业务进程已停` : "全部业务进程正常", cls: k.biz_down > 0 ? "crit" : "ok", tab: "business" },
-          { label: "中间件组件", val: `${k.mw_up} / ${k.mw_total}`, sub: k.mw_down > 0 ? `${k.mw_down} 个中间件异常` : "网关/缓存/MQ/DB 正常", cls: k.mw_down > 0 ? "crit" : "ok", tab: "middleware" },
-          { label: "当前活跃告警", val: `${k.alerts_total}`, sub: `P1 严重: ${k.alerts_p1} · P2 警告: ${k.alerts_p2}`, cls: k.alerts_p1 > 0 ? "crit" : (k.alerts_total > 0 ? "warn" : "ok"), tab: "overview" },
-          { label: "CDN / 站点拨测", val: k.probes_avg_ms != null ? `${k.probes_avg_ms} ms` : "未配置", sub: k.probes_total ? `可用 ${k.probes_ok} / ${k.probes_total}` : "点击前往配置", cls: k.probes_fail > 0 ? "crit" : "ok", tab: "business" },
-          { label: "SSL 证书预警", val: `${k.ssl_risk} / ${k.ssl_total}`, sub: k.ssl_risk > 0 ? `${k.ssl_risk} 张 30 天内到期` : "全部证书有效期充裕", cls: k.ssl_risk > 0 ? "warn" : "ok", nav: "/ssl-console" },
+          { label: "服务器在线", val: `${k.hosts_online} / ${k.hosts_total}`, sub: k.max_mem_host ? `内存最高: ${k.max_mem_host} (${k.max_mem_pct}%)` : "暂无主机", cls: levelClass(k.max_mem_pct), ringPct: hostPct, ringTxt: `${hostPct}%`, tab: "infra" },
+          { label: "业务应用健康", val: `${k.biz_up} / ${k.biz_total}`, sub: k.biz_down > 0 ? `${k.biz_down} 个业务进程已停` : "全部业务进程正常", cls: k.biz_down > 0 ? "crit" : "ok", ringPct: bizPct, ringTxt: `${bizPct}%`, tab: "business" },
+          { label: "中间件健康", val: `${k.mw_up} / ${k.mw_total}`, sub: k.mw_down > 0 ? `${k.mw_down} 个中间件异常` : "网关/缓存/MQ/DB 正常", cls: k.mw_down > 0 ? "crit" : "ok", ringPct: mwPct, ringTxt: `${mwPct}%`, tab: "middleware" },
+          { label: "当前活跃告警", val: `${k.alerts_total}`, sub: `P1:${k.alerts_p1 || 0} · P2:${k.alerts_p2 || 0} · P3:${alertP3}`, cls: k.alerts_p1 > 0 ? "crit" : (k.alerts_total > 0 ? "warn" : "ok"), ringPct: alertRingPct, ringTxt: k.alerts_total > 0 ? `${k.alerts_total}条` : "0", tab: "overview" },
+          { label: "CDN / 站点拨测", val: k.probes_avg_ms != null ? `${k.probes_avg_ms} ms` : "未配置", sub: k.probes_total ? `可用率 ${probePct}% (${k.probes_ok}/${k.probes_total})` : "点击前往配置", cls: k.probes_fail > 0 ? "crit" : (k.probes_avg_ms > 500 ? "warn" : "ok"), ringPct: k.probes_total ? probePct : 0, ringTxt: k.probes_total ? `${probePct}%` : "—", tab: "business" },
+          { label: "SSL 证书安全率", val: `${k.ssl_total - k.ssl_risk} / ${k.ssl_total}`, sub: k.ssl_risk > 0 ? `${k.ssl_risk} 张 30 天内到期` : "全部证书有效期充裕", cls: k.ssl_risk > 0 ? "warn" : "ok", ringPct: sslOkPct, ringTxt: `${sslOkPct}%`, nav: "/ssl-console" },
         ];
         const kg = document.getElementById("kpiGrid");
         kg.innerHTML = cards.map((c, idx) => `
-          <div class="kpi-card ${c.cls}" data-kidx="${idx}">
-            <div class="kpi-label">${esc(c.label)}</div>
-            <div class="kpi-val">${esc(c.val)}</div>
-            <div class="kpi-sub">${esc(c.sub)}</div>
+          <div class="kpi-card-v2 ${c.cls}" data-kidx="${idx}">
+            <div class="kpi-meta">
+              <div class="kpi-label">${esc(c.label)}</div>
+              <div class="kpi-val">${esc(c.val)}</div>
+              <div class="kpi-sub">${esc(c.sub)}</div>
+            </div>
+            ${renderRingSvg(c.ringPct, colOf(c.cls), c.ringTxt)}
           </div>
         `).join("");
-        kg.querySelectorAll(".kpi-card").forEach((el) => {
+        kg.querySelectorAll(".kpi-card-v2").forEach((el) => {
           el.addEventListener("click", () => {
             const c = cards[Number(el.dataset.kidx)];
             if (c.nav) navParentHref(c.nav);
@@ -998,33 +1230,63 @@
           });
         });
 
-        // Business summary
+        // Row 2: Dual Area/Line Charts
+        document.getElementById("ovTrendRangeBadge").textContent = `最近 ${state.range}`;
+        const tr = d.trends || {};
+        const resSeries = [
+          { name: "平均 CPU%", points: avgSeriesByTs(tr.cpu) },
+          { name: "平均内存%", points: avgSeriesByTs(tr.mem) },
+        ].filter((s) => s.points.length);
+        const rLeg = renderSvgChart(document.getElementById("ovResChart"), resSeries, {
+          percent: true, unit: "%", threshold: 80, height: 185, area: true, gradPrefix: "ovres", colors: ["#38bdf8", "#a78bfa"],
+        });
+        document.getElementById("ovResLegend").innerHTML = rLeg.map((l) =>
+          `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal}%</b></span>`
+        ).join("");
+
+        const latSeries = (tr.probe_latency || []).slice(0, 6);
+        const lLeg = renderSvgChart(document.getElementById("ovLatencyChart"), latSeries, {
+          unit: "ms", height: 185, area: true, gradPrefix: "ovlat",
+        });
+        document.getElementById("ovLatencyLegend").innerHTML = lLeg.map((l) =>
+          `<span><i style="background:${l.color}"></i>${esc(l.name)}: <b>${l.lastVal} ms</b></span>`
+        ).join("");
+
+        // Row 3 Left: Business Line Horizontal Bar Chart (zero wasted whitespace!)
         const bs = d.biz_summary || [];
         document.getElementById("ovBizCount").textContent = `${bs.length} 个业务线`;
         const bg = document.getElementById("ovBizGrid");
         if (!bs.length) {
           bg.innerHTML = '<div class="empty-box">暂无业务线服务数据</div>';
         } else {
-          bg.innerHTML = bs.map((g) => `
-            <div class="biz-card ${g.status}" data-proj="${esc(g.project)}">
-              <div class="top">
-                <span class="name">${esc(g.project)}</span>
-                <span class="badge ${g.status === "crit" ? "crit" : (g.status === "warn" ? "warn" : "ok")}">${g.down > 0 ? `异常 ${g.down}` : "正常"}</span>
+          const maxMem = Math.max(10, ...bs.map((g) => Number(g.mem_pct || 0)));
+          bg.innerHTML = bs.map((g) => {
+            const onlinePct = pct(g.up, g.total);
+            const barW = Math.max(6, Math.min(100, (Number(g.mem_pct || 0) / maxMem) * 100));
+            const cls = g.status === "crit" ? "crit" : (g.status === "warn" ? "warn" : "info");
+            const badgeCls = g.status === "crit" ? "crit" : (g.status === "warn" ? "warn" : "ok");
+            return `
+              <div class="ov-hbar-row" data-proj="${esc(g.project)}" title="点击查看 ${esc(g.project.toUpperCase())} 业务线详情">
+                <div class="ov-hbar-name">${esc(g.project.toUpperCase())}</div>
+                <div><span class="badge ${badgeCls}">${onlinePct}% (${g.up}/${g.total})</span></div>
+                <div class="ov-hbar-track">
+                  <div class="ov-hbar-fill ${cls}" style="width:${barW.toFixed(1)}%"></div>
+                </div>
+                <div class="ov-hbar-pct" style="color:var(--text);">内存 ${g.mem_pct ?? 0}%</div>
               </div>
-              <div class="nums">${g.up} <span style="font-size:13px;color:var(--muted);font-weight:400;">/ ${g.total} 服务在线</span></div>
-              <div class="hosts">节点：${esc(g.hosts.join(", "))}</div>
-            </div>
-          `).join("");
-          bg.querySelectorAll(".biz-card").forEach((el) => {
+            `;
+          }).join("");
+          bg.querySelectorAll(".ov-hbar-row").forEach((el) => {
             el.addEventListener("click", () => switchTab("business", { bizProj: el.dataset.proj, bizQuery: "" }));
           });
         }
 
-        // Alerts
+        // Row 3 Right: Alerts Donut + Compact Table
         const alerts = d.alerts || {};
         const ab = document.getElementById("alertBadge");
         ab.textContent = String(alerts.total || 0);
-        ab.className = "badge " + (alerts.p1 > 0 ? "crit" : (alerts.total > 0 ? "warn" : "ok"));
+        ab.className = "badge " + ((alerts.p1 || 0) > 0 ? "crit" : (alerts.total > 0 ? "warn" : "ok"));
+        renderAlertDonut(document.getElementById("ovAlertDonut"), alerts.p1 || 0, alerts.p2 || 0, alerts.p3 || 0);
         const box = document.getElementById("alertBox");
         if (!alerts.items || !alerts.items.length) {
           box.innerHTML = '<div class="empty-box" style="color:var(--green);border-color:rgba(34,197,94,0.35);">✓ 当前无活跃告警，业务运行平稳</div>';
@@ -1033,10 +1295,10 @@
             <table class="list-table">
               <thead><tr><th>级别</th><th>规则名称</th><th>对象</th><th>触发值</th><th>时间</th></tr></thead>
               <tbody>
-                ${alerts.items.map((a) => `
+                ${alerts.items.slice(0, 5).map((a) => `
                   <tr>
                     <td><span class="badge ${a.severity === 1 ? "crit" : (a.severity === 2 ? "warn" : "info")}">P${a.severity}</span></td>
-                    <td>${esc(a.rule_name)}</td>
+                    <td style="max-width:210px;overflow:hidden;text-overflow:ellipsis;" title="${esc(a.rule_name)}">${esc(a.rule_name)}</td>
                     <td>${esc(a.target_ident || a.group_name || "—")}</td>
                     <td>${esc(a.trigger_value || "—")}</td>
                     <td style="color:var(--muted);">${a.trigger_time ? fmtTime(a.trigger_time * 1000) : "—"}</td>
@@ -1047,49 +1309,36 @@
           `;
         }
 
-        // Host quick summary
-        const hosts = d.hosts || [];
-        document.getElementById("ovHostSummary").innerHTML = hosts.length ? `
-          <table class="list-table">
-            <thead><tr><th>主机</th><th>CPU</th><th>内存</th><th>磁盘</th><th>状态</th></tr></thead>
-            <tbody>
-              ${hosts.map((h) => `
-                <tr style="cursor:pointer;" data-ohost="${esc(h.host)}">
-                  <td><b>${esc(h.host)}</b><div style="font-size:11px;color:var(--muted);">${esc(h.note || h.ip || "")}</div></td>
-                  <td>${h.cpu_pct ?? "—"}%</td>
-                  <td style="font-weight:600;color:${(h.mem_pct||0)>=80 ? "var(--amber)" : "inherit"};">${h.mem_pct ?? "—"}%</td>
-                  <td>${h.disk_pct ?? "—"}%</td>
-                  <td><span class="badge ${h.health === "critical" ? "crit" : (h.health === "warn" ? "warn" : "ok")}">${h.health === "ok" ? "健康" : (h.health === "warn" ? "水位偏高" : "严重")}</span></td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        ` : '<div class="empty-box">暂无主机数据</div>';
-        document.querySelectorAll("[data-ohost]").forEach((tr) => {
-          tr.addEventListener("click", () => switchTab("infra", { host: tr.dataset.ohost }));
-        });
+        // Row 4 Left: Server Grouped Vertical Bar Chart
+        renderHostGroupedBars(document.getElementById("ovHostSummary"), d.hosts || []);
 
-        // Middleware quick summary
+        // Row 4 Right: Middleware Health & Peak FD% Horizontal Bar Chart
         const mws = d.middleware_services || [];
         const byKind = {};
         for (const m of mws) {
-          const g = byKind[m.mw_kind || "其他"] ||= { total: 0, up: 0, down: 0 };
-          g.total++; if (m.count > 0) g.up++; else g.down++;
+          const g = byKind[m.mw_kind || "其他"] ||= { total: 0, up: 0, down: 0, maxFd: 0, maxFdSvc: "" };
+          g.total++;
+          if (m.count > 0) g.up++; else g.down++;
+          const fd = Number(m.fd_pct || 0);
+          if (fd >= g.maxFd) { g.maxFd = fd; g.maxFdSvc = m.service; }
         }
-        document.getElementById("ovMwSummary").innerHTML = mws.length ? `
-          <table class="list-table">
-            <thead><tr><th>中间件分类</th><th>在线 / 总数</th><th>健康状态</th></tr></thead>
-            <tbody>
-              ${Object.entries(byKind).map(([k, v]) => `
-                <tr style="cursor:pointer;" onclick="window.obshubCockpitTab('middleware')">
-                  <td><b>${esc(k)}</b></td>
-                  <td>${v.up} / ${v.total}</td>
-                  <td><span class="badge ${v.down > 0 ? "crit" : "ok"}">${v.down > 0 ? `异常 ${v.down}` : "全部正常"}</span></td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        ` : '<div class="empty-box">暂无中间件进程监控</div>';
+        const mwRows = Object.entries(byKind).sort((a, b) => (b[1].down - a[1].down) || (b[1].maxFd - a[1].maxFd));
+        document.getElementById("ovMwSummary").innerHTML = mwRows.length ? mwRows.map(([k, v]) => {
+          const onPct = pct(v.up, v.total);
+          const fdCls = v.down > 0 ? "crit" : (v.maxFd >= 80 ? "crit" : (v.maxFd >= 60 ? "warn" : "ok"));
+          const badgeCls = v.down > 0 ? "crit" : (v.maxFd >= 60 ? "warn" : "ok");
+          const barW = Math.max(4, Math.min(100, v.maxFd));
+          return `
+            <div class="ov-hbar-row" style="grid-template-columns:108px 72px 1fr 68px;" onclick="window.obshubCockpitTab('middleware')" title="最高句柄服务：${esc(v.maxFdSvc)} (${v.maxFd}%)">
+              <div class="ov-hbar-name">${esc(k)}</div>
+              <div><span class="badge ${badgeCls}">${onPct}% (${v.up}/${v.total})</span></div>
+              <div class="ov-hbar-track">
+                <div class="ov-hbar-fill ${fdCls}" style="width:${barW.toFixed(1)}%"></div>
+              </div>
+              <div class="ov-hbar-pct" style="color:${fdCls === "crit" ? "var(--red)" : (fdCls === "warn" ? "var(--amber)" : "var(--green)")};">FD ${v.maxFd}%</div>
+            </div>
+          `;
+        }).join("") : '<div class="empty-box">暂无中间件进程监控</div>';
       }
 
       /* ---------- RENDER BUSINESS ---------- */
@@ -1984,7 +2233,11 @@
       document.getElementById("drawerMask").addEventListener("click", (e) => {
         if (e.target.id === "drawerMask") document.getElementById("drawerMask").classList.remove("open");
       });
-      window.addEventListener("resize", () => { if (state.tab === "infra" && state.data) renderInfra(state.data); });
+      window.addEventListener("resize", () => {
+        if (!state.data) return;
+        if (state.tab === "infra") renderInfra(state.data);
+        else if (state.tab === "overview") renderOverview(state.data);
+      });
 
       switchTab(state.tab);
       loadData(true);

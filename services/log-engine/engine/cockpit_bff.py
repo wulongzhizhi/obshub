@@ -558,13 +558,18 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
         else:
             business_services.append(s)
 
-    # 3) Business line summary for Overview
+    # 3) Business line summary for Overview (with resource usage %)
     biz_groups_map: dict[str, dict] = {}
     for s in business_services:
         p = s["project"]
-        g = biz_groups_map.setdefault(p, {"project": p, "total": 0, "up": 0, "down": 0, "warn": 0, "hosts": set()})
+        g = biz_groups_map.setdefault(p, {
+            "project": p, "total": 0, "up": 0, "down": 0, "warn": 0,
+            "mem_pct": 0.0, "cpu_pct": 0.0, "hosts": set(),
+        })
         g["total"] += 1
         g["hosts"].add(s["host"])
+        g["mem_pct"] += float(s.get("mem_pct") or 0.0)
+        g["cpu_pct"] += float(s.get("cpu_pct") or 0.0)
         if s["count"] <= 0:
             g["down"] += 1
         elif s["status"] == "warn":
@@ -573,8 +578,10 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
         else:
             g["up"] += 1
     biz_summary = []
-    for g in sorted(biz_groups_map.values(), key=lambda x: (-x["down"], -x["warn"], x["project"])):
+    for g in sorted(biz_groups_map.values(), key=lambda x: (-x["down"], -x["warn"], -x["mem_pct"], x["project"])):
         g["hosts"] = sorted(g["hosts"])
+        g["mem_pct"] = round(g["mem_pct"], 1)
+        g["cpu_pct"] = round(g["cpu_pct"], 1)
         g["status"] = "crit" if g["down"] > 0 else ("warn" if g["warn"] > 0 else "ok")
         biz_summary.append(g)
 
@@ -780,6 +787,7 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
             "alerts_total": alerts_data["total"],
             "alerts_p1": alerts_data["p1"],
             "alerts_p2": alerts_data["p2"],
+            "alerts_p3": alerts_data["p3"],
             "max_mem_pct": max_mem_host["mem_pct"] if max_mem_host else None,
             "max_mem_host": max_mem_host["host"] if max_mem_host else "",
             "probes_total": len(probes),

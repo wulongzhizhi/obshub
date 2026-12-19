@@ -41,14 +41,19 @@ def _detect_ip():
         return "127.0.0.1"
 
 
+def _container_cli():
+    return shutil.which("docker") or shutil.which("nerdctl") or "docker"
+
+
 def _probe_vector(container):
     if not container:
         return "disabled", ""
-    rc, out, _ = _run(["docker", "inspect", "-f", "{{.State.Status}}", container], timeout=5)
+    cli = _container_cli()
+    rc, out, _ = _run([cli, "inspect", "-f", "{{.State.Status}}", container], timeout=5)
     if rc != 0:
         return "offline", ""
     status = "online" if out == "running" else "offline"
-    rc_v, ver, _ = _run(["docker", "exec", container, "vector", "--version"], timeout=5)
+    rc_v, ver, _ = _run([cli, "exec", container, "vector", "--version"], timeout=5)
     return status, (ver.splitlines()[0] if rc_v == 0 and ver else "")
 
 
@@ -96,11 +101,12 @@ def _apply_vector(toml_text, config_path, container):
         fh.write(toml_text)
     os.chmod(cand, 0o600)
 
+    cli = _container_cli()
     if container:
-        rc_img, img, _ = _run(["docker", "inspect", "-f", "{{.Config.Image}}", container], timeout=5)
-        if rc_img == 0 and img:
+        rc_img, img, _ = _run([cli, "inspect", "-f", "{{.Config.Image}}", container], timeout=5)
+        if rc_img == 0 and img and img != "<no value>":
             rc_val, out_v, err_v = _run(
-                ["docker", "run", "--rm", "-v", f"{cand}:/tmp/candidate.toml:ro", img,
+                [cli, "run", "--rm", "-v", f"{cand}:/tmp/candidate.toml:ro", img,
                  "validate", "--no-environment", "/tmp/candidate.toml"],
                 timeout=20,
             )
@@ -112,7 +118,7 @@ def _apply_vector(toml_text, config_path, container):
     os.chmod(config_path, 0o600)
     if container:
         # 发送 SIGHUP 通知 Vector 热重载配置（无需重启容器，不丢缓冲与游标）
-        _run(["docker", "kill", "-s", "HUP", container], timeout=10)
+        _run([cli, "kill", "-s", "HUP", container], timeout=10)
     return True, ""
 
 

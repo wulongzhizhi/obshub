@@ -10,6 +10,7 @@ services:
     container_name: obshub-n9e
     hostname: nightingale
     restart: always
+    mem_limit: 768m
     environment:
       GIN_MODE: release
       TZ: Asia/Shanghai
@@ -22,9 +23,10 @@ services:
     command: ["/app/n9e"]
 
   obshub-log-engine:
-    image: obshub-log-engine:v0.3.8-amd64
+    image: obshub-log-engine:v0.3.9-amd64
     container_name: obshub-log-engine
     restart: always
+    mem_limit: 512m
     environment:
       TZ: Asia/Shanghai
       YXL_SLIM_HOST: "0.0.0.0"
@@ -71,6 +73,7 @@ services:
     image: obshub-ssl-monitor:v0.2.0-amd64
     container_name: obshub-ssl-monitor
     restart: always
+    mem_limit: 256m
     environment:
       TZ: Asia/Shanghai
       SSL_MONITOR_HOST: "0.0.0.0"
@@ -88,6 +91,7 @@ services:
     image: docker.m.daocloud.io/library/nginx:1.27-alpine
     container_name: obshub-gateway
     restart: always
+    mem_limit: 128m
     ports:
       - "17000:80"
     volumes:

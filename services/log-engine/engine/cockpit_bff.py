@@ -9,6 +9,7 @@ Aggregates real-time telemetry with short-lived in-memory caching (SWR-style) fo
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -19,9 +20,61 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+except Exception:
+    requests = None  # type: ignore
+
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, tuple[float, dict]] = {}
-CACHE_TTL_SEC = 12.0
+_KEY_LOCKS: dict[str, threading.Lock] = {}
+CACHE_TTL_SEC = 22.0
+
+_VM_POOL = ThreadPoolExecutor(max_workers=24)
+
+if requests is not None:
+    _HTTP_SESSION = requests.Session()
+    _adapter = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+    _HTTP_SESSION.mount("http://", _adapter)
+    _HTTP_SESSION.mount("https://", _adapter)
+else:
+    _HTTP_SESSION = None
+
+
+def _cached_compute(cache_key: str, force: bool, compute_fn):
+    """Single-flight cached computation preventing concurrent cache-miss stampedes."""
+    now = time.time()
+    if not force:
+        with _CACHE_LOCK:
+            cached = _CACHE.get(cache_key)
+            if cached and (now - cached[0]) < CACHE_TTL_SEC:
+                payload = dict(cached[1])
+                payload["cached"] = True
+                return payload
+            key_lock = _KEY_LOCKS.setdefault(cache_key, threading.Lock())
+    else:
+        with _CACHE_LOCK:
+            key_lock = _KEY_LOCKS.setdefault(cache_key, threading.Lock())
+
+    with key_lock:
+        if not force:
+            now2 = time.time()
+            with _CACHE_LOCK:
+                cached = _CACHE.get(cache_key)
+                if cached and (now2 - cached[0]) < CACHE_TTL_SEC:
+                    payload = dict(cached[1])
+                    payload["cached"] = True
+                    return payload
+        result = compute_fn()
+        ts = time.time()
+        with _CACHE_LOCK:
+            if len(_CACHE) > 64:
+                expired = [k for k, (t, _) in _CACHE.items() if (ts - t) >= CACHE_TTL_SEC * 2]
+                for k in expired:
+                    _CACHE.pop(k, None)
+            _CACHE[cache_key] = (ts, result)
+        return result
 
 RANGE_SPECS = {
     "15m": (15 * 60, 30),
@@ -70,6 +123,14 @@ def _ssl_base_url() -> str:
 
 
 def _http_get_json(url: str, headers: dict | None = None, timeout: float = 4.0) -> dict | None:
+    if _HTTP_SESSION is not None:
+        try:
+            resp = _HTTP_SESSION.get(url, headers=headers or {}, timeout=timeout)
+            if resp.status_code != 200:
+                return None
+            return resp.json()
+        except Exception:
+            return None
     req = urllib.request.Request(url, headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -79,6 +140,14 @@ def _http_get_json(url: str, headers: dict | None = None, timeout: float = 4.0) 
 
 
 def _http_get_text(url: str, timeout: float = 3.0) -> str | None:
+    if _HTTP_SESSION is not None:
+        try:
+            resp = _HTTP_SESSION.get(url, timeout=timeout)
+            if resp.status_code != 200:
+                return None
+            return resp.text
+        except Exception:
+            return None
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
@@ -246,15 +315,15 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
     pw = probe_window if probe_window in PROBE_WINDOWS else "3m"
     duration_sec, step_sec = RANGE_SPECS[rng]
     cache_key = f"{env_norm}:{rng}:{pw}"
-    now = time.time()
+    return _cached_compute(
+        cache_key,
+        force,
+        lambda: _compute_overview(env_norm, rng, pw, auth_header, duration_sec, step_sec),
+    )
 
-    if not force:
-        with _CACHE_LOCK:
-            cached = _CACHE.get(cache_key)
-            if cached and (now - cached[0]) < CACHE_TTL_SEC:
-                payload = dict(cached[1])
-                payload["cached"] = True
-                return payload
+
+def _compute_overview(env_norm: str, rng: str, pw: str, auth_header: str, duration_sec: int, step_sec: int) -> dict:
+    now = time.time()
 
     env_sel = _env_matcher(env_norm)
     q_cpu = "100 - " + _with_matcher("cpu_usage_idle", 'cpu="cpu-total"', env_sel)
@@ -303,7 +372,7 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
     q_java_mem_rng = _with_matcher("procstat_mem_usage_total", 'layer="java"', env_sel)
     q_java_thr_rng = _with_matcher("procstat_num_threads_total", 'layer="java"', env_sel)
 
-    with ThreadPoolExecutor(max_workers=16) as pool:
+    with nullcontext(_VM_POOL) as pool:
         f_cpu = pool.submit(_vm_query, q_cpu)
         f_iowait = pool.submit(_vm_query, q_iowait)
         f_mem = pool.submit(_vm_query, q_mem)
@@ -825,8 +894,6 @@ def get_overview(env: str, range_key: str, auth_header: str, force: bool = False
         },
     }
 
-    with _CACHE_LOCK:
-        _CACHE[cache_key] = (now, result)
     return result
 
 
@@ -839,7 +906,7 @@ def get_service_detail(env: str, host: str, service: str, range_key: str) -> dic
         return {"error": "缺少有效的 host 或 service 参数"}
 
     sel = f'agent_hostname="{safe_host}",service="{safe_svc}"'
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with nullcontext(_VM_POOL) as pool:
         f_cpu = pool.submit(_vm_query_range, f"procstat_cpu_usage_total{{{sel}}}", duration_sec, step_sec)
         f_mem = pool.submit(_vm_query_range, f"procstat_mem_usage_total{{{sel}}}", duration_sec, step_sec)
         f_cnt = pool.submit(_vm_query_range, f"procstat_lookup_count{{{sel}}}", duration_sec, step_sec)
@@ -878,15 +945,15 @@ def get_infra_detail(env: str, host: str, range_key: str, auth_header: str, forc
     rng = range_key if range_key in RANGE_SPECS else "1h"
     duration_sec, step_sec = RANGE_SPECS[rng]
     cache_key = f"infra:{env_norm}:{safe_host}:{rng}"
-    now = time.time()
+    return _cached_compute(
+        cache_key,
+        force,
+        lambda: _compute_infra_detail(env_norm, safe_host, rng, auth_header, duration_sec, step_sec),
+    )
 
-    if not force:
-        with _CACHE_LOCK:
-            cached = _CACHE.get(cache_key)
-            if cached and (now - cached[0]) < CACHE_TTL_SEC:
-                payload = dict(cached[1])
-                payload["cached"] = True
-                return payload
+
+def _compute_infra_detail(env_norm: str, safe_host: str, rng: str, auth_header: str, duration_sec: int, step_sec: int) -> dict:
+    now = time.time()
 
     env_sel = _env_matcher(env_norm)
     host_extra = f'agent_hostname="{safe_host}"' if safe_host != "all" else ""
@@ -948,7 +1015,7 @@ def get_infra_detail(env: str, host: str, range_key: str, auth_header: str, forc
     q_dk_oom = _m("docker_container_status_oomkilled")
     q_dk_up = _m("docker_container_status_uptime")
 
-    with ThreadPoolExecutor(max_workers=16) as pool:
+    with nullcontext(_VM_POOL) as pool:
         f_targets = pool.submit(_fetch_n9e_targets, auth_header)
         ft_cpu = pool.submit(_vm_query, q_t_cpu)
         ft_iowait = pool.submit(_vm_query, q_t_iowait)
@@ -1199,8 +1266,6 @@ def get_infra_detail(env: str, host: str, range_key: str, auth_header: str, forc
         "charts": charts,
         "containers": containers,
     }
-    with _CACHE_LOCK:
-        _CACHE[cache_key] = (now, result)
     return result
 
 

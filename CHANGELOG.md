@@ -2,6 +2,19 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.9] - 2026-12-19
+
+### 驾驶舱 BFF 性能调优、长连接池、Docker 标签瘦身与存储清理
+- **Cockpit BFF 并发与连接复用优化（`services/log-engine/engine/cockpit_bff.py`）**：
+  - 引入 `requests.Session` HTTP Keep-Alive 连接池（`pool_connections=16, pool_maxsize=32`）与模块级共享线程池（`_VM_POOL`，24 线程），消除频繁创建/销毁 TCP 短连接导致的 `TIME_WAIT` 堆积；
+  - 将 `CACHE_TTL_SEC` 由 `12.0s` 调整为 `22.0s`，覆盖前端 15 秒自动刷新周期，使连续定时刷新命中内存缓存；
+  - 新增按 `cache_key` 粒度的 Single-Flight 防缓存击穿机制（`_cached_compute` + `_KEY_LOCKS`），避免多页签或多用户同时刷新时重复并发冲击 VictoriaMetrics。
+- **ObsHub 容器内存限额（`deploy/docker-compose.dev02.yaml`）**：
+  - 为 `obshub-n9e`（`768m`）、`obshub-log-engine`（`512m`）、`obshub-ssl-monitor`（`256m`）、`obshub-gateway`（`128m`）补齐容器内存上限，避免宿主混跑相互挤占。
+- **运维调优（`dev02-hz` / `dev01-hz`）**：
+  - 持久化关闭 ES X-Pack Monitoring 并清理 10 个 `.monitoring-*` 历史监控索引与陈旧 `gc.log`、退役容器 `nightingale` 及历史旧镜像；
+  - 修正两台开发机 `categraf` 的 `docker_label_exclude`（覆盖点号 `.` 与连字符 `-` 命名的 `com.docker.*` / `org.*` / `io.*` 冗余容器标签），消除 VictoriaMetrics `dropping labels` 告警并保护 `team="ops"` 等自定义标签。
+
 ## [v0.3.8] - 2026-12-19
 
 ### 全驾驶舱视觉统一升级（业务监控 · 基础设施 · 中间件监控）

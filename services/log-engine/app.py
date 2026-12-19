@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import json
 import mimetypes
 import os
@@ -128,6 +129,14 @@ def init_db() -> None:
                     conn.execute_native(ddl)
                 else:
                     conn.execute(ddl)
+                try:
+                    conn.execute("SELECT busi_group_id FROM rdlog_stores LIMIT 1").fetchone()
+                except Exception:
+                    alter_sql = "ALTER TABLE rdlog_stores ADD COLUMN busi_group_id BIGINT NOT NULL DEFAULT 0"
+                    if hasattr(conn, "execute_native"):
+                        conn.execute_native(alter_sql)
+                    else:
+                        conn.execute(alter_sql)
                 conn.commit()
             finally:
                 conn.close()
@@ -154,17 +163,24 @@ def init_db() -> None:
             conn.close()
 
 
-def _read_json_body(handler: BaseHTTPRequestHandler) -> dict:
+def _read_json_body(handler: BaseHTTPRequestHandler, allow_list: bool = False):
     length = int(handler.headers.get("Content-Length", "0") or "0")
     if length <= 0:
         return {}
     if length > 10 * 1024 * 1024:
         raise logdata.Problem("请求体超过 10 MiB 上限", 413)
     raw = handler.rfile.read(length)
+    if (handler.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+        try:
+            raw = gzip.decompress(raw)
+        except Exception as exc:
+            raise logdata.Problem("gzip 解压失败", 400) from exc
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise logdata.Problem("请求体不是合法 JSON", 400) from exc
+    if isinstance(data, list) and allow_list:
+        return data
     if not isinstance(data, dict):
         raise logdata.Problem("JSON 顶层必须是对象", 400)
     return data
@@ -249,12 +265,20 @@ class SlimHandler(BaseHTTPRequestHandler):
         # 1) Machine data-plane ingestion (api_key authenticated, NO user JWT needed)
         if method == "POST" and path in ("/api/v1/log/push", "/rd/ingest"):
             try:
-                body = _read_json_body(self)
-                api_key = self.headers.get("X-YXL-Key") or self.headers.get("X-Api-Key") or body.get("api_key")
-                store_id = body.get("store_id")
-                events = body.get("events")
-                if events is None and "event" in body:
-                    events = [body["event"]]
+                body = _read_json_body(self, allow_list=True)
+                api_key = self.headers.get("X-YXL-Key") or self.headers.get("X-Api-Key")
+                hdr_sid = self.headers.get("X-YXL-Store-Id")
+                if isinstance(body, list):
+                    events = body
+                    store_id = int(hdr_sid) if hdr_sid and str(hdr_sid).isdigit() else None
+                    template_id = None
+                else:
+                    api_key = api_key or body.get("api_key")
+                    store_id = body.get("store_id") or (int(hdr_sid) if hdr_sid and str(hdr_sid).isdigit() else None)
+                    events = body.get("events")
+                    if events is None and "event" in body:
+                        events = [body["event"]]
+                    template_id = body.get("template_id")
                 if events is None:
                     raise logdata.Problem("缺少 event 或 events 字段", 400)
                 with DB_LOCK:
@@ -273,7 +297,7 @@ class SlimHandler(BaseHTTPRequestHandler):
                             store_id,
                             events,
                             api_key=api_key,
-                            template_id=body.get("template_id"),
+                            template_id=template_id,
                             receipt=True,
                         )
                         conn.commit()

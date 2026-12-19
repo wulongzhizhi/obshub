@@ -369,9 +369,20 @@ def list_vector_tasks(db):
     return out
 
 
+def _node_env_for_host(db, host):
+    row = db.execute("SELECT host_group FROM collector_nodes WHERE host=?", (host,)).fetchone()
+    grp = ((row[0] if row else "") or "").strip().lower()
+    if grp in ("prod", "production"):
+        return "prod"
+    if grp in ("staging", "stage", "uat", "pre"):
+        return grp
+    return "test"
+
+
 def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=None, mask_secrets=True):
     """为指定主机渲染生产级低 CPU vector.toml 及确定性配置版本号。"""
     host = _clean_host(host, allow_wildcard=False)
+    node_env = _node_env_for_host(db, host)
     uri = ingest_uri or os.environ.get("YXL_COLLECTOR_INGEST_URI", "http://127.0.0.1:19881/rd/ingest")
     v_api = str(api_addr or "127.0.0.1:8686").strip()
     v_prom = str(prom_addr or "127.0.0.1:9598").strip()
@@ -382,7 +393,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
     ]
 
     lines = [
-        f"# 由 YXL 可视化采集中心自动生成 — host={host} (请勿手工编辑，修改将在下次同步被覆盖)",
+        f"# 由 YXL 可视化采集中心自动生成 — host={host} env={node_env} (请勿手工编辑，修改将在下次同步被覆盖)",
         'data_dir = "/data/software/yxl/vector-data"',
         "",
         "[api]",
@@ -423,6 +434,10 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 "max_read_bytes = 524288",
                 'fingerprint.strategy = "device_and_inode"',
                 'data_dir = "/data/software/yxl/vector-data"',
+                "multiline.start_pattern = '^(\\[?\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}|\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}|\\{)'",
+                'multiline.mode = "halt_before"',
+                "multiline.condition_pattern = '^(\\[?\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}|\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}|\\{)'",
+                "multiline.timeout_ms = 1000",
                 "",
                 f"[transforms.{prep_id}]",
                 'type = "remap"',
@@ -430,8 +445,12 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 "source = '''",
                 'src = string!(.file)',
                 'parts = split(src, "/")',
-                'svc = if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
-                'raw = truncate(string!(.message), 16000)',
+                "pod_m, _ = parse_regex(src, r'^/var/log/pods/(?P<ns>[^_]+)_(?P<pod>.+)-[a-z0-9]{5,}-[a-z0-9]{5,}_[a-f0-9-]+/(?P<cname>[^/]+)/')",
+                'svc = if exists(pod_m.cname) { string!(pod_m.cname) } else if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
+                'msg_in = string!(.message)',
+                "cri_m, _ = parse_regex(msg_in, r'(?s)^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})\\s+(?:stdout|stderr)\\s+[FP]\\s+(?P<body>.*)$')",
+                'body_msg = if exists(cri_m.body) { string!(cri_m.body) } else { msg_in }',
+                'raw = truncate(body_msg, 16000)',
                 'lvl = if contains(raw, "ERROR") || contains(raw, "Exception") || contains(raw, "Traceback") {',
                 '  "ERROR"',
                 '} else if contains(raw, "WARN") {',
@@ -447,6 +466,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 '  "ts": ts_val,',
                 '  "level": lvl,',
                 '  "fields": {',
+                f'    "env": {_toml_str(node_env)},',
                 '    "service": svc,',
                 '    "service_name": svc,',
                 f'    "host": {_toml_str(host)},',
@@ -490,6 +510,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 '  "ts": ts_val,',
                 '  "level": lvl,',
                 '  "fields": {',
+                f'    "env": {_toml_str(node_env)},',
                 '    "service": cname,',
                 '    "service_name": cname,',
                 f'    "host": {_toml_str(host)},',
@@ -520,7 +541,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
             f'request.headers.X-YXL-Store-Id = "{sid}"',
             f'request.headers.X-YXL-Key = {_toml_str(shown_key)}',
             "request.timeout_secs = 30",
-            "batch.max_events = 1000",
+            "batch.max_events = 500",
             "batch.max_bytes = 2097152",
             "batch.timeout_secs = 3",
             'buffer.type = "disk"',

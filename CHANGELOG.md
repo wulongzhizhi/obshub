@@ -2,6 +2,19 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.10] - 2026-12-19
+
+### 生产环境日志隔离接入与 Vector 多行/CRI 解析增强
+- **采集渲染与环境标签隔离（`services/log-engine/engine/collector_hub.py`）**：
+  - `render_vector_toml()` 根据 `collector_nodes.host_group` 自动推导 `env`（`prod` / `test`），并在文件及 Docker 日志清洗中注入 `fields.env`；
+  - 新增 Java/Python 多行堆栈合并（`multiline.mode = "halt_before"`）与 K8s `/var/log/pods/<ns>_<pod>/<container>/` CRI 前缀解析。
+- **采集入库网关兼容增强（`services/log-engine/app.py`）**：
+  - `POST /rd/ingest` 兼容 Vector 原生 `Content-Encoding: gzip` 压缩、顶层 JSON 数组事件批与 `X-YXL-Store-Id` 请求头，复用已有 `17000` 端口安全入库 Kafka。
+- **驾驶舱「日志 ↗」精准跳转（`services/log-engine/static/cockpit.html`）**：
+  - 业务服务表与详情抽屉跳往 `/view/search` 时改传原生 `query_string`（`fields.service_name` + 按环境注入 `fields.env:"prod"` 或 `store_id=1`），实现按环境隔离直查对应服务日志。
+- **生产日志灰度接入（`jn-erp01`）**：
+  - 新增生产专用日志库 `prod-app-core`（独立 `store_id`、独立 `api_key`、独立 ES 索引与 7 天留存策略），并在 `jn-erp01` 以 Docker 限额容器运行 `obshub-vector`（`0.15 CPU / 256MB`）完成灰度双写接入，不影响原有 Promtail/Loki。
+
 ## [v0.3.9] - 2026-12-19
 
 ### 驾驶舱 BFF 性能调优、长连接池、Docker 标签瘦身与存储清理

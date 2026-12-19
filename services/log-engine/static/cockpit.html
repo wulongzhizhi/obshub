@@ -434,19 +434,29 @@
       </div>
     </div>
 
-    <!-- Row 4: Business Services Matrix + SSL -->
+    <!-- Row 4: Business Services Overview Table + SSL -->
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title">业务应用服务健康矩阵 <span class="badge ok" id="bizSummaryBadge">—</span></div>
+        <div class="panel-title">业务应用服务总览表 <span class="badge ok" id="bizSummaryBadge">—</span> <span style="font-size:11.5px;color:var(--muted);font-weight:400;">（点击任意行查看 6 小时趋势与实时日志）</span></div>
         <div class="controls">
+          <div class="seg" id="bizProjWrap" style="align-items:center;gap:2px;">
+            <button type="button" id="bizProjAllBtn" class="active">全部业务线</button>
+            <select id="bizProjSel" title="按业务线筛选" style="border:none;background:transparent;color:var(--muted);padding:4px 8px;border-radius:6px;font-size:12px;cursor:pointer;outline:none;"></select>
+          </div>
+          <div class="seg" id="bizSortSeg">
+            <button data-sort="risk" class="active">风险优先</button>
+            <button data-sort="mem">按内存%</button>
+            <button data-sort="cpu">按 CPU%</button>
+            <button data-sort="uptime">最近重启</button>
+          </div>
           <div class="seg" id="bizFilterSeg">
             <button data-f="all" class="active">全部</button>
             <button data-f="issue">仅异常</button>
           </div>
-          <input class="search-input" id="bizSearch" placeholder="搜索业务服务 / 项目 / 主机..." />
+          <input class="search-input" id="bizSearch" placeholder="搜索业务服务 / 业务线 / 主机..." />
         </div>
       </div>
-      <div class="svc-groups" id="bizGroups"></div>
+      <div style="overflow-x:auto;" id="bizGroups"></div>
     </div>
 
     <div class="panel">
@@ -680,6 +690,8 @@
         infraData: null,
         bizFilter: "all",
         bizQuery: "",
+        bizProj: "all",
+        bizSort: "risk",
         mwFilter: "all",
         mwQuery: "",
         mwKind: "all",
@@ -751,6 +763,9 @@
         if (opts.bizQuery !== undefined) {
           state.bizQuery = opts.bizQuery;
           document.getElementById("bizSearch").value = opts.bizQuery;
+        }
+        if (opts.bizProj !== undefined) {
+          state.bizProj = opts.bizProj;
         }
         if (opts.mwQuery !== undefined) {
           state.mwQuery = opts.mwQuery;
@@ -917,7 +932,7 @@
             </div>
           `).join("");
           bg.querySelectorAll(".biz-card").forEach((el) => {
-            el.addEventListener("click", () => switchTab("business", { bizQuery: el.dataset.proj }));
+            el.addEventListener("click", () => switchTab("business", { bizProj: el.dataset.proj, bizQuery: "" }));
           });
         }
 
@@ -1002,50 +1017,104 @@
         badge.className = "badge " + (down > 0 ? "crit" : "ok");
         badge.textContent = down > 0 ? `正常 ${up} · 异常 ${down}` : `全部正常 (${up})`;
 
+        const projCounts = {};
+        for (const s of services) {
+          const p = s.project || "default";
+          projCounts[p] = (projCounts[p] || 0) + 1;
+        }
+        const projs = Object.keys(projCounts).sort();
+        if (state.bizProj !== "all" && !projs.includes(state.bizProj)) state.bizProj = "all";
+        const projSel = document.getElementById("bizProjSel");
+        const projAllBtn = document.getElementById("bizProjAllBtn");
+        projSel.innerHTML =
+          `<option value="all">默认全部</option>` +
+          projs.map((p) => `<option value="${esc(p)}">${esc(p.toUpperCase())} (${projCounts[p]})</option>`).join("");
+        projSel.value = state.bizProj;
+        const isProjAll = state.bizProj === "all";
+        projAllBtn.classList.toggle("active", isProjAll);
+        projSel.style.background = isProjAll ? "transparent" : "var(--accent)";
+        projSel.style.color = isProjAll ? "var(--muted)" : "#fff";
+        projSel.style.fontWeight = isProjAll ? "400" : "600";
+
         const q = state.bizQuery.trim().toLowerCase();
         const filtered = services.filter((s) => {
+          if (state.bizProj !== "all" && (s.project || "default") !== state.bizProj) return false;
           if (state.bizFilter === "issue" && s.status === "ok") return false;
           if (q && !s.service.toLowerCase().includes(q) && !s.host.toLowerCase().includes(q) && !s.project.toLowerCase().includes(q)) return false;
           return true;
         });
 
+        const sorted = [...filtered].sort((a, b) => {
+          if (state.bizSort === "mem") return (b.mem_pct || 0) - (a.mem_pct || 0);
+          if (state.bizSort === "cpu") return (b.cpu_pct || 0) - (a.cpu_pct || 0);
+          if (state.bizSort === "uptime") return (a.uptime_sec || 999999999) - (b.uptime_sec || 999999999);
+          const ra = (a.count <= 0 ? 10000 : 0) + (a.mem_pct || 0) * 2 + (a.cpu_pct || 0);
+          const rb = (b.count <= 0 ? 10000 : 0) + (b.mem_pct || 0) * 2 + (b.cpu_pct || 0);
+          return rb - ra;
+        });
+
         const wrap = document.getElementById("bizGroups");
-        if (!filtered.length) {
+        if (!sorted.length) {
           wrap.innerHTML = `<div class="empty-box">${services.length ? "没有匹配的业务服务" : "当前环境暂无业务进程监控"}</div>`;
         } else {
-          const byProj = {};
-          for (const s of filtered) (byProj[s.project || "default"] ||= []).push(s);
-          wrap.innerHTML = Object.entries(byProj).map(([proj, items]) => `
-            <div>
-              <div class="svc-group-title"><span>业务线 · ${esc(proj.toUpperCase())}</span><span class="badge info">${items.length}</span></div>
-              <div class="svc-grid">
-                ${items.map((s) => `
-                  <div class="svc-tile ${s.status}" data-shost="${esc(s.host)}" data-ssvc="${esc(s.service)}">
-                    <div class="svc-top">
-                      <span class="svc-name" title="${esc(s.service)}">${esc(s.service)}</span>
-                      <span class="dot ${s.status}"></span>
-                    </div>
-                    <div class="svc-host">
-                      <span class="btn-link" data-jumphost="${esc(s.host)}" title="查看该服务器资源">${esc(s.host)}</span>
-                      <span>运行 ${fmtUptime(s.uptime_sec)}</span>
-                    </div>
-                    <div class="svc-meta">
-                      <span>进程: <b>${s.count}</b></span>
-                      <span>CPU: <b>${s.cpu_pct}%</b></span>
-                      <span>内存: <b>${s.mem_pct}%</b></span>
-                    </div>
-                  </div>
-                `).join("")}
-              </div>
-            </div>
-          `).join("");
+          wrap.innerHTML = `
+            <table class="list-table">
+              <thead>
+                <tr>
+                  <th>服务名称</th>
+                  <th>业务线</th>
+                  <th>语言</th>
+                  <th>所在主机</th>
+                  <th>状态</th>
+                  <th>进程数</th>
+                  <th>CPU%</th>
+                  <th>内存%</th>
+                  <th>线程数</th>
+                  <th>连续运行时长</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sorted.map((s) => {
+                  const stCls = s.count <= 0 ? "crit" : (s.status === "warn" ? "warn" : "ok");
+                  const stTxt = s.count <= 0 ? "已停止" : (s.status === "warn" ? "负载偏高" : "正常");
+                  const recentRestart = s.uptime_sec > 0 && s.uptime_sec < 3600;
+                  return `
+                    <tr style="cursor:pointer;" data-shost="${esc(s.host)}" data-ssvc="${esc(s.service)}">
+                      <td><b>${esc(s.service)}</b></td>
+                      <td><span class="badge info">${esc((s.project || "default").toUpperCase())}</span></td>
+                      <td style="color:var(--muted);">${esc(s.layer || "—")}</td>
+                      <td><span class="btn-link" data-jumphost="${esc(s.host)}" title="查看该服务器资源">${esc(s.host)}</span></td>
+                      <td><span class="cell-pill ${stCls}">${stTxt}</span></td>
+                      <td><b>${s.count}</b></td>
+                      <td><span class="cell-pill ${levelClass(s.cpu_pct)}">${s.cpu_pct}%</span></td>
+                      <td><span class="cell-pill ${levelClass(s.mem_pct)}">${s.mem_pct}%</span></td>
+                      <td>${s.threads}</td>
+                      <td>${recentRestart ? `<span class="badge warn" title="1小时内刚重启">${fmtUptime(s.uptime_sec)}</span>` : fmtUptime(s.uptime_sec)}</td>
+                      <td>
+                        <button class="btn-link" type="button" data-biztrend="1">6h趋势</button>
+                        <span style="color:var(--border);margin:0 4px;">|</span>
+                        <button class="btn-link" type="button" data-bizlog="${esc(s.service)}">日志 ↗</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          `;
 
           wrap.querySelectorAll("[data-jumphost]").forEach((el) => {
             el.addEventListener("click", (e) => { e.stopPropagation(); switchTab("infra", { host: el.dataset.jumphost }); });
           });
-          wrap.querySelectorAll(".svc-tile").forEach((el) => {
-            el.addEventListener("click", () => {
-              const obj = services.find((x) => x.host === el.dataset.shost && x.service === el.dataset.ssvc);
+          wrap.querySelectorAll("[data-bizlog]").forEach((el) => {
+            el.addEventListener("click", (e) => {
+              e.stopPropagation();
+              window.open("/view/search?embed=1&service=" + encodeURIComponent(el.dataset.bizlog), "_blank");
+            });
+          });
+          wrap.querySelectorAll("tr[data-ssvc]").forEach((tr) => {
+            tr.addEventListener("click", () => {
+              const obj = services.find((x) => x.host === tr.dataset.shost && x.service === tr.dataset.ssvc);
               if (obj) openServiceDrawer(obj);
             });
           });
@@ -1623,6 +1692,21 @@
         state.range = b.dataset.range;
         document.querySelectorAll("#rangeSeg button").forEach((x) => x.classList.toggle("active", x === b));
         loadData(true);
+      });
+      document.getElementById("bizProjAllBtn").addEventListener("click", () => {
+        state.bizProj = "all";
+        if (state.data) renderBusiness(state.data);
+      });
+      document.getElementById("bizProjSel").addEventListener("change", (e) => {
+        state.bizProj = e.target.value || "all";
+        if (state.data) renderBusiness(state.data);
+      });
+      document.getElementById("bizSortSeg").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-sort]");
+        if (!b) return;
+        state.bizSort = b.dataset.sort;
+        document.querySelectorAll("#bizSortSeg button").forEach((x) => x.classList.toggle("active", x === b));
+        if (state.data) renderBusiness(state.data);
       });
       document.getElementById("bizFilterSeg").addEventListener("click", (e) => {
         const b = e.target.closest("button[data-f]");

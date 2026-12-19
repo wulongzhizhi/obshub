@@ -22,7 +22,7 @@ services:
     command: ["/app/n9e"]
 
   obshub-log-engine:
-    image: obshub-log-engine:v0.3.4-amd64
+    image: obshub-log-engine:v0.3.5-amd64
     container_name: obshub-log-engine
     restart: always
     environment:

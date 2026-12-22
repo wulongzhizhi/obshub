@@ -186,6 +186,7 @@ server {
         proxy_read_timeout 180s;
         add_header Cache-Control "no-cache";
         sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=__OBSHUB_VER__" /><title>ObsHub · 观澜</title>';
+        sub_filter 'url(/image/logo-light.png)' 'url(/image/logo-light.png?v=__OBSHUB_VER__)';
         sub_filter '.js"></script>' '.js?v=__OBSHUB_VER__"></script>';
         sub_filter '</body>' '<script src="/obshub-menu.js?v=__OBSHUB_VER__"></script></body>';
         sub_filter_once off;

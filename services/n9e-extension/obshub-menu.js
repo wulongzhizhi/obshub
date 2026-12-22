@@ -500,8 +500,8 @@
     else setTimeout(run, 16);
   }
 
-  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.23";
-  const OBSHUB_LOGO_VER = "v=0.3.23";
+  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.24";
+  const OBSHUB_LOGO_VER = "v=0.3.24";
   function syncBrandTitle() {
     const title = (document.title || "").trim();
     if (!title || title === "Nightingale") {

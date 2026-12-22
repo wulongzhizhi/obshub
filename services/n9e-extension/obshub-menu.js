@@ -12,6 +12,14 @@
 
   const OBSHUB_GROUPS = [
     {
+      id: "obshub-onboarding",
+      title: "快速接入",
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
+      items: [
+        { title: "🚀 快速接入业务", href: "/view/onboarding" }
+      ]
+    },
+    {
       id: "obshub-cockpit",
       title: "监控驾驶舱",
       icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
@@ -77,6 +85,7 @@
   let prewarmed = false;
   const OPEN_STORAGE_KEY = "obshub_menu_open_v2";
   const DEFAULT_OPEN_STATE = {
+    "obshub-onboarding": false,
     "obshub-cockpit": false,
     "obshub-log-mgmt": false,
     "obshub-log-collect": false,
@@ -115,7 +124,7 @@
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
+    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding"].forEach((id) => {
       const iframe = document.getElementById(id);
       if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
         iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
@@ -141,16 +150,62 @@
         --fc-sidemenu-item-active-text: var(--fc-sidemenu-item-text) !important;
       }
       body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) [class*="bg-[var(--fc-sidemenu-item-active-bg)]"],
-      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) a[aria-current="page"] {
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) a[aria-current="page"],
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) [class*="text-[var(--fc-sidemenu-item-active-text)]"] {
         background: transparent !important;
         color: var(--fc-sidemenu-item-text) !important;
         font-weight: 400 !important;
+      }
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) [class*="before:bg-"]::before,
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) [class*="border-l-2"] {
+        background: transparent !important;
+        border-left-color: transparent !important;
       }
       #obshub-pane { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 40; background: var(--fc-fill-1, #f7f7f8); display: none; }
       #obshub-pane iframe { width: 100%; height: 100%; border: none; display: none; }
       #obshub-pane iframe.is-visible { display: block; }
       #obshub-loading-bar { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 50; background: linear-gradient(90deg, #6c53b1, #9470ff, #6c53b1); background-size: 200% 100%; animation: obshubBar 1s linear infinite; display: none; }
       @keyframes obshubBar { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+      /* Global Zero-Code Alert Drawer (Light & Dark Dual Theme) */
+      #obshub-alert-mask { position: fixed; inset: 0; z-index: 1050; background: rgba(15, 18, 28, 0.48); display: none; justify-content: flex-end; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-alert-mask.is-open { display: flex; }
+      #obshub-alert-drawer { width: min(520px, 94vw); height: 100%; background: #ffffff; color: #181c25; border-left: 1px solid #e3e5ea; display: flex; flex-direction: column; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.22); }
+      body.theme-dark #obshub-alert-drawer { background: #161618; color: #f2f2f2; border-left-color: #2c2c32; }
+      .oad-head { padding: 15px 20px; border-bottom: 1px solid #e3e5ea; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      body.theme-dark .oad-head { border-bottom-color: #2c2c32; }
+      .oad-head h3 { margin: 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+      .oad-body { flex: 1; overflow-y: auto; padding: 16px 20px; font-size: 13px; }
+      .oad-foot { padding: 12px 20px; border-top: 1px solid #e3e5ea; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      body.theme-dark .oad-foot { border-top-color: #2c2c32; }
+      .oad-field { margin-bottom: 13px; }
+      .oad-field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+      .oad-field input, .oad-field select { width: 100%; height: 34px; padding: 0 10px; border-radius: 7px; border: 1px solid #d5d8e0; background: #fff; color: #181c25; font-size: 13px; outline: none; box-sizing: border-box; }
+      body.theme-dark .oad-field input, body.theme-dark .oad-field select { background: #222228; color: #f2f2f2; border-color: #34343c; }
+      .oad-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .oad-baseline { border: 1px solid #e3e5ea; background: #f6f7fa; border-radius: 9px; padding: 10px 12px; margin-bottom: 13px; font-size: 12px; }
+      body.theme-dark .oad-baseline { background: #1e1e24; border-color: #2e2e36; }
+      .oad-prom { background: #151822; color: #e5e7eb; padding: 9px 11px; border-radius: 7px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; word-break: break-all; margin-top: 6px; }
+      .oad-btn { height: 34px; padding: 0 14px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; border: 1px solid #d5d8e0; background: #f4f5f8; color: #181c25; white-space: nowrap; }
+      body.theme-dark .oad-btn { background: #24242b; color: #f2f2f2; border-color: #363640; }
+      .oad-btn.oad-btn-primary, body.theme-dark .oad-btn.oad-btn-primary { background: #6c53b1; color: #ffffff; border-color: #6c53b1; }
+      .oad-btn.oad-btn-primary:hover, body.theme-dark .oad-btn.oad-btn-primary:hover { background: #7f64cc; border-color: #7f64cc; }
+      .oad-btn.oad-btn-primary:disabled, body.theme-dark .oad-btn.oad-btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+      .oad-msg { padding: 8px 11px; border-radius: 7px; font-size: 12px; margin-bottom: 12px; display: none; }
+      .oad-msg.is-warn { display: block; background: #fef3c7; color: #92400e; }
+      .oad-msg.is-err { display: block; background: #fee2e2; color: #b91c1c; }
+      .oad-msg.is-ok { display: block; background: #dcfce7; color: #166534; }
+      body.theme-dark .oad-msg.is-warn { background: rgba(245, 194, 10, 0.16); color: #fbbf24; }
+      body.theme-dark .oad-msg.is-err { background: rgba(239, 67, 67, 0.18); color: #f87171; }
+      body.theme-dark .oad-msg.is-ok { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+
+      /* Smart Alert Steward Banner on Nightingale Alert Pages */
+      #obshub-steward-banner { margin: 10px 16px 14px; padding: 12px 16px; border-radius: 10px; border: 1px solid rgba(108, 83, 177, 0.35); background: linear-gradient(90deg, rgba(108, 83, 177, 0.08), rgba(148, 112, 255, 0.04)); color: #181c25; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12.5px; display: none; position: relative; z-index: 2; }
+      body.theme-dark #obshub-steward-banner { background: linear-gradient(90deg, rgba(148, 112, 255, 0.16), rgba(108, 83, 177, 0.08)); border-color: rgba(148, 112, 255, 0.42); color: #f2f2f2; }
+      .osb-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .osb-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .osb-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(108, 83, 177, 0.3); background: rgba(255,255,255,0.7); font-size: 12px; cursor: pointer; }
+      body.theme-dark .osb-chip { background: rgba(24,24,30,0.7); }
     `;
     document.head.appendChild(style);
   }
@@ -168,9 +223,10 @@
         '<iframe id="obshub-iframe-log" title="ObsHub Logs"></iframe>' +
         '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>' +
         '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>' +
-        '<iframe id="obshub-iframe-trace" title="ObsHub Trace"></iframe>';
+        '<iframe id="obshub-iframe-trace" title="ObsHub Trace"></iframe>' +
+        '<iframe id="obshub-iframe-onboarding" title="ObsHub Onboarding"></iframe>';
       content.appendChild(pane);
-      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
+      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding"].forEach((id) => {
         const f = document.getElementById(id);
         f.addEventListener("load", () => {
           f.dataset.loaded = "1";
@@ -211,17 +267,26 @@
     const sslFrame = document.getElementById("obshub-iframe-ssl");
     const cockpitFrame = document.getElementById("obshub-iframe-cockpit");
     const traceFrame = document.getElementById("obshub-iframe-trace");
+    const onbFrame = document.getElementById("obshub-iframe-onboarding");
     const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
+    const isOnboarding = href === "/view/onboarding" || href.startsWith("/view/onboarding?");
     const isCockpit = href === "/view/cockpit" || href.startsWith("/view/cockpit?");
     const isTrace = href === "/trace-console" || href.startsWith("/trace-console?") || href.startsWith("/jaeger/");
-    const isLog = !isCockpit && !isTrace && href.startsWith("/view/");
+    const isLog = !isOnboarding && !isCockpit && !isTrace && href.startsWith("/view/");
 
     pane.style.display = "block";
-    if (isTrace) {
-      logFrame.classList.remove("is-visible");
-      sslFrame.classList.remove("is-visible");
-      cockpitFrame.classList.remove("is-visible");
+    const allFrames = [logFrame, sslFrame, cockpitFrame, traceFrame, onbFrame];
+    if (isOnboarding) {
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
+      onbFrame.classList.add("is-visible");
+      const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+      if (!onbFrame.getAttribute("src")) {
+        if (bar) bar.style.display = "block";
+        onbFrame.setAttribute("src", target);
+      }
+    } else if (isTrace) {
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       traceFrame.classList.add("is-visible");
       let traceHref = href;
       if (traceHref === "/trace-console" && window.location.hash) {
@@ -242,9 +307,7 @@
         traceFrame.setAttribute("src", target);
       }
     } else if (isCockpit) {
-      logFrame.classList.remove("is-visible");
-      sslFrame.classList.remove("is-visible");
-      traceFrame.classList.remove("is-visible");
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       cockpitFrame.classList.add("is-visible");
       const targetTab = (href.match(/[?&]tab=([a-z]+)/) || [])[1] || "overview";
       let switched = false;
@@ -264,9 +327,7 @@
         }
       }
     } else if (isLog) {
-      sslFrame.classList.remove("is-visible");
-      cockpitFrame.classList.remove("is-visible");
-      traceFrame.classList.remove("is-visible");
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       logFrame.classList.add("is-visible");
       let navigated = false;
       if (logFrame.dataset.loaded === "1") {
@@ -286,9 +347,7 @@
         }
       }
     } else {
-      logFrame.classList.remove("is-visible");
-      cockpitFrame.classList.remove("is-visible");
-      traceFrame.classList.remove("is-visible");
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       sslFrame.classList.add("is-visible");
       const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
       if (!sslFrame.getAttribute("src")) {
@@ -610,6 +669,7 @@
         setTimeout(syncBrandTitle, 80);
         setTimeout(scheduleInject, 60);
         setTimeout(scheduleInject, 300);
+        setTimeout(() => checkAlertSteward(false), 260);
         return ret;
       };
     }
@@ -649,8 +709,10 @@
     if (!e.data) return;
     if (e.data.type === "obshub-open-trace" && e.data.traceId) {
       showEmbedded("/trace-console?traceId=" + encodeURIComponent(String(e.data.traceId)));
-    } else if (e.data.type === "obshub-open-logs" && e.data.href && String(e.data.href).startsWith("/view/")) {
+    } else if (e.data.type === "obshub-open-logs" && e.data.href && (String(e.data.href).startsWith("/view/") || String(e.data.href).startsWith("/trace-console"))) {
       showEmbedded(String(e.data.href));
+    } else if (e.data.type === "obshub-open-alert-wizard") {
+      if (window.ObsHubAlertDrawer) window.ObsHubAlertDrawer.open(e.data.payload || {});
     }
   });
 
@@ -660,4 +722,433 @@
       showEmbedded(h);
     }
   });
+
+  /* ========================================================================
+   * Global Zero-Code Alert Drawer (window.ObsHubAlertDrawer) &
+   * Smart Alert Steward Banner (✨ 智能告警管家) — v0.4.0 Phase 1C
+   * ======================================================================== */
+  function obshubApi(path, opts) {
+    const tok = localStorage.getItem("access_token") || "";
+    const headers = Object.assign({ Accept: "application/json" }, (opts && opts.headers) || {});
+    if (tok) headers["Authorization"] = "Bearer " + tok;
+    if (opts && opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    return fetch(path, Object.assign({}, opts || {}, { headers })).then((r) =>
+      r.json().catch(() => ({})).then((data) => ({ ok: r.ok, status: r.status, data }))
+    );
+  }
+
+  function escHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  const drawerState = {
+    meta: null,
+    canWrite: true,
+    baselineTimer: null,
+  };
+
+  function renderSparklineSvg(points) {
+    if (!points || points.length < 2) return "";
+    const vals = points.map((p) => Number(p.value) || 0);
+    const maxV = Math.max.apply(null, vals.concat([1]));
+    const minV = Math.min.apply(null, vals.concat([0]));
+    const span = Math.max(0.001, maxV - minV);
+    const w = 220, h = 34;
+    const coords = vals.map((v, i) => {
+      const x = (i / (vals.length - 1)) * w;
+      const y = h - 3 - ((v - minV) / span) * (h - 6);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    });
+    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h + '" style="display:block;margin-top:6px;"><polyline fill="none" stroke="#6c53b1" stroke-width="1.8" points="' + coords.join(" ") + '"/></svg>';
+  }
+
+  function ensureAlertDrawer() {
+    let mask = document.getElementById("obshub-alert-mask");
+    if (mask) return mask;
+    ensureStyles();
+    mask = document.createElement("div");
+    mask.id = "obshub-alert-mask";
+    mask.innerHTML = `
+      <div id="obshub-alert-drawer" role="dialog" aria-label="一键配置零代码告警">
+        <div class="oad-head">
+          <h3>⚡ 一键配告警（零代码向导）</h3>
+          <button type="button" class="oad-btn" id="oadCloseBtn" style="height:28px;padding:0 10px;">✕</button>
+        </div>
+        <div class="oad-body">
+          <div class="oad-msg" id="oadMsg"></div>
+          <div class="oad-field">
+            <label for="oadIntent">1. 选择故障症状模板 *</label>
+            <select id="oadIntent">
+              <option value="trace_error_rate">业务接口异常/5xx 比例过高 (%)</option>
+              <option value="trace_p95_latency">业务接口 P95 响应变慢 (ms)</option>
+              <option value="log_error_burst">业务日志 ERROR / 关键词激增 (条/5m)</option>
+              <option value="host_resource_high">服务器 CPU / 内存 / 磁盘使用率超限 (%)</option>
+              <option value="ssl_expiry_soon">SSL 证书剩余有效天数不足 (天)</option>
+            </select>
+          </div>
+          <div class="oad-row2">
+            <div class="oad-field">
+              <label for="oadTarget" id="oadTargetLbl">2. 监控对象（服务/主机/域名）*</label>
+              <input id="oadTarget" type="text" placeholder="例如 order-service" />
+            </div>
+            <div class="oad-field">
+              <label for="oadEnv">运行环境（可选）</label>
+              <input id="oadEnv" type="text" placeholder="留空表示全部环境，如 prod/test" />
+            </div>
+          </div>
+          <div class="oad-field" id="oadExtraSpan" style="display:none;">
+            <label for="oadSpanName">限定接口端点（可选）</label>
+            <input id="oadSpanName" type="text" placeholder="例如 POST /api/orders/checkout" />
+          </div>
+          <div class="oad-field" id="oadExtraKw" style="display:none;">
+            <label for="oadKeyword">异常关键词（可选，写入告警说明）</label>
+            <input id="oadKeyword" type="text" placeholder="例如 DB lock wait timeout" />
+          </div>
+          <div class="oad-field" id="oadExtraMetric" style="display:none;">
+            <label for="oadMetricKind">服务器资源项</label>
+            <select id="oadMetricKind">
+              <option value="cpu">CPU 使用率 (%)</option>
+              <option value="mem">内存使用率 (%)</option>
+              <option value="disk">磁盘使用率 (/ 与 /data %)</option>
+            </select>
+          </div>
+          <div class="oad-baseline" id="oadBaselineBox">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <strong>📊 24 小时真实历史基线</strong>
+              <button type="button" class="oad-btn" id="oadApplyBaseline" style="height:24px;padding:0 8px;font-size:11.5px;display:none;">应用建议阈值</button>
+            </div>
+            <div id="oadBaselineText" style="margin-top:4px;opacity:0.85;">填写监控对象后自动查询 VictoriaMetrics 过去 24h 基线…</div>
+            <div id="oadBaselineChart"></div>
+          </div>
+          <div class="oad-row2">
+            <div class="oad-field">
+              <label for="oadThreshold">3. 告警阈值 <span id="oadUnit">(%)</span> *</label>
+              <input id="oadThreshold" type="number" step="any" value="5" />
+            </div>
+            <div class="oad-field">
+              <label for="oadDuration">持续时长（秒）</label>
+              <input id="oadDuration" type="number" value="120" min="0" />
+            </div>
+          </div>
+          <div class="oad-row2">
+            <div class="oad-field">
+              <label for="oadSeverity">告警级别</label>
+              <select id="oadSeverity">
+                <option value="1">P1 · 紧急故障</option>
+                <option value="2" selected>P2 · 重要警告</option>
+                <option value="3">P3 · 一般提示</option>
+              </select>
+            </div>
+            <div class="oad-field">
+              <label for="oadBusiGroup">归属业务组</label>
+              <select id="oadBusiGroup"><option value="1">默认业务组 (#1)</option></select>
+            </div>
+          </div>
+          <div class="oad-field">
+            <label for="oadName">规则名称（留空自动生成）</label>
+            <input id="oadName" type="text" placeholder="自动按业务与阈值生成规范名称" />
+          </div>
+          <div class="oad-field">
+            <details id="oadPromDetails">
+              <summary style="cursor:pointer;font-size:12px;opacity:0.85;">展开查看自动编译的 PromQL（高级预览）</summary>
+              <div class="oad-prom" id="oadPromPreview">等待填写监控对象…</div>
+            </details>
+          </div>
+        </div>
+        <div class="oad-foot">
+          <button type="button" class="oad-btn" id="oadCancelBtn">取消</button>
+          <button type="button" class="oad-btn oad-btn-primary" id="oadSaveBtn">💾 保存并启用告警</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(mask);
+
+    mask.addEventListener("click", (e) => { if (e.target === mask) window.ObsHubAlertDrawer.close(); });
+    document.getElementById("oadCloseBtn").onclick = () => window.ObsHubAlertDrawer.close();
+    document.getElementById("oadCancelBtn").onclick = () => window.ObsHubAlertDrawer.close();
+
+    const syncIntentFields = (resetDefault) => {
+      const intent = document.getElementById("oadIntent").value;
+      const units = { trace_error_rate: "(%)", trace_p95_latency: "(ms)", log_error_burst: "(条/5m)", host_resource_high: "(%)", ssl_expiry_soon: "(天)" };
+      const defaults = { trace_error_rate: 5, trace_p95_latency: 500, log_error_burst: 20, host_resource_high: 85, ssl_expiry_soon: 15 };
+      const labels = { trace_error_rate: "2. 业务服务名 *", trace_p95_latency: "2. 业务服务名 *", log_error_burst: "2. 业务服务 / 日志库 *", host_resource_high: "2. 服务器主机名 (ident) *", ssl_expiry_soon: "2. SSL 域名（* 表示全部）*" };
+      document.getElementById("oadUnit").textContent = units[intent] || "";
+      document.getElementById("oadTargetLbl").textContent = labels[intent] || "2. 监控对象 *";
+      if (resetDefault && defaults[intent] !== undefined) {
+        document.getElementById("oadThreshold").value = String(defaults[intent]);
+      }
+      document.getElementById("oadExtraSpan").style.display = (intent === "trace_error_rate" || intent === "trace_p95_latency") ? "block" : "none";
+      document.getElementById("oadExtraKw").style.display = intent === "log_error_burst" ? "block" : "none";
+      document.getElementById("oadExtraMetric").style.display = intent === "host_resource_high" ? "block" : "none";
+    };
+
+    const collectPayload = () => ({
+      intent: document.getElementById("oadIntent").value,
+      target_name: document.getElementById("oadTarget").value.trim(),
+      env: document.getElementById("oadEnv").value.trim(),
+      span_name: document.getElementById("oadSpanName").value.trim(),
+      keyword: document.getElementById("oadKeyword").value.trim(),
+      metric_kind: document.getElementById("oadMetricKind").value,
+      threshold: document.getElementById("oadThreshold").value,
+      duration_sec: Number(document.getElementById("oadDuration").value || 120),
+      severity: Number(document.getElementById("oadSeverity").value || 2),
+      busi_group_id: Number(document.getElementById("oadBusiGroup").value || 1),
+      name: document.getElementById("oadName").value.trim(),
+    });
+
+    const refreshPreview = () => {
+      const p = collectPayload();
+      if (!p.target_name) {
+        document.getElementById("oadPromPreview").textContent = "请填写监控对象后自动生成 PromQL";
+        return;
+      }
+      obshubApi("/rd/wizard/alert-preview", { method: "POST", body: JSON.stringify(p) }).then(({ ok, data }) => {
+        document.getElementById("oadPromPreview").textContent = ok && data.prom_ql ? data.prom_ql : (data.error || "预览失败");
+      });
+    };
+
+    const refreshBaseline = (autoFill) => {
+      clearTimeout(drawerState.baselineTimer);
+      drawerState.baselineTimer = setTimeout(() => {
+        const p = collectPayload();
+        const textEl = document.getElementById("oadBaselineText");
+        const chartEl = document.getElementById("oadBaselineChart");
+        const applyBtn = document.getElementById("oadApplyBaseline");
+        if (!p.target_name) {
+          textEl.textContent = "填写监控对象后自动查询过去 24h VictoriaMetrics 历史基线…";
+          chartEl.innerHTML = "";
+          applyBtn.style.display = "none";
+          return;
+        }
+        textEl.textContent = "正在查询过去 24h 历史指标基线…";
+        const qs = new URLSearchParams({
+          intent: p.intent, target_name: p.target_name, env: p.env,
+          span_name: p.span_name, metric_kind: p.metric_kind, keyword: p.keyword,
+        });
+        obshubApi("/rd/wizard/alert-baseline?" + qs.toString()).then(({ ok, data }) => {
+          if (!ok) {
+            textEl.textContent = "基线查询暂不可用，请手动设置阈值";
+            chartEl.innerHTML = "";
+            applyBtn.style.display = "none";
+            return;
+          }
+          textEl.textContent = data.message || "";
+          chartEl.innerHTML = data.has_history ? renderSparklineSvg(data.points) : "";
+          if (data.recommended_threshold !== undefined && data.recommended_threshold !== null) {
+            if (autoFill) document.getElementById("oadThreshold").value = String(data.recommended_threshold);
+            applyBtn.style.display = "inline-block";
+            applyBtn.textContent = "应用建议 " + data.recommended_threshold + (data.unit || "");
+            applyBtn.onclick = () => {
+              document.getElementById("oadThreshold").value = String(data.recommended_threshold);
+              refreshPreview();
+            };
+          } else {
+            applyBtn.style.display = "none";
+          }
+          refreshPreview();
+        });
+      }, 220);
+    };
+
+    document.getElementById("oadIntent").addEventListener("change", () => {
+      syncIntentFields(true);
+      refreshBaseline(true);
+    });
+    ["oadTarget", "oadEnv", "oadSpanName", "oadKeyword", "oadMetricKind"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => refreshBaseline(true));
+    });
+    ["oadThreshold", "oadDuration", "oadSeverity"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", refreshPreview);
+    });
+
+    document.getElementById("oadSaveBtn").onclick = () => {
+      const msgEl = document.getElementById("oadMsg");
+      if (!drawerState.canWrite) {
+        msgEl.className = "oad-msg is-warn";
+        msgEl.textContent = "权限不足：当前只读账号无权创建或修改告警规则，请联系管理员授权。";
+        return;
+      }
+      const p = collectPayload();
+      if (!p.target_name) {
+        msgEl.className = "oad-msg is-err";
+        msgEl.textContent = "请先填写监控对象名称";
+        return;
+      }
+      const btn = document.getElementById("oadSaveBtn");
+      btn.disabled = true;
+      btn.textContent = "保存中…";
+      obshubApi("/rd/wizard/alerts", { method: "POST", body: JSON.stringify(p) }).then(({ ok, data }) => {
+        btn.disabled = !drawerState.canWrite;
+        btn.textContent = "💾 保存并启用告警";
+        if (!ok) {
+          msgEl.className = "oad-msg is-err";
+          msgEl.textContent = data.error || "保存告警规则失败";
+          return;
+        }
+        msgEl.className = "oad-msg is-ok";
+        msgEl.textContent = (data.action === "updated" ? "✅ 已更新现有告警规则：" : "✅ 已创建并启用告警规则：") + (data.name || "");
+        checkAlertSteward(true);
+      });
+    };
+
+    mask._syncIntentFields = syncIntentFields;
+    mask._refreshBaseline = refreshBaseline;
+    mask._refreshPreview = refreshPreview;
+    return mask;
+  }
+
+  window.ObsHubAlertDrawer = {
+    open(ctx) {
+      const c = ctx || {};
+      const mask = ensureAlertDrawer();
+      const msgEl = document.getElementById("oadMsg");
+      msgEl.className = "oad-msg";
+      msgEl.textContent = "";
+
+      if (c.intent) document.getElementById("oadIntent").value = c.intent;
+      document.getElementById("oadTarget").value = c.target_name || c.service_name || c.host || c.domain || "";
+      document.getElementById("oadEnv").value = c.env || "";
+      document.getElementById("oadSpanName").value = c.span_name || "";
+      document.getElementById("oadKeyword").value = c.keyword || "";
+      if (c.metric_kind) document.getElementById("oadMetricKind").value = c.metric_kind;
+      document.getElementById("oadName").value = "";
+
+      mask._syncIntentFields(true);
+      mask.classList.add("is-open");
+
+      obshubApi("/rd/wizard/alert-meta").then(({ ok, data }) => {
+        if (!ok || !data) return;
+        drawerState.meta = data;
+        drawerState.canWrite = data.can_write !== false;
+        const bgSel = document.getElementById("oadBusiGroup");
+        if (Array.isArray(data.busi_groups) && data.busi_groups.length) {
+          bgSel.innerHTML = data.busi_groups.map((g) => '<option value="' + g.id + '">' + escHtml(g.name) + " (#" + g.id + ")</option>").join("");
+        }
+        const saveBtn = document.getElementById("oadSaveBtn");
+        saveBtn.disabled = !drawerState.canWrite;
+        if (!drawerState.canWrite) {
+          msgEl.className = "oad-msg is-warn";
+          msgEl.textContent = "权限不足：当前为只读账号，仅支持预览 24h 基线与 PromQL，不可创建或修改告警规则。";
+        }
+      });
+
+      mask._refreshBaseline(true);
+      mask._refreshPreview();
+    },
+    close() {
+      const mask = document.getElementById("obshub-alert-mask");
+      if (mask) mask.classList.remove("is-open");
+    },
+  };
+
+  const STEWARD_SNOOZE_KEY = "obshub_alert_steward_snooze_until";
+  const ALERT_ROUTES_RE = /^\/(alert-cur-events|alert-his-events|alert-rules|alert-mutes|alert-subscribes)(\/|$)/;
+  let stewardFetching = false;
+
+  function isStewardSnoozed() {
+    try {
+      const until = Number(localStorage.getItem(STEWARD_SNOOZE_KEY) || "0");
+      return until > Date.now();
+    } catch (_) { return false; }
+  }
+
+  function hideStewardBanner() {
+    const el = document.getElementById("obshub-steward-banner");
+    if (el) el.style.display = "none";
+  }
+
+  function checkAlertSteward(force) {
+    if (activeHref) { hideStewardBanner(); return; }
+    if (!ALERT_ROUTES_RE.test(window.location.pathname || "")) { hideStewardBanner(); return; }
+    if (!force && isStewardSnoozed()) { hideStewardBanner(); return; }
+    if (!localStorage.getItem("access_token")) return;
+    if (stewardFetching) return;
+    stewardFetching = true;
+    obshubApi("/rd/wizard/uncovered-assets").then(({ ok, data }) => {
+      stewardFetching = false;
+      if (!ok || !data || !data.uncovered_count) { hideStewardBanner(); return; }
+      const content = document.querySelector("#root > div > div.content");
+      if (!content) return;
+      ensureStyles();
+      let banner = document.getElementById("obshub-steward-banner");
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "obshub-steward-banner";
+        content.insertBefore(banner, content.firstChild);
+      }
+      const allAssets = []
+        .concat((data.uncovered_services || []).map((s) => ({ target_type: "service", target_name: s.name, env: s.env || "", label: "业务 · " + s.name })))
+        .concat((data.uncovered_hosts || []).map((h) => ({ target_type: "host", target_name: h.name, env: "", label: "主机 · " + h.name })));
+
+      const canWrite = data.can_write !== false;
+      banner.innerHTML = `
+        <div class="osb-top">
+          <div>
+            <strong>✨ 智能告警管家</strong>：检测到 <strong>${data.uncovered_count}</strong> 个已接入资产尚未配置核心告警（${(data.uncovered_services || []).length} 个业务，${(data.uncovered_hosts || []).length} 台主机），建议立即开启标准防护包避免“无告警裸奔”。
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            ${canWrite
+              ? '<button type="button" class="oad-btn oad-btn-primary" id="osbEnablePackBtn" style="height:28px;padding:0 12px;font-size:12px;">⚡ 一键开启标准防护包</button>'
+              : '<span style="font-size:11.5px;opacity:0.75;">（只读账号无权一键开通）</span>'}
+            <button type="button" class="oad-btn" id="osbSnoozeBtn" style="height:28px;padding:0 10px;font-size:12px;">7 天内不再提示</button>
+            <button type="button" class="oad-btn" id="osbCloseBtn" style="height:28px;padding:0 8px;font-size:12px;">✕</button>
+          </div>
+        </div>
+        <div class="osb-chips" id="osbChips">
+          ${allAssets.slice(0, 12).map((a, idx) =>
+            '<label class="osb-chip"><input type="checkbox" checked data-idx="' + idx + '" />' + escHtml(a.label) + "</label>"
+          ).join("")}
+        </div>
+        <div class="oad-msg" id="osbInlineMsg" style="margin-top:8px;margin-bottom:0;"></div>
+      `;
+      banner.style.display = "block";
+      document.getElementById("osbCloseBtn").onclick = hideStewardBanner;
+      document.getElementById("osbSnoozeBtn").onclick = () => {
+        try { localStorage.setItem(STEWARD_SNOOZE_KEY, String(Date.now() + 7 * 86400 * 1000)); } catch (_) {}
+        hideStewardBanner();
+      };
+      const enableBtn = document.getElementById("osbEnablePackBtn");
+      if (enableBtn) {
+        enableBtn.onclick = () => {
+          const picked = [];
+          banner.querySelectorAll('#osbChips input[type="checkbox"]:checked').forEach((chk) => {
+            const item = allAssets[Number(chk.dataset.idx)];
+            if (item) picked.push(item);
+          });
+          if (!picked.length) return;
+          const inlineMsg = document.getElementById("osbInlineMsg");
+          if (inlineMsg) { inlineMsg.className = "oad-msg"; inlineMsg.textContent = ""; }
+          enableBtn.disabled = true;
+          enableBtn.textContent = "正在开通…";
+          obshubApi("/rd/wizard/alerts/pack", { method: "POST", body: JSON.stringify({ targets: picked }) }).then(({ ok: pOk, data: pData }) => {
+            if (!pOk) {
+              enableBtn.disabled = false;
+              enableBtn.textContent = "⚡ 一键开启标准防护包";
+              if (inlineMsg) {
+                inlineMsg.className = "oad-msg is-err";
+                inlineMsg.textContent = "开通失败：" + (pData.error || "请检查夜莺服务状态");
+              }
+              return;
+            }
+            banner.innerHTML = '<div class="osb-top"><div>✅ <strong>标准防护包已生效</strong>：新建 ' + (pData.created || 0) + " 条、更新 " + (pData.updated || 0) + ' 条告警规则（幂等不重复）。</div><button type="button" class="oad-btn" id="osbDoneClose" style="height:26px;padding:0 8px;">✕</button></div>';
+            document.getElementById("osbDoneClose").onclick = hideStewardBanner;
+          });
+        };
+      }
+    }).catch(() => { stewardFetching = false; });
+  }
+
+  // Trigger smart steward check on alert routes & SPA transitions
+  const origHide = hideEmbedded;
+  hideEmbedded = function () {
+    origHide.apply(this, arguments);
+    setTimeout(() => checkAlertSteward(false), 180);
+  };
+  const origShow = showEmbedded;
+  showEmbedded = function () {
+    hideStewardBanner();
+    origShow.apply(this, arguments);
+  };
+  window.addEventListener("popstate", () => setTimeout(() => checkAlertSteward(false), 220));
+  setTimeout(() => checkAlertSteward(false), 800);
 })();

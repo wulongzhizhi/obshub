@@ -32,6 +32,7 @@ if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 import agent_setup  # noqa: E402
+import alert_wizard  # noqa: E402
 import catalog  # noqa: E402
 import collector_hub  # noqa: E402
 import cockpit_bff  # noqa: E402
@@ -39,6 +40,7 @@ import dashboard_stats  # noqa: E402
 import dataflow  # noqa: E402
 import logdata  # noqa: E402
 import mysql_db  # noqa: E402
+import onboarding  # noqa: E402
 import ops  # noqa: E402
 import runtime_mysql  # noqa: E402
 import sysinput  # noqa: E402
@@ -143,8 +145,12 @@ def init_db() -> None:
                 """
                 if hasattr(conn, "execute_native"):
                     conn.execute_native(env_ddl)
+                    conn.execute_native(onboarding.MYSQL_SCHEMA)
+                    conn.execute_native(alert_wizard.MYSQL_SCHEMA)
                 else:
                     conn.execute(env_ddl)
+                    conn.execute(onboarding.MYSQL_SCHEMA)
+                    conn.execute(alert_wizard.MYSQL_SCHEMA)
                 try:
                     conn.execute("SELECT busi_group_id FROM rdlog_stores LIMIT 1").fetchone()
                 except Exception:
@@ -161,7 +167,7 @@ def init_db() -> None:
         conn = open_db()
         try:
             conn.executescript(MINIMAL_CORE_SCHEMA)
-            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats):
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard):
                 if hasattr(mod, "SCHEMA"):
                     conn.executescript(mod.SCHEMA)
             if hasattr(dataflow, "ensure_schema"):
@@ -208,6 +214,21 @@ def _extract_error(exc: Exception) -> tuple[int, str]:
     if isinstance(status, int) and 400 <= status < 600:
         return status, str(msg)
     return 500, str(exc)
+
+
+def _extract_error_payload(exc: Exception) -> tuple[int, dict]:
+    st, msg = _extract_error(exc)
+    payload: dict = {"error": msg}
+    field = getattr(exc, "field", None)
+    code = getattr(exc, "code", None)
+    errors = getattr(exc, "errors", None)
+    if field:
+        payload["field"] = field
+    if code:
+        payload["code"] = code
+    if errors:
+        payload["errors"] = errors
+    return st, payload
 
 
 class SlimHandler(BaseHTTPRequestHandler):
@@ -283,6 +304,9 @@ class SlimHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/view/cockpit":
             self._send_static_file(STATIC_DIR / "cockpit.html", "text/html")
             return
+        if method == "GET" and path == "/view/onboarding":
+            self._send_static_file(STATIC_DIR / "onboarding.html", "text/html")
+            return
         if method == "GET" and (path.startswith("/view/") or path == "/view" or path == "/dashboard"):
             self._send_static_file(STATIC_DIR / "index.html", "text/html")
             return
@@ -338,8 +362,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                         conn.close()
                 self._send_json(200, res)
             except Exception as exc:
-                st, msg = _extract_error(exc)
-                self._send_json(st, {"error": msg})
+                st, err_payload = _extract_error_payload(exc)
+                self._send_json(st, err_payload)
             return
 
         # 2) Control-plane routes: require Nightingale JWT or Gateway HMAC headers
@@ -387,8 +411,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                 else:
                     self._send_json(res[0], res[1])
             except Exception as exc:
-                st, msg = _extract_error(exc)
-                self._send_json(st, {"error": msg})
+                st, err_payload = _extract_error_payload(exc)
+                self._send_json(st, err_payload)
             return
 
         # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)
@@ -412,6 +436,42 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if status == 200 and isinstance(payload, dict) and "script" in payload:
                                     self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
                                     return
+                        if dispatched is None and path.startswith("/rd/wizard/"):
+                            auth_hdr = self.headers.get("Authorization", "")
+                            host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
+                            dispatched = onboarding.dispatch(
+                                conn, method, path, qs, body, actor, request_host=host_hdr
+                            )
+                            if (
+                                dispatched is not None
+                                and method == "POST"
+                                and path == "/rd/wizard/onboarding"
+                                and isinstance(dispatched, tuple)
+                                and dispatched[0] == 200
+                                and isinstance(dispatched[1], dict)
+                                and body.get("default_alerts_enabled")
+                            ):
+                                try:
+                                    rec = dispatched[1].get("record") or {}
+                                    pack_res = alert_wizard.apply_standard_pack(
+                                        conn,
+                                        actor,
+                                        {
+                                            "target_type": "service",
+                                            "target_name": rec.get("service_name", ""),
+                                            "env": rec.get("env", ""),
+                                            "busi_group_id": rec.get("busi_group_id", 1),
+                                        },
+                                        auth_header=auth_hdr,
+                                    )
+                                    dispatched[1]["alert_pack"] = pack_res
+                                except Exception as pack_exc:
+                                    _, pack_msg = _extract_error(pack_exc)
+                                    dispatched[1]["alert_pack"] = {"ok": False, "error": pack_msg}
+                            if dispatched is None:
+                                dispatched = alert_wizard.dispatch(
+                                    conn, method, path, qs, body, actor, auth_header=auth_hdr
+                                )
                         if dispatched is None:
                             for module in SLIM_MODULES:
                                 result = module.dispatch(conn, method, path, qs, body, None if path in AGENT_OPEN else actor)
@@ -450,8 +510,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                 else:
                     self._send_json(200, dispatched)
             except Exception as exc:
-                st, msg = _extract_error(exc)
-                self._send_json(st, {"error": msg})
+                st, err_payload = _extract_error_payload(exc)
+                self._send_json(st, err_payload)
             return
 
         # 5) Keep clean /api/v1/* endpoints for external integrations & console.html

@@ -1,0 +1,9 @@
+schema: spec-driven
+created: 2026-12-22
+x-target-repo: /Users/shiguang/Documents/vscode_workerspace/obshub
+x-baseline-version: v0.3.18
+x-target-release: v0.4.0
+x-delivery-phases:
+  - phase-1-onboarding-and-zero-code-alerting
+  - phase-2-ai-contextual-diagnosis
+  - phase-3-graduated-self-healing

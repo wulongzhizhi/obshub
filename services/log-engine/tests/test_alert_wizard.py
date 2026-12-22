@@ -1,0 +1,239 @@
+import sqlite3
+import sys
+import types
+import unittest
+from pathlib import Path
+
+ENGINE_DIR = Path(__file__).resolve().parents[1] / "engine"
+ROOT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENGINE_DIR))
+sys.path.insert(0, str(ROOT_DIR))
+
+try:
+    import pymysql  # noqa: F401
+    import sqlglot  # noqa: F401
+except ImportError:
+    if "mysql_db" not in sys.modules:
+        _m = types.ModuleType("mysql_db")
+        _m.IntegrityError = sqlite3.IntegrityError
+        _m.OperationalError = sqlite3.OperationalError
+        sys.modules["mysql_db"] = _m
+
+import alert_wizard  # noqa: E402
+import collector_hub  # noqa: E402
+import logdata  # noqa: E402
+import onboarding  # noqa: E402
+
+
+ADMIN_ACTOR = {"id": 1, "username": "root", "role": "admin", "scope": "all", "busi_group_ids": [1]}
+READONLY_ACTOR = {"id": 2, "username": "viewer", "role": "member", "scope": "busi_group", "busi_group_ids": [1]}
+
+
+class FakeNightingale:
+    """In-memory mock for Nightingale alert-rules / datasource / targets endpoints."""
+
+    def __init__(self):
+        self.next_id = 100
+        self.rules: dict[int, dict] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def request(self, method: str, path: str, *, auth_header: str = "", payload=None, timeout: float = 5.0):
+        self.calls.append((method, path))
+        if method == "POST" and path == "/api/n9e/datasource/list":
+            return 200, {"dat": [{"id": 7, "name": "victoriametrics", "plugin_type": "prometheus"}], "err": ""}
+        if method == "GET" and path.startswith("/api/n9e/busi-group/") and path.endswith("/alert-rules"):
+            return 200, {"dat": list(self.rules.values()), "err": ""}
+        if method == "POST" and path.startswith("/api/n9e/busi-group/") and path.endswith("/alert-rules"):
+            resp_dat = {}
+            for r in payload or []:
+                rid = self.next_id
+                self.next_id += 1
+                stored = {**r, "id": rid}
+                self.rules[rid] = stored
+                resp_dat[r["name"]] = ""
+            return 200, {"dat": resp_dat, "err": ""}
+        if method == "PUT" and "/alert-rule/" in path:
+            rid = int(path.rsplit("/", 1)[-1])
+            if rid not in self.rules:
+                return 404, {"err": "not found"}
+            self.rules[rid] = {**payload, "id": rid}
+            return 200, {"dat": self.rules[rid], "err": ""}
+        if method == "GET" and path.startswith("/api/n9e/targets"):
+            return 200, {"dat": {"list": [{"ident": "prod-node-02", "host_ip": "10.0.0.22"}]}, "err": ""}
+        return 200, {"dat": [], "err": ""}
+
+
+class TestZeroCodeAlertWizard(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS users(
+              id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, passhash TEXT NOT NULL DEFAULT '',
+              role TEXT NOT NULL DEFAULT 'admin', scope TEXT NOT NULL DEFAULT 'all',
+              department TEXT NOT NULL DEFAULT '', post TEXT NOT NULL DEFAULT '',
+              enabled INTEGER NOT NULL DEFAULT 1, nickname TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO users(id, username, role, scope) VALUES (1, 'root', 'admin', 'all');
+            """
+            + logdata.SCHEMA
+            + collector_hub.SCHEMA
+            + onboarding.SCHEMA
+            + alert_wizard.SCHEMA
+        )
+        self.n9e = FakeNightingale()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_compile_all_five_alert_intents(self):
+        c1 = alert_wizard.compile_alert_intent(
+            {"intent": "trace_error_rate", "target_name": "order-service", "span_name": "POST /api/orders/checkout", "threshold": 5}
+        )
+        self.assertIn('service_name="order-service"', c1["prom_ql"])
+        self.assertIn('span_name="POST /api/orders/checkout"', c1["prom_ql"])
+        self.assertIn('status_code="STATUS_CODE_ERROR"', c1["prom_ql"])
+        self.assertTrue(c1["prom_ql"].endswith("> 5"))
+
+        c2 = alert_wizard.compile_alert_intent(
+            {"intent": "trace_p95_latency", "target_name": "order-service", "threshold": 350}
+        )
+        self.assertIn("traces_span_metrics_duration_milliseconds_bucket", c2["prom_ql"])
+        self.assertIn("histogram_quantile(0.95", c2["prom_ql"])
+        self.assertTrue(c2["prom_ql"].endswith("> 350"))
+
+        c3 = alert_wizard.compile_alert_intent(
+            {"intent": "log_error_burst", "target_name": "order-service", "keyword": "DB lock wait timeout", "threshold": 15}
+        )
+        self.assertIn("obshub_log_error_events_total", c3["prom_ql"])
+        self.assertIn("DB lock wait timeout", c3["n9e_rule"]["note"])
+
+        c4 = alert_wizard.compile_alert_intent(
+            {"intent": "host_resource_high", "target_name": "app-node-01", "metric_kind": "disk", "threshold": 88}
+        )
+        self.assertIn('disk_used_percent{ident="app-node-01"', c4["prom_ql"])
+        self.assertTrue(c4["prom_ql"].endswith("> 88"))
+
+        c5 = alert_wizard.compile_alert_intent(
+            {"intent": "ssl_expiry_soon", "target_name": "api.example.com", "threshold": 14}
+        )
+        self.assertEqual(c5["prom_ql"], 'obshub_ssl_cert_days_left{domain="api.example.com"} < 14')
+
+        # Ensure Nightingale rule names never contain forbidden characters (< > [ ] / *)
+        for compiled in (c1, c2, c3, c4, c5):
+            for bad_ch in ("<", ">", "[", "]", "/", "*"):
+                self.assertNotIn(bad_ch, compiled["name"])
+
+    def test_baseline_with_real_24h_history_and_honest_degradation(self):
+        # 1. Real 24h history where P95 ~= 140ms -> recommended 350ms
+        vals = [[1700000000 + i * 900, str(100 + (i % 10) * 4.5)] for i in range(40)]
+        bl = alert_wizard.compute_alert_baseline(
+            {"intent": "trace_p95_latency", "target_name": "order-service"},
+            vm_query_range_fn=lambda q, d, s: [{"metric": {}, "values": vals}],
+        )
+        self.assertTrue(bl["has_history"])
+        self.assertFalse(bl["query_error"])
+        self.assertAlmostEqual(bl["p95"], 140.5, delta=1.5)
+        self.assertGreaterEqual(bl["recommended_threshold"], 340)
+        self.assertTrue(len(bl["points"]) > 0)
+
+        # 2. No historical data -> honest degradation, empty points, default threshold
+        bl_empty = alert_wizard.compute_alert_baseline(
+            {"intent": "trace_p95_latency", "target_name": "brand-new-svc"},
+            vm_query_range_fn=lambda q, d, s: [],
+        )
+        self.assertFalse(bl_empty["has_history"])
+        self.assertFalse(bl_empty["query_error"])
+        self.assertEqual(bl_empty["points"], [])
+        self.assertEqual(bl_empty["recommended_threshold"], 500.0)
+        self.assertIn("暂无 24h 历史数据", bl_empty["message"])
+
+        # 3. VM timeout / exception -> honest degradation, never crashes
+        def _boom(q, d, s):
+            raise TimeoutError("vm timeout")
+
+        bl_err = alert_wizard.compute_alert_baseline(
+            {"intent": "trace_p95_latency", "target_name": "brand-new-svc"},
+            vm_query_range_fn=_boom,
+        )
+        self.assertFalse(bl_err["has_history"])
+        self.assertTrue(bl_err["query_error"])
+        self.assertEqual(bl_err["points"], [])
+        self.assertEqual(bl_err["recommended_threshold"], 500.0)
+
+    def test_idempotent_save_uncovered_assets_and_standard_pack(self):
+        # Register payment-service via log store + trace & one host via collector_nodes
+        logdata.create_store(self.db, {"name": "payment-service-prod"}, ADMIN_ACTOR)
+        collector_hub.record_heartbeat(self.db, {"host": "app-node-01", "ip": "10.0.0.11"})
+
+        insp1 = alert_wizard.inspect_uncovered_assets(
+            self.db,
+            ADMIN_ACTOR,
+            vm_query_fn=lambda q: [{"metric": {"service_name": "payment-service"}, "value": [1, "10"]}],
+            n9e_req_fn=self.n9e.request,
+        )
+        svc_names = [s["name"] for s in insp1["uncovered_services"]]
+        host_names = [h["name"] for h in insp1["uncovered_hosts"]]
+        self.assertIn("payment-service", svc_names)
+        self.assertIn("app-node-01", host_names)
+        self.assertIn("prod-node-02", host_names)
+
+        # Apply standard protection pack for payment-service -> creates 3 rules
+        pack1 = alert_wizard.apply_standard_pack(
+            self.db,
+            ADMIN_ACTOR,
+            {"target_type": "service", "target_name": "payment-service", "env": "prod"},
+            n9e_req_fn=self.n9e.request,
+            vm_query_range_fn=lambda q, d, s: [],
+        )
+        self.assertEqual(pack1["created"], 3)
+        self.assertEqual(pack1["updated"], 0)
+        self.assertEqual(len(self.n9e.rules), 3)
+
+        # Clicking again MUST be idempotent (0 created, 3 updated, still 3 rules in N9E!)
+        pack2 = alert_wizard.apply_standard_pack(
+            self.db,
+            ADMIN_ACTOR,
+            {"target_type": "service", "target_name": "payment-service", "env": "prod"},
+            n9e_req_fn=self.n9e.request,
+            vm_query_range_fn=lambda q, d, s: [],
+        )
+        self.assertEqual(pack2["created"], 0)
+        self.assertEqual(pack2["updated"], 3)
+        self.assertEqual(len(self.n9e.rules), 3)
+
+        # Re-inspect uncovered assets -> payment-service is now covered!
+        insp2 = alert_wizard.inspect_uncovered_assets(
+            self.db,
+            ADMIN_ACTOR,
+            vm_query_fn=lambda q: [{"metric": {"service_name": "payment-service"}, "value": [1, "10"]}],
+            n9e_req_fn=self.n9e.request,
+        )
+        self.assertNotIn("payment-service", [s["name"] for s in insp2["uncovered_services"]])
+
+    def test_readonly_user_rejected_and_mysql_ddl_compatible(self):
+        with self.assertRaises(logdata.Problem) as ctx:
+            alert_wizard.save_wizard_alert(
+                self.db,
+                READONLY_ACTOR,
+                {"intent": "trace_error_rate", "target_name": "order-service", "threshold": 5},
+                n9e_req_fn=self.n9e.request,
+            )
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(len(self.n9e.rules), 0)
+
+        with self.assertRaises(logdata.Problem) as ctx2:
+            alert_wizard.apply_standard_pack(
+                self.db,
+                READONLY_ACTOR,
+                {"target_type": "service", "target_name": "order-service"},
+                n9e_req_fn=self.n9e.request,
+            )
+        self.assertEqual(ctx2.exception.status, 403)
+        self.assertIn("CREATE TABLE IF NOT EXISTS rd_wizard_alert_bindings", alert_wizard.MYSQL_SCHEMA)
+        self.assertNotIn("TEXT NOT NULL DEFAULT", alert_wizard.MYSQL_SCHEMA)
+
+
+if __name__ == "__main__":
+    unittest.main()

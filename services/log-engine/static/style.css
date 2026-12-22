@@ -864,7 +864,9 @@ mark {
 .log-facets code {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--rd-text, #dae4ee);
   font-size: 12px;
 }

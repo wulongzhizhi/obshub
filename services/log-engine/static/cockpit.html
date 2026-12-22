@@ -367,6 +367,7 @@
         <option value="30000">每 30s 刷新</option>
         <option value="0">暂停刷新</option>
       </select>
+      <button class="btn" id="btnQuickAlert" title="根据当前驾驶舱上下文一键创建零代码告警">⚡ 一键配告警</button>
       <button class="btn" id="btnRefresh">立即刷新</button>
       <button class="btn" id="btnFull">全屏投屏</button>
     </div>
@@ -2527,6 +2528,16 @@
       document.getElementById("refreshSel").addEventListener("change", (e) => {
         state.refreshMs = Number(e.target.value || 0);
         resetTimer();
+      });
+      document.getElementById("btnQuickAlert").addEventListener("click", () => {
+        const isInfra = state.tab === "infra";
+        const hostVal = state.selectedHost && state.selectedHost !== "all" ? state.selectedHost : "*";
+        const payload = isInfra
+          ? { intent: "host_resource_high", target_type: "host", target_name: hostVal, metric_kind: "cpu", env: state.env === "all" ? "" : state.env, source: "cockpit-infra" }
+          : { intent: "trace_p95_latency", target_type: "service", target_name: "", env: state.env === "all" ? "" : state.env, source: "cockpit" };
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
+        }
       });
       document.getElementById("btnRefresh").addEventListener("click", () => loadData(true, true));
       document.getElementById("btnFull").addEventListener("click", () => {

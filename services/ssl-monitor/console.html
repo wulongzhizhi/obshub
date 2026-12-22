@@ -332,7 +332,13 @@
     font-size: 12.5px;
   }
   .detail-k { color: var(--muted); font-weight: 500; }
-  .detail-v { word-break: break-all; }
+  .detail-v { min-width: 0; overflow-wrap: anywhere; }
+  .detail-v code { word-break: break-all; white-space: normal; }
+  .san-wrap { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+  .san-wrap code { white-space: nowrap; word-break: normal; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .ops { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; white-space: nowrap; }
+  .ops .btn-sm { white-space: nowrap; flex-shrink: 0; }
+  td:last-child { white-space: nowrap; width: 1%; }
   .toast {
     position: fixed;
     bottom: 18px;
@@ -376,6 +382,9 @@
           <polyline points="12 7 12 12 15 14"></polyline>
         </svg>
         <span id="autoCheckText">自动检查</span>
+      </button>
+      <button id="sslAlertWizardBtn" onclick="openSslAlertWizard('')" title="一键配置 SSL 证书临期告警">
+        <span>⚡ 一键配告警</span>
       </button>
       <button class="primary" onclick="openAddModal()">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -713,7 +722,9 @@ function openDetail(id) {
   const c = allItems.find(x => x.id === id);
   if (!c) return;
   document.getElementById("detailTitle").textContent = `证书详情 · ${c.name}`;
-  const sans = (c.san_list || []).map(x => `<code>${esc(x)}</code>`).join(" ") || "-";
+  const sans = (c.san_list || []).length
+    ? `<div class="san-wrap">${(c.san_list || []).map(x => `<code>${esc(x)}</code>`).join("")}</div>`
+    : "-";
   const errHtml = c.last_probe_status === "error"
     ? `<span class="tag tag-err">异常</span> ${esc(c.last_probe_error)}`
     : `<span class="tag tag-ok">正常</span>`;
@@ -735,8 +746,23 @@ function openDetail(id) {
       <div class="detail-k">探测状态</div><div class="detail-v">${errHtml}</div>
       <div class="detail-k">最后检测</div><div class="detail-v">${esc(fmtLocal(c.last_checked_at))}</div>
       <div class="detail-k">负责人 / 备注</div><div class="detail-v">${esc(c.owner || "-")} ${c.note ? "· " + esc(c.note) : ""}</div>
+    </div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+      <button class="primary" type="button" onclick="openSslAlertWizard('${esc(c.domain)}')">⚡ 为此域名一键配临期告警</button>
     </div>`;
   document.getElementById("detailModal").classList.add("open");
+}
+
+function openSslAlertWizard(domain) {
+  const payload = {
+    intent: "ssl_expiry_soon",
+    target_type: "domain",
+    target_name: domain || "*",
+    source: "ssl-console",
+  };
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
+  }
 }
 
 function setMode(mode) {

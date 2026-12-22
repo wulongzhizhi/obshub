@@ -1,0 +1,856 @@
+"""ObsHub Guided Service Onboarding Orchestrator (v0.4.0 · Phase 1B).
+
+Provides a zero-barrier 3-step onboarding workflow:
+  1. Strict log path normalization & sensitive path blacklist guard.
+  2. Built-in 5 log parsing presets (SpringBoot / Nginx / Python / Go / Plain).
+  3. Atomic idempotent store provisioning + ES index pattern sync +
+     online-node 15s Vector hot dispatch OR new-node one-liner + OTel snippets.
+  4. Real end-to-end first-log & first-trace arrival verification (zero fake success).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+import re
+import secrets
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+import collector_hub
+import logdata
+
+try:
+    import cockpit_bff
+except ImportError:
+    cockpit_bff = None  # type: ignore
+
+try:
+    from n9e_bridge.datasource_sync import NightingaleSyncClient
+except ImportError:
+    NightingaleSyncClient = None  # type: ignore
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rd_onboarding_records(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ service_name TEXT NOT NULL,
+ env TEXT NOT NULL DEFAULT 'test',
+ busi_group_id INTEGER NOT NULL DEFAULT 0,
+ store_id INTEGER NOT NULL DEFAULT 0,
+ store_name TEXT NOT NULL DEFAULT '',
+ node_mode TEXT NOT NULL DEFAULT 'online',
+ hosts_json TEXT NOT NULL DEFAULT '[]',
+ log_paths_json TEXT NOT NULL DEFAULT '[]',
+ log_preset TEXT NOT NULL DEFAULT 'springboot',
+ trace_enabled INTEGER NOT NULL DEFAULT 0,
+ trace_lang TEXT NOT NULL DEFAULT '',
+ default_alerts_enabled INTEGER NOT NULL DEFAULT 0,
+ vector_task_ids_json TEXT NOT NULL DEFAULT '[]',
+ created_by TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'waiting',
+ first_log_seen_at INTEGER NOT NULL DEFAULT 0,
+ first_trace_seen_at INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(service_name, env)
+);
+"""
+
+MYSQL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rd_onboarding_records (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  service_name VARCHAR(64) NOT NULL,
+  env VARCHAR(32) NOT NULL DEFAULT 'test',
+  busi_group_id BIGINT NOT NULL DEFAULT 0,
+  store_id BIGINT NOT NULL DEFAULT 0,
+  store_name VARCHAR(96) NOT NULL DEFAULT '',
+  node_mode VARCHAR(16) NOT NULL DEFAULT 'online',
+  hosts_json TEXT NOT NULL,
+  log_paths_json TEXT NOT NULL,
+  log_preset VARCHAR(32) NOT NULL DEFAULT 'springboot',
+  trace_enabled TINYINT NOT NULL DEFAULT 0,
+  trace_lang VARCHAR(24) NOT NULL DEFAULT '',
+  default_alerts_enabled TINYINT NOT NULL DEFAULT 0,
+  vector_task_ids_json TEXT NOT NULL,
+  created_by VARCHAR(64) NOT NULL DEFAULT '',
+  status VARCHAR(24) NOT NULL DEFAULT 'waiting',
+  first_log_seen_at BIGINT NOT NULL DEFAULT 0,
+  first_trace_seen_at BIGINT NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_onb_svc_env (service_name, env)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+SERVICE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
+ENV_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+FORBIDDEN_CHARS_RE = re.compile(r"[\x00-\x1f\x7f;|`$<>]")
+
+SENSITIVE_PREFIXES = (
+    "/etc/shadow",
+    "/etc/passwd",
+    "/etc/gshadow",
+    "/etc/sudoers",
+    "/etc/ssh",
+    "/etc/ssl/private",
+    "/etc/kubernetes",
+    "/root/.ssh",
+    "/root/.aws",
+    "/root/.kube",
+    "/root/.gnupg",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/var/run/docker.sock",
+    "/run/docker.sock",
+    "/var/run/secrets",
+)
+
+SENSITIVE_MARKERS = (
+    "/.ssh",
+    "/.aws",
+    "/.kube",
+    "/.gnupg",
+    "/id_rsa",
+    "/id_ed25519",
+    "/docker.sock",
+)
+
+LOG_PRESETS: dict[str, dict] = {
+    "springboot": {
+        "id": "springboot",
+        "name": "SpringBoot / Java",
+        "description": "自动合并 Java Exception 多行堆栈，识别 ISO/斜杠/冒号毫秒时间戳与 OTel TraceID",
+        "default_glob": "/data/app/{service}/logs/*.log",
+        "extra_excludes": ["**/gc*.log", "**/*.hprof"],
+        "multiline": "Java 堆栈自动合并",
+    },
+    "nginx-access": {
+        "id": "nginx-access",
+        "name": "Nginx 访问与错误日志",
+        "description": "采集 Nginx access.log / error.log，支持状态码、上游超时与慢请求检索",
+        "default_glob": "/var/log/nginx/*.log",
+        "extra_excludes": ["**/*.gz"],
+        "multiline": "单行访问日志 + 错误多行",
+    },
+    "python-traceback": {
+        "id": "python-traceback",
+        "name": "Python / FastAPI / Uvicorn",
+        "description": "自动合并 Python Traceback 多行异常堆栈，支持 Uvicorn / Gunicorn 级别识别",
+        "default_glob": "/data/app/{service}/logs/*.log",
+        "extra_excludes": ["**/__pycache__/**"],
+        "multiline": "Python Traceback 自动合并",
+    },
+    "go-zap-json": {
+        "id": "go-zap-json",
+        "name": "Go Zap / Logrus JSON",
+        "description": "解析结构化 JSON 日志时间戳、级别与 trace_id 字段",
+        "default_glob": "/data/app/{service}/logs/*.log",
+        "extra_excludes": [],
+        "multiline": "JSON 结构化单行",
+    },
+    "plain-multiline": {
+        "id": "plain-multiline",
+        "name": "通用纯文本 / 多行日志",
+        "description": "兼容大多数以日期/时间开头的业务文本日志，默认过滤空行与压缩归档",
+        "default_glob": "/var/log/{service}/*.log",
+        "extra_excludes": [],
+        "multiline": "日期开头自动合并",
+    },
+}
+
+TRACE_LANGUAGES: dict[str, dict] = {
+    "java": {"id": "java", "name": "Java (SpringBoot / JVM 零侵入 Agent)"},
+    "python": {"id": "python", "name": "Python (FastAPI / Flask / Django)"},
+    "go": {"id": "go", "name": "Go (OTel SDK)"},
+    "nodejs": {"id": "nodejs", "name": "Node.js (Express / NestJS)"},
+    "docker-compose": {"id": "docker-compose", "name": "Docker Compose 环境变量模板"},
+}
+
+
+class ValidationProblem(logdata.Problem):
+    """Structured 400 validation error carrying field & error details."""
+
+    def __init__(self, message: str, *, field: str = "", code: str = "VALIDATION_ERROR", errors: list[dict] | None = None):
+        super().__init__(400, message)
+        self.message = message
+        self.field = field
+        self.code = code
+        self.errors = errors or ([{"field": field, "code": code, "message": message}] if field else [])
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _normalize_service_name(raw) -> str:
+    s = str(raw or "").strip().lower()
+    if not s or not SERVICE_NAME_RE.fullmatch(s):
+        raise ValidationProblem(
+            "业务名称须为 2~63 位小写字母、数字、连字符(-)或下划线(_)，且以字母或数字开头",
+            field="service_name",
+            code="INVALID_SERVICE_NAME",
+        )
+    return s
+
+
+def _normalize_env(raw, default_env: str = "test") -> str:
+    s = str(raw or default_env).strip().lower()
+    if not s or s == "all" or not ENV_CODE_RE.fullmatch(s):
+        raise ValidationProblem(
+            "运行环境编码须为 1~32 位小写字母、数字、下划线或连字符，且不能为 all",
+            field="env",
+            code="INVALID_ENV",
+        )
+    return s
+
+
+def validate_log_paths(raw_paths) -> list[str]:
+    """Validate and normalize log collection paths, blocking traversal and sensitive system paths."""
+    if raw_paths is None:
+        items: list[str] = []
+    elif isinstance(raw_paths, str):
+        items = [line.strip() for line in re.split(r"[\r\n,]+", raw_paths) if line.strip()]
+    elif isinstance(raw_paths, list):
+        items = [str(x).strip() for x in raw_paths if str(x).strip()]
+    else:
+        raise ValidationProblem("日志目录必须为字符串数组或换行分隔路径", field="log_paths", code="INVALID_LOG_PATH")
+
+    if not items:
+        raise ValidationProblem("请至少填写一条日志采集路径（例如 /data/app/order/logs/*.log）", field="log_paths", code="EMPTY_LOG_PATHS")
+    if len(items) > 32:
+        raise ValidationProblem("单次向导最多配置 32 条日志路径", field="log_paths", code="TOO_MANY_LOG_PATHS")
+
+    cleaned: list[str] = []
+    errors: list[dict] = []
+    for raw in items:
+        if len(raw) > 512:
+            errors.append({"field": "log_paths", "value": raw[:64], "code": "PATH_TOO_LONG", "message": "日志路径长度不能超过 512 字符"})
+            continue
+        if FORBIDDEN_CHARS_RE.search(raw):
+            errors.append({"field": "log_paths", "value": raw, "code": "INVALID_CHARS", "message": f"路径包含非法控制字符或 Shell 特殊符号: {raw}"})
+            continue
+        if not raw.startswith("/"):
+            errors.append({"field": "log_paths", "value": raw, "code": "RELATIVE_PATH_FORBIDDEN", "message": f"仅允许绝对路径（须以 / 开头），拒绝相对路径: {raw}"})
+            continue
+        raw_parts = raw.split("/")
+        if ".." in raw_parts:
+            errors.append({"field": "log_paths", "value": raw, "code": "PATH_TRAVERSAL_FORBIDDEN", "message": f"禁止包含父级目录跳转 '..'（路径穿越防护）: {raw}"})
+            continue
+
+        norm = posixpath.normpath(raw)
+        if raw.endswith("/") and not norm.endswith("/"):
+            # Directory path -> auto-append *.log glob
+            norm = norm + "/*.log"
+
+        if norm in ("/", "/*", "/**", "/*.log"):
+            errors.append({"field": "log_paths", "value": raw, "code": "ROOT_PATH_FORBIDDEN", "message": f"禁止直接采集根目录: {raw}"})
+            continue
+
+        low = norm.lower()
+        blocked_reason = ""
+        for prefix in SENSITIVE_PREFIXES:
+            if low == prefix or low.startswith(prefix + "/"):
+                blocked_reason = f"路径命中系统敏感目录黑名单 ({prefix}): {raw}"
+                break
+        if not blocked_reason:
+            for marker in SENSITIVE_MARKERS:
+                if marker in low:
+                    blocked_reason = f"路径命中敏感凭据/套接字黑名单 ({marker}): {raw}"
+                    break
+        if blocked_reason:
+            errors.append({"field": "log_paths", "value": raw, "code": "SENSITIVE_PATH_FORBIDDEN", "message": blocked_reason})
+            continue
+
+        if norm not in cleaned:
+            cleaned.append(norm)
+
+    if errors:
+        raise ValidationProblem(errors[0]["message"], field="log_paths", code=errors[0]["code"], errors=errors)
+    return cleaned
+
+
+def _public_base_url(request_host: str = "") -> str:
+    explicit = os.environ.get("OBSHUB_PUBLIC_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    host = (request_host or "").strip()
+    if host:
+        if host.startswith(("http://", "https://")):
+            return host.rstrip("/")
+        return f"http://{host}"
+    return "http://<OBSHUB_HOST>:18090"
+
+
+def _public_otlp_endpoints(request_host: str = "") -> tuple[str, str]:
+    base = _public_base_url(request_host)
+    parsed = urllib.parse.urlsplit(base)
+    host_only = parsed.hostname or "<OBSHUB_HOST>"
+    grpc_ep = os.environ.get("OBSHUB_OTLP_GRPC_PUBLIC", "").strip() or f"http://{host_only}:4317"
+    http_ep = os.environ.get("OBSHUB_OTLP_HTTP_PUBLIC", "").strip() or f"http://{host_only}:4318"
+    return grpc_ep, http_ep
+
+
+def render_otel_snippet(service_name: str, env: str, lang: str, request_host: str = "") -> dict:
+    """Generate copy-paste OTel instrumentation snippet for the chosen language."""
+    grpc_ep, http_ep = _public_otlp_endpoints(request_host)
+    lang_key = (lang or "java").strip().lower()
+    if lang_key not in TRACE_LANGUAGES:
+        lang_key = "java"
+
+    if lang_key == "java":
+        cmd = (
+            f"java -javaagent:/opt/obshub/opentelemetry-javaagent.jar \\\n"
+            f"  -Dotel.service.name={service_name} \\\n"
+            f"  -Dotel.resource.attributes=deployment.environment={env} \\\n"
+            f"  -Dotel.exporter.otlp.endpoint={grpc_ep} \\\n"
+            f"  -Dotel.exporter.otlp.protocol=grpc \\\n"
+            f"  -Dotel.metrics.exporter=none \\\n"
+            f"  -Dotel.logs.exporter=none \\\n"
+            f"  -jar your-app.jar"
+        )
+        note = "下载官方 opentelemetry-javaagent.jar 后直接追加到 JVM 启动参数，零代码改造即可上报链路并自动生成 RED 指标。"
+    elif lang_key == "python":
+        cmd = (
+            f"pip install opentelemetry-distro opentelemetry-exporter-otlp\n"
+            f"opentelemetry-bootstrap -a install\n\n"
+            f"OTEL_SERVICE_NAME={service_name} \\\n"
+            f"OTEL_RESOURCE_ATTRIBUTES=deployment.environment={env} \\\n"
+            f"OTEL_EXPORTER_OTLP_ENDPOINT={http_ep} \\\n"
+            f"OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \\\n"
+            f"OTEL_METRICS_EXPORTER=none \\\n"
+            f"opentelemetry-instrument python app.py"
+        )
+        note = "使用 opentelemetry-instrument 自动注入 FastAPI / Flask / Django / Requests / PyMySQL 链路。"
+    elif lang_key == "go":
+        cmd = (
+            f"export OTEL_SERVICE_NAME={service_name}\n"
+            f"export OTEL_RESOURCE_ATTRIBUTES=deployment.environment={env}\n"
+            f"export OTEL_EXPORTER_OTLP_ENDPOINT={grpc_ep}\n"
+            f"export OTEL_EXPORTER_OTLP_PROTOCOL=grpc\n"
+            f"# 在 Go 启动入口使用 otlptracegrpc.New(ctx) 初始化 TracerProvider"
+        )
+        note = "Go 应用通过标准 OTel 环境变量自动对接 ObsHub OTLP gRPC 入口，自动生成调用链与 RED 黄金指标。"
+    elif lang_key == "nodejs":
+        cmd = (
+            f"npm install @opentelemetry/auto-instrumentations-node @opentelemetry/exporter-trace-otlp-http\n\n"
+            f"OTEL_SERVICE_NAME={service_name} \\\n"
+            f"OTEL_RESOURCE_ATTRIBUTES=deployment.environment={env} \\\n"
+            f"OTEL_EXPORTER_OTLP_ENDPOINT={http_ep} \\\n"
+            f"NODE_OPTIONS=\"--require @opentelemetry/auto-instrumentations-node/register\" \\\n"
+            f"node server.js"
+        )
+        note = "通过 NODE_OPTIONS 零侵入挂载 Node.js 自动埋点。"
+    else:
+        cmd = (
+            f"environment:\n"
+            f"  OTEL_SERVICE_NAME: \"{service_name}\"\n"
+            f"  OTEL_RESOURCE_ATTRIBUTES: \"deployment.environment={env}\"\n"
+            f"  OTEL_EXPORTER_OTLP_ENDPOINT: \"{grpc_ep}\"\n"
+            f"  OTEL_EXPORTER_OTLP_PROTOCOL: \"grpc\"\n"
+            f"  OTEL_METRICS_EXPORTER: \"none\""
+        )
+        note = "将以上环境变量粘贴到 docker-compose.yaml 对应业务服务的 environment 字段即可。"
+
+    return {
+        "lang": lang_key,
+        "title": TRACE_LANGUAGES[lang_key]["name"],
+        "otlp_grpc": grpc_ep,
+        "otlp_http": http_ep,
+        "command": cmd,
+        "note": note,
+    }
+
+
+def render_new_node_command(
+    *,
+    service_name: str,
+    env: str,
+    log_paths: list[str],
+    collector_token: str,
+    request_host: str = "",
+) -> dict:
+    """Render a one-line copy-paste bootstrap command for a brand new server."""
+    base = _public_base_url(request_host)
+    first_path = log_paths[0] if log_paths else f"/data/app/{service_name}/logs/*.log"
+    cmd = (
+        f"curl -fsSL '{base}/rd/collectors/agent-sync.py' -o /usr/local/bin/obshub-collector-sync.py && \\\n"
+        f"OBSHUB_SERVER='{base}' \\\n"
+        f"OBSHUB_COLLECTOR_TOKEN='{collector_token}' \\\n"
+        f"OBSHUB_HOST=\"$(hostname)\" \\\n"
+        f"OBSHUB_HOST_GROUP='{env}' \\\n"
+        f"python3 /usr/local/bin/obshub-collector-sync.py --once"
+    )
+    note = (
+        f"在新服务器执行后，节点将自动注册至 ObsHub 并每 15 秒同步 Vector 采集配置"
+        f"（目标路径：{first_path}）；如需常驻运行可去掉 --once 或配置 systemd。"
+    )
+    return {
+        "command": cmd,
+        "token": collector_token,
+        "server_url": base,
+        "note": note,
+    }
+
+
+def _find_or_create_store(db, actor, *, store_name: str, busi_group_id: int, service_name: str, env: str, log_preset: str) -> dict:
+    row = db.execute("SELECT id, name, busi_group_id FROM rdlog_stores WHERE name=?", (store_name,)).fetchone()
+    n9e_sync = {"ok": True, "detail": "skipped"}
+    if row is not None:
+        sid = int(row["id"])
+        created = False
+        key_row = db.execute("SELECT api_key FROM collector_store_keys WHERE store_id=?", (sid,)).fetchone()
+        api_key = key_row["api_key"] if key_row else ""
+        if not api_key:
+            # Rotate key only when no managed collector key exists yet
+            rotated = logdata.rotate_key(db, sid, actor) if hasattr(logdata, "rotate_key") else {}
+            api_key = rotated.get("api_key", "")
+            if api_key:
+                collector_hub.bind_store_key(db, actor, sid, api_key)
+    else:
+        created = True
+        res = logdata.create_store(
+            db,
+            {
+                "name": store_name,
+                "busi_group_id": busi_group_id,
+                "description": f"快速接入向导自动创建 · service={service_name}, env={env}, preset={log_preset}",
+            },
+            actor,
+        )
+        sid = int(res["id"])
+        api_key = res.get("api_key") or ""
+        if api_key:
+            collector_hub.bind_store_key(db, actor, sid, api_key)
+        if NightingaleSyncClient is not None:
+            sync_res = NightingaleSyncClient().sync_index_pattern(
+                store_name=store_name,
+                index_pattern=f"yxl-{store_name}-*",
+                busi_group_id=busi_group_id,
+            )
+            n9e_sync = {"ok": sync_res.ok, "detail": sync_res.detail}
+    return {
+        "store_id": sid,
+        "store_name": store_name,
+        "created": created,
+        "key_bound": bool(api_key),
+        "n9e_sync": n9e_sync,
+    }
+
+
+def _upsert_vector_task_for_host(
+    db,
+    actor,
+    *,
+    service_name: str,
+    env: str,
+    host: str,
+    store_id: int,
+    log_paths: list[str],
+    log_preset: str,
+) -> dict:
+    task_name = f"onb-{service_name}-{env}-{host}"[:96]
+    preset = LOG_PRESETS.get(log_preset, LOG_PRESETS["plain-multiline"])
+    excludes = list(dict.fromkeys(list(collector_hub.DEFAULT_VECTOR_EXCLUDES) + list(preset.get("extra_excludes") or [])))
+    prev = db.execute("SELECT id FROM collector_vector_tasks WHERE name=?", (task_name,)).fetchone()
+    payload = {
+        "name": task_name,
+        "host": host,
+        "store_id": store_id,
+        "source_kind": "file",
+        "include": log_paths,
+        "exclude": excludes,
+        "enabled": True,
+    }
+    if prev is not None:
+        payload["id"] = int(prev["id"])
+    return collector_hub.save_vector_task(db, actor, payload)
+
+
+def _format_record(row) -> dict:
+    d = dict(row)
+    for src, dst in (("hosts_json", "hosts"), ("log_paths_json", "log_paths"), ("vector_task_ids_json", "vector_task_ids")):
+        try:
+            d[dst] = json.loads(d.pop(src) or "[]")
+        except Exception:
+            d[dst] = []
+    d["trace_enabled"] = bool(d.get("trace_enabled"))
+    d["default_alerts_enabled"] = bool(d.get("default_alerts_enabled"))
+    return d
+
+
+def list_records(db, actor) -> list[dict]:
+    rows = db.execute("SELECT * FROM rd_onboarding_records ORDER BY updated_at DESC, id DESC LIMIT 100").fetchall()
+    return [_format_record(r) for r in rows]
+
+
+def get_meta(db, actor, request_host: str = "") -> dict:
+    envs_info = logdata.list_envs(db, actor, include_discovered=False)
+    nodes = collector_hub.list_nodes(db)
+    records = list_records(db, actor)
+    grpc_ep, http_ep = _public_otlp_endpoints(request_host)
+    return {
+        "envs": envs_info.get("items") or [],
+        "default_env": envs_info.get("default_env") or "test",
+        "nodes": nodes,
+        "presets": list(LOG_PRESETS.values()),
+        "trace_languages": list(TRACE_LANGUAGES.values()),
+        "otlp_endpoints": {"grpc": grpc_ep, "http": http_ep},
+        "records": records,
+        "can_write": bool(actor and actor.get("role") == "admin"),
+    }
+
+
+def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
+    logdata.require_admin(actor)
+    envs_info = logdata.list_envs(db, actor, include_discovered=False)
+    default_env = envs_info.get("default_env") or "test"
+
+    service_name = _normalize_service_name(body.get("service_name"))
+    env = _normalize_env(body.get("env"), default_env=default_env)
+    log_preset = str(body.get("log_preset") or "springboot").strip().lower()
+    if log_preset not in LOG_PRESETS:
+        raise ValidationProblem(
+            f"不支持的日志解析模板: {log_preset}",
+            field="log_preset",
+            code="INVALID_LOG_PRESET",
+        )
+
+    log_paths = validate_log_paths(body.get("log_paths"))
+
+    node_mode = str(body.get("node_mode") or "online").strip().lower()
+    if node_mode not in ("online", "new"):
+        raise ValidationProblem("node_mode 仅支持 online 或 new", field="node_mode", code="INVALID_NODE_MODE")
+
+    raw_hosts = body.get("hosts")
+    if isinstance(raw_hosts, str):
+        hosts = [h.strip() for h in re.split(r"[\r\n,]+", raw_hosts) if h.strip()]
+    elif isinstance(raw_hosts, list):
+        hosts = [str(h).strip() for h in raw_hosts if str(h).strip()]
+    else:
+        hosts = []
+
+    if node_mode == "online":
+        if not hosts:
+            raise ValidationProblem("在线节点模式下请至少选择一个采集节点", field="hosts", code="EMPTY_HOSTS")
+        for h in hosts:
+            collector_hub._clean_host(h, allow_wildcard=True)
+
+    trace_enabled = bool(body.get("trace_enabled"))
+    trace_lang = str(body.get("trace_lang") or ("java" if trace_enabled else "")).strip().lower()
+    if trace_enabled and trace_lang not in TRACE_LANGUAGES:
+        raise ValidationProblem(f"不支持的链路语言: {trace_lang}", field="trace_lang", code="INVALID_TRACE_LANG")
+
+    default_alerts_enabled = bool(body.get("default_alerts_enabled"))
+
+    bg_raw = body.get("busi_group_id")
+    if bg_raw in (None, ""):
+        bg_ids = actor.get("busi_group_ids") or []
+        busi_group_id = int(bg_ids[0]) if bg_ids else 1
+    else:
+        busi_group_id = logdata.integer(bg_raw, "业务组 ID", 0, 1_000_000_000)
+
+    store_name = f"{service_name}-{env}"[:96]
+    store_info = _find_or_create_store(
+        db,
+        actor,
+        store_name=store_name,
+        busi_group_id=busi_group_id,
+        service_name=service_name,
+        env=env,
+        log_preset=log_preset,
+    )
+    sid = store_info["store_id"]
+
+    vector_tasks: list[dict] = []
+    new_node_setup: dict | None = None
+    if node_mode == "online":
+        for h in hosts:
+            t_res = _upsert_vector_task_for_host(
+                db,
+                actor,
+                service_name=service_name,
+                env=env,
+                host=h,
+                store_id=sid,
+                log_paths=log_paths,
+                log_preset=log_preset,
+            )
+            vector_tasks.append({**t_res, "host": h})
+    else:
+        # New server mode: create wildcard/placeholder task + scoped collector token & one-line command
+        tok_name = f"onb-{service_name}-{secrets.token_hex(3)}"[:64]
+        tok_res = collector_hub.create_token(db, actor, {"name": tok_name})
+        t_res = _upsert_vector_task_for_host(
+            db,
+            actor,
+            service_name=service_name,
+            env=env,
+            host="*",
+            store_id=sid,
+            log_paths=log_paths,
+            log_preset=log_preset,
+        )
+        vector_tasks.append({**t_res, "host": "*"})
+        new_node_setup = render_new_node_command(
+            service_name=service_name,
+            env=env,
+            log_paths=log_paths,
+            collector_token=tok_res["token"],
+            request_host=request_host,
+        )
+
+    otel_snippet = render_otel_snippet(service_name, env, trace_lang, request_host=request_host) if trace_enabled else None
+
+    now_ts = _now()
+    task_ids = [t["id"] for t in vector_tasks]
+    existing = db.execute(
+        "SELECT id FROM rd_onboarding_records WHERE service_name=? AND env=?",
+        (service_name, env),
+    ).fetchone()
+    if existing is not None:
+        rec_id = int(existing["id"])
+        db.execute(
+            """UPDATE rd_onboarding_records
+               SET busi_group_id=?, store_id=?, store_name=?, node_mode=?, hosts_json=?,
+                   log_paths_json=?, log_preset=?, trace_enabled=?, trace_lang=?,
+                   default_alerts_enabled=?, vector_task_ids_json=?, created_by=?,
+                   status='waiting', updated_at=?
+               WHERE id=?""",
+            (
+                busi_group_id,
+                sid,
+                store_name,
+                node_mode,
+                json.dumps(hosts, ensure_ascii=False),
+                json.dumps(log_paths, ensure_ascii=False),
+                log_preset,
+                1 if trace_enabled else 0,
+                trace_lang if trace_enabled else "",
+                1 if default_alerts_enabled else 0,
+                json.dumps(task_ids),
+                str(actor.get("username") or ""),
+                now_ts,
+                rec_id,
+            ),
+        )
+    else:
+        cur = db.execute(
+            """INSERT INTO rd_onboarding_records(
+                service_name, env, busi_group_id, store_id, store_name, node_mode,
+                hosts_json, log_paths_json, log_preset, trace_enabled, trace_lang,
+                default_alerts_enabled, vector_task_ids_json, created_by, status,
+                first_log_seen_at, first_trace_seen_at, created_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting',0,0,?,?)""",
+            (
+                service_name,
+                env,
+                busi_group_id,
+                sid,
+                store_name,
+                node_mode,
+                json.dumps(hosts, ensure_ascii=False),
+                json.dumps(log_paths, ensure_ascii=False),
+                log_preset,
+                1 if trace_enabled else 0,
+                trace_lang if trace_enabled else "",
+                1 if default_alerts_enabled else 0,
+                json.dumps(task_ids),
+                str(actor.get("username") or ""),
+                now_ts,
+                now_ts,
+            ),
+        )
+        rec_id = int(cur.lastrowid)
+
+    rec_row = db.execute("SELECT * FROM rd_onboarding_records WHERE id=?", (rec_id,)).fetchone()
+    return {
+        "id": rec_id,
+        "record": _format_record(rec_row),
+        "store": store_info,
+        "vector_tasks": vector_tasks,
+        "sync_hint": "已写入采集控制面，在线节点将在 15 秒内自动拉取并热加载 Vector 配置" if node_mode == "online" else "请复制下方单行命令到新服务器执行",
+        "new_node_setup": new_node_setup,
+        "otel_snippet": otel_snippet,
+        "verify_url": f"/rd/wizard/onboarding/{rec_id}/verify",
+        "log_link": f"/view/search?store_id={sid}&env={env}",
+        "trace_link": f"/trace-console?service={urllib.parse.quote(service_name)}" if trace_enabled else "",
+    }
+
+
+def _default_vm_query(promql: str) -> list[dict]:
+    if cockpit_bff is not None:
+        return cockpit_bff._vm_query(promql)
+    return []
+
+
+def _default_jaeger_has_trace(service_name: str, lookback_minutes: int = 5) -> tuple[bool, int]:
+    jaeger_base = os.environ.get("OBSHUB_JAEGER_URL", "http://obshub-jaeger:16686/jaeger").strip().rstrip("/")
+    qs = urllib.parse.urlencode({"service": service_name, "lookback": f"{lookback_minutes}m", "limit": "1"})
+    url = f"{jaeger_base}/api/traces?{qs}"
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            if resp.status != 200:
+                return False, 0
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = data.get("data") or []
+            return len(items) > 0, len(items)
+    except Exception:
+        return False, 0
+
+
+def _probe_recent_logs(db, actor, store_id: int, service_name: str, env: str, minutes: int = 5) -> tuple[bool, int, str]:
+    """Check whether real log events arrived in the last N minutes."""
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%S")
+    # 1. Check local SQLite / MySQL rdlog_events table first
+    try:
+        row = db.execute(
+            "SELECT COUNT(*) AS cnt, MAX(ts) AS max_ts FROM rdlog_events WHERE store_id=? AND ts >= ?",
+            (store_id, cutoff_iso),
+        ).fetchone()
+        if row is not None:
+            cnt = int(row["cnt"] if isinstance(row, dict) or hasattr(row, "keys") else row[0])
+            max_ts = str((row["max_ts"] if isinstance(row, dict) or hasattr(row, "keys") else row[1]) or "")
+            if cnt > 0:
+                return True, cnt, max_ts
+    except Exception:
+        pass
+
+    # 2. Fallback to logdata.search when running in Kafka/ES mode
+    if os.environ.get("RD_INGEST_MODE", "local").strip().lower() == "kafka":
+        try:
+            res = logdata.search(
+                db,
+                actor,
+                {"store_id": store_id, "since": f"{minutes}m", "limit": 1, "env": env},
+                max_limit=1,
+            )
+            items = res.get("items") or []
+            if items:
+                return True, int(res.get("total") or len(items)), str(items[0].get("ts") or "")
+        except Exception:
+            pass
+    return False, 0, ""
+
+
+def _probe_recent_traces(service_name: str, *, vm_query_fn=None, jaeger_probe_fn=None) -> tuple[bool, dict]:
+    """Check whether real traces arrived recently via VictoriaMetrics spanmetrics or Jaeger."""
+    query_vm = vm_query_fn or _default_vm_query
+    probe_jaeger = jaeger_probe_fn or _default_jaeger_has_trace
+    safe_svc = service_name.replace("\\", "").replace('"', "")
+
+    vm_series = []
+    try:
+        vm_series = query_vm(f'traces_span_metrics_calls_total{{service_name="{safe_svc}"}}') or []
+    except Exception:
+        vm_series = []
+
+    if vm_series:
+        return True, {"source": "victoriametrics", "series": len(vm_series)}
+
+    try:
+        has_j, j_cnt = probe_jaeger(service_name, 5)
+        if has_j:
+            return True, {"source": "jaeger", "traces": j_cnt}
+    except Exception:
+        pass
+
+    return False, {"source": "none", "series": 0}
+
+
+def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn=None) -> dict:
+    rid = logdata.integer(record_id, "接入记录 ID", 1)
+    row = db.execute("SELECT * FROM rd_onboarding_records WHERE id=?", (rid,)).fetchone()
+    if row is None:
+        logdata.fail("接入记录不存在", 404)
+
+    rec = _format_record(row)
+    now_ts = _now()
+    elapsed_sec = max(0, now_ts - int(rec.get("updated_at") or now_ts))
+
+    log_ready, log_count, latest_log_ts = _probe_recent_logs(
+        db, actor, int(rec["store_id"]), rec["service_name"], rec["env"], minutes=5
+    )
+    first_log_ts = int(rec.get("first_log_seen_at") or 0)
+    if log_ready and first_log_ts == 0:
+        first_log_ts = now_ts
+
+    trace_enabled = bool(rec["trace_enabled"])
+    trace_ready = False
+    trace_detail: dict = {"source": "disabled"}
+    first_trace_ts = int(rec.get("first_trace_seen_at") or 0)
+    if trace_enabled:
+        trace_ready, trace_detail = _probe_recent_traces(
+            rec["service_name"], vm_query_fn=vm_query_fn, jaeger_probe_fn=jaeger_probe_fn
+        )
+        if trace_ready and first_trace_ts == 0:
+            first_trace_ts = now_ts
+
+    if log_ready and (not trace_enabled or trace_ready):
+        status = "ready"
+    elif log_ready or trace_ready:
+        status = "partial"
+    else:
+        status = "waiting"
+
+    if status != rec["status"] or first_log_ts != rec["first_log_seen_at"] or first_trace_ts != rec["first_trace_seen_at"]:
+        db.execute(
+            "UPDATE rd_onboarding_records SET status=?, first_log_seen_at=?, first_trace_seen_at=? WHERE id=?",
+            (status, first_log_ts, first_trace_ts, rid),
+        )
+
+    troubleshooting: list[str] = []
+    if not log_ready:
+        troubleshooting.extend([
+            "检查目标服务器的日志目录是否存在新写入的日志行（Vector 默认从文件末尾增量采集 read_from=end）",
+            "确认目标节点 obshub-collector-sync / vector 进程处于运行状态且能连通中心端 HTTP 端口",
+            "检查日志目录与文件的读权限（确认运行 Vector 的用户对目标目录具备 rx、对日志文件具备 r 权限）",
+        ])
+    if trace_enabled and not trace_ready:
+        troubleshooting.extend([
+            "确认应用启动参数已携带 OTEL_SERVICE_NAME=" + rec["service_name"] + " 并产生了真实请求流量",
+            "检查业务主机到 ObsHub OTLP 端口（4317 gRPC / 4318 HTTP）的网络连通性与防火墙策略",
+        ])
+
+    return {
+        "id": rid,
+        "service_name": rec["service_name"],
+        "env": rec["env"],
+        "status": status,
+        "elapsed_sec": elapsed_sec,
+        "log": {
+            "ready": log_ready,
+            "count_5m": log_count,
+            "latest_ts": latest_log_ts,
+            "first_seen_at": first_log_ts,
+            "link": f"/view/search?store_id={rec['store_id']}&env={rec['env']}",
+        },
+        "trace": {
+            "enabled": trace_enabled,
+            "ready": trace_ready,
+            "detail": trace_detail,
+            "first_seen_at": first_trace_ts,
+            "link": f"/trace-console?service={urllib.parse.quote(rec['service_name'])}" if trace_enabled else "",
+        },
+        "troubleshooting": troubleshooting if (status != "ready") else [],
+    }
+
+
+def dispatch(db, method: str, path: str, qs: dict, body: dict, actor, *, request_host: str = ""):
+    if method == "GET" and path == "/rd/wizard/onboarding/meta":
+        return (200, get_meta(db, actor, request_host=request_host))
+    if method == "GET" and path == "/rd/wizard/onboarding":
+        return (200, {"items": list_records(db, actor)})
+    if method == "POST" and path == "/rd/wizard/onboarding":
+        return (200, create_onboarding(db, actor, body, request_host=request_host))
+    m = re.fullmatch(r"/rd/wizard/onboarding/(\d+)/verify", path)
+    if method == "GET" and m:
+        return (200, verify_onboarding(db, actor, int(m.group(1))))
+    return None

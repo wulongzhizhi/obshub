@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>快速接入业务 · ObsHub</title>
+<script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("theme");
+      var dark = q === "dark" || (!q && window.parent && window.parent !== window && window.parent.document.body.classList.contains("theme-dark"));
+      document.documentElement.dataset.n9eTheme = dark ? "dark" : "light";
+    } catch (e) {
+      document.documentElement.dataset.n9eTheme = "light";
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --sub-bg: #f4f5f8;
+    --hover-bg: #f9fafc;
+    --text: #181c25;
+    --muted: #657386;
+    --border: #e3e5ea;
+    --input-bg: #ffffff;
+    --primary: #6c53b1;
+    --primary-hover: #5b439c;
+    --primary-soft: #f3eefc;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --warn: #d97706;
+    --warn-bg: #fef3c7;
+    --err: #dc2626;
+    --err-bg: #fee2e2;
+    --code-bg: #151822;
+    --code-text: #e5e7eb;
+  }
+  html[data-n9e-theme="dark"] {
+    --bg: #0c0c0e;
+    --card: #161618;
+    --sub-bg: #1c1c20;
+    --hover-bg: #232329;
+    --text: #f2f2f2;
+    --muted: #9ca3af;
+    --border: #2c2c32;
+    --input-bg: #222228;
+    --primary: #9470ff;
+    --primary-hover: #a587ff;
+    --primary-soft: rgba(148, 112, 255, 0.16);
+    --ok: #4ade80;
+    --ok-bg: rgba(33, 196, 93, 0.16);
+    --warn: #fbbf24;
+    --warn-bg: rgba(245, 194, 10, 0.16);
+    --err: #f87171;
+    --err-bg: rgba(239, 67, 67, 0.16);
+    --code-bg: #0b0d12;
+    --code-text: #e5e7eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.55;
+    padding: 20px 24px 48px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  .header {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    margin-bottom: 18px; flex-wrap: wrap;
+  }
+  .header h1 { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .header p { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .stepper {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px;
+  }
+  .step-pill {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 14px; display: flex; align-items: center; gap: 10px; cursor: pointer;
+    transition: border-color 150ms, background 150ms;
+  }
+  .step-pill.active { border-color: var(--primary); background: var(--primary-soft); }
+  .step-pill.done { border-color: var(--ok); }
+  .step-num {
+    width: 24px; height: 24px; border-radius: 999px; display: inline-flex; align-items: center;
+    justify-content: center; font-weight: 700; font-size: 12px; flex-shrink: 0;
+    background: var(--sub-bg); color: var(--muted);
+  }
+  .step-pill.active .step-num { background: var(--primary); color: #fff; }
+  .step-pill.done .step-num { background: var(--ok); color: #fff; }
+  .step-title { font-weight: 600; font-size: 13px; }
+  .step-sub { font-size: 11.5px; color: var(--muted); }
+
+  .grid-main { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 920px) { .grid-main { grid-template-columns: 1fr; } .stepper { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px 20px; margin-bottom: 16px;
+  }
+  .card-title {
+    font-size: 14.5px; font-weight: 700; margin-bottom: 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 6px; }
+  .field .hint { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+  .field .err-msg {
+    font-size: 12px; color: var(--err); background: var(--err-bg); border-radius: 6px;
+    padding: 7px 10px; margin-top: 6px; display: none;
+  }
+  .field.has-error input, .field.has-error textarea { border-color: var(--err); }
+  .field.has-error .err-msg { display: block; }
+
+  input[type="text"], select, textarea {
+    width: 100%; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--input-bg); color: var(--text); font-size: 13px;
+    padding: 8px 11px; outline: none; font-family: inherit;
+    transition: border-color 120ms;
+  }
+  input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--primary); }
+  textarea { resize: vertical; min-height: 76px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    border: 1px solid var(--border); background: var(--sub-bg); color: var(--text);
+    border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; user-select: none;
+    transition: all 120ms;
+  }
+  .chip:hover { border-color: var(--primary); }
+  .chip.selected { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--muted); }
+
+  .preset-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  @media (max-width: 600px) { .preset-grid { grid-template-columns: 1fr; } }
+  .preset-card {
+    border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; cursor: pointer;
+    background: var(--sub-bg); transition: all 120ms;
+  }
+  .preset-card:hover { border-color: var(--primary); }
+  .preset-card.selected { border-color: var(--primary); background: var(--primary-soft); }
+  .preset-name { font-weight: 600; font-size: 12.5px; }
+  .preset-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; background: var(--sub-bg); border-radius: 9px; margin-bottom: 10px;
+  }
+  .toggle-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 36px; padding: 0 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    cursor: pointer; border: 1px solid transparent; transition: all 120ms;
+  }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-ghost { background: var(--sub-bg); color: var(--text); border-color: var(--border); }
+  .btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
+
+  .form-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+  .probe-box {
+    border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
+    background: var(--sub-bg);
+  }
+  .probe-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 0; border-bottom: 1px dashed var(--border);
+  }
+  .probe-row:last-child { border-bottom: none; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+  }
+  .badge-ok { background: var(--ok-bg); color: var(--ok); }
+  .badge-wait { background: var(--warn-bg); color: var(--warn); }
+  .badge-muted { background: var(--sub-bg); color: var(--muted); border: 1px solid var(--border); }
+
+  .code-block {
+    background: var(--code-bg); color: var(--code-text); border-radius: 9px;
+    padding: 11px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.8px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+    position: relative; margin-top: 6px;
+  }
+  .code-head {
+    display: flex; align-items: center; justify-content: space-between; margin-top: 12px;
+    font-size: 12px; font-weight: 600;
+  }
+
+  .trouble-list {
+    margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+    background: var(--warn-bg); color: var(--text); font-size: 12px;
+  }
+  .trouble-list ul { padding-left: 18px; margin-top: 4px; }
+  .trouble-list li { margin-bottom: 3px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 999;
+    background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 500; box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    display: none;
+  }
+  .alert-warn-banner {
+    background: var(--warn-bg); color: var(--text); border-radius: 8px;
+    padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px; display: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>🚀 快速接入业务</h1>
+      <p>只需填写业务名与日志目录，自动建库、同步索引、15 秒热下发 Vector 采集策略并实时探活首条日志与调用链。</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="btn btn-ghost" id="btnOpenAlertWizard" type="button">⚡ 一键配告警</button>
+    </div>
+  </div>
+
+  <div class="alert-warn-banner" id="readonlyBanner">
+    当前账号为只读权限，可浏览已接入记录与探活状态；如需新建或修改采集任务，请使用管理员账号登录。
+  </div>
+
+  <div class="stepper">
+    <div class="step-pill active" data-step="1" onclick="goStep(1)">
+      <span class="step-num">1</span>
+      <div><div class="step-title">业务标识</div><div class="step-sub">名称与运行环境</div></div>
+    </div>
+    <div class="step-pill" data-step="2" onclick="goStep(2)">
+      <span class="step-num">2</span>
+      <div><div class="step-title">日志目录与模板</div><div class="step-sub">选择节点与解析预设</div></div>
+    </div>
+    <div class="step-pill" data-step="3" onclick="goStep(3)">
+      <span class="step-num">3</span>
+      <div><div class="step-title">链路与默认防护</div><div class="step-sub">OTel 接入与保底告警</div></div>
+    </div>
+  </div>
+
+  <div class="grid-main">
+    <!-- Left: 3-Step Form -->
+    <div class="card">
+      <div id="stepPane1">
+        <div class="card-title"><span>Step 1 · 业务标识</span><span style="font-size:12px;color:var(--muted)" id="storePreview">日志库：-</span></div>
+        <div class="field" id="fieldService">
+          <label for="inpService">业务服务名称 *</label>
+          <input type="text" id="inpService" placeholder="例如 order-service、payment-api" autocomplete="off" />
+          <div class="hint">使用 2~63 位小写字母、数字、连字符(-)或下划线(_)，将同时作为日志库前缀与 OTel service.name。</div>
+          <div class="err-msg" id="errService"></div>
+        </div>
+        <div class="field">
+          <label>运行环境 *</label>
+          <div class="chip-row" id="envChips"></div>
+        </div>
+        <div class="form-footer">
+          <span style="font-size:12px;color:var(--muted)">填写后继续配置日志目录</span>
+          <button class="btn btn-primary" type="button" onclick="goStep(2)">下一步：配置日志采集 →</button>
+        </div>
+      </div>
+
+      <div id="stepPane2" style="display:none;">
+        <div class="card-title"><span>Step 2 · 日志采集目录与解析模板</span></div>
+        <div class="field">
+          <label>采集节点来源</label>
+          <div class="chip-row" id="nodeModeChips">
+            <div class="chip selected" data-mode="online" onclick="setNodeMode('online')">已在线节点（15 秒自动热下发）</div>
+            <div class="chip" data-mode="new" onclick="setNodeMode('new')">新服务器（生成单行安装命令）</div>
+          </div>
+        </div>
+        <div class="field" id="fieldHosts">
+          <label>选择目标在线节点 *</label>
+          <div class="chip-row" id="hostChips"></div>
+          <div class="hint" id="hostHint">勾选后系统自动下发 Vector 采集任务，节点 15 秒内热加载生效。</div>
+          <div class="err-msg" id="errHosts"></div>
+        </div>
+        <div class="field">
+          <label>日志框架预设模板</label>
+          <div class="preset-grid" id="presetGrid"></div>
+        </div>
+        <div class="field" id="fieldPaths">
+          <label for="inpPaths">日志目录或文件路径（每行一条绝对路径）*</label>
+          <textarea id="inpPaths" placeholder="/data/app/order-service/logs/*.log"></textarea>
+          <div class="hint">支持目录（自动追加 <code>*.log</code>）与通配符 Glob；安全守卫自动拒绝相对路径、<code>..</code> 穿越及系统敏感目录。</div>
+          <div class="err-msg" id="errPaths"></div>
+        </div>
+        <div class="form-footer">
+          <button class="btn btn-ghost" type="button" onclick="goStep(1)">← 上一步</button>
+          <button class="btn btn-primary" type="button" onclick="goStep(3)">下一步：链路与防护 →</button>
+        </div>
+      </div>
+
+      <div id="stepPane3" style="display:none;">
+        <div class="card-title"><span>Step 3 · 链路追踪与默认保底防护</span></div>
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight:600;">开启分布式链路追踪（OTel）</div>
+            <div style="font-size:11.5px;color:var(--muted);">接入后自动写入 Jaeger 并通过 spanmetrics 实时生成 QPS / 错误率 / P95 黄金指标。</div>
+          </div>
+          <input type="checkbox" id="chkTrace" checked onchange="toggleTraceLang()" />
+        </div>
+        <div class="field" id="traceLangField">
+          <label>选择应用技术栈（自动生成零代码挂载命令）</label>
+          <div class="chip-row" id="traceLangChips"></div>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight:600;">同步开启基础保底告警包</div>
+            <div style="font-size:11.5px;color:var(--muted);">幂等创建接口错误率（>5%）、P95 慢响应与日志 ERROR 激增三条标准告警规则。</div>
+          </div>
+          <input type="checkbox" id="chkAlerts" checked />
+        </div>
+        <div class="field" id="fieldGeneralErr" style="margin-bottom:0;">
+          <div class="err-msg" id="errGeneral"></div>
+        </div>
+        <div class="form-footer">
+          <button class="btn btn-ghost" type="button" onclick="goStep(2)">← 上一步</button>
+          <button class="btn btn-primary" id="btnSubmit" type="button" onclick="submitOnboarding()">🚀 立即生成并下发</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Live Verification & Generated Snippets -->
+    <div class="card" id="resultCard">
+      <div class="card-title">
+        <span>📡 接入状态与实时探活</span>
+        <button class="btn btn-ghost btn-sm" id="btnRefreshVerify" type="button" style="display:none;" onclick="pollVerify(true)">刷新探活</button>
+      </div>
+      <div id="resultEmpty" style="color:var(--muted);font-size:12.5px;padding:12px 0;">
+        完成左侧 3 步并提交后，这里将展示：
+        <ul style="padding-left:18px;margin-top:8px;line-height:1.8;">
+          <li>自动创建的日志库与 Vector 15 秒热下发回执</li>
+          <li>新服务器单行接入命令 / OTel 挂载参数（一键复制）</li>
+          <li>真实首条日志与首条调用链到达探活状态（绝不假报成功）</li>
+        </ul>
+      </div>
+      <div id="resultBody" style="display:none;">
+        <div style="font-size:12.5px;margin-bottom:10px;" id="resultSummary"></div>
+        <div class="probe-box">
+          <div class="probe-row">
+            <div>
+              <div style="font-weight:600;">日志首条数据探活（近 5 分钟）</div>
+              <div style="font-size:11.5px;color:var(--muted);" id="probeLogDetail">检测中…</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="badge badge-wait" id="probeLogBadge">⏳ 等待接入</span>
+              <button class="btn btn-ghost btn-sm" id="btnJumpLog" type="button" style="display:none;">查看日志</button>
+            </div>
+          </div>
+          <div class="probe-row" id="probeTraceRow">
+            <div>
+              <div style="font-weight:600;">调用链首条数据探活（近 5 分钟）</div>
+              <div style="font-size:11.5px;color:var(--muted);" id="probeTraceDetail">检测中…</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="badge badge-wait" id="probeTraceBadge">⏳ 等待接入</span>
+              <button class="btn btn-ghost btn-sm" id="btnJumpTrace" type="button" style="display:none;">查看瀑布图</button>
+            </div>
+          </div>
+        </div>
+        <div class="trouble-list" id="troubleBox" style="display:none;">
+          <strong>暂未检测到数据，可按以下要点排查：</strong>
+          <ul id="troubleList"></ul>
+        </div>
+        <div id="snippetsArea"></div>
+        <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" id="btnConfigAlertForSvc" type="button">⚡ 为此业务定制告警</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Table -->
+  <div class="card">
+    <div class="card-title"><span>📋 已通过向导接入的业务</span><span style="font-size:12px;color:var(--muted)" id="recordsCount">0 项</span></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>业务名称</th>
+            <th>环境</th>
+            <th>日志库</th>
+            <th>日志模板 / 路径</th>
+            <th>链路</th>
+            <th>探活状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="recordsTbody">
+          <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 3 步向导快速接入首个业务</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const state = {
+    step: 1,
+    meta: null,
+    env: "test",
+    nodeMode: "online",
+    selectedHosts: new Set(),
+    preset: "springboot",
+    traceLang: "java",
+    pathTouched: false,
+    activeRecordId: null,
+    activeResult: null,
+    verifyTimer: null,
+    canWrite: true,
+  };
+
+  function authToken() {
+    try {
+      return localStorage.getItem("access_token") ||
+        (window.parent && window.parent !== window && window.parent.localStorage.getItem("access_token")) || "";
+    } catch (_) { return ""; }
+  }
+
+  async function api(path, opts) {
+    const tok = authToken();
+    const headers = Object.assign({ "Accept": "application/json" }, (opts && opts.headers) || {});
+    if (tok) headers["Authorization"] = "Bearer " + tok;
+    if (opts && opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const resp = await fetch(path, Object.assign({}, opts || {}, { headers }));
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.style.display = "block";
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+  }
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function clearErrors() {
+    ["fieldService", "fieldHosts", "fieldPaths", "fieldGeneralErr"].forEach((id) => {
+      const f = document.getElementById(id);
+      if (f) f.classList.remove("has-error");
+    });
+  }
+
+  function setFieldError(fieldId, msgId, text) {
+    const f = document.getElementById(fieldId);
+    const m = document.getElementById(msgId);
+    if (f) f.classList.add("has-error");
+    if (m) m.textContent = text;
+  }
+
+  function updateStorePreview() {
+    const svc = (document.getElementById("inpService").value || "").trim().toLowerCase() || "<service>";
+    document.getElementById("storePreview").textContent = "日志库：" + svc + "-" + state.env;
+    if (!state.pathTouched && state.meta) {
+      const p = (state.meta.presets || []).find((x) => x.id === state.preset);
+      if (p) {
+        const cleanSvc = (document.getElementById("inpService").value || "").trim().toLowerCase() || "my-service";
+        document.getElementById("inpPaths").value = p.default_glob.replace("{service}", cleanSvc);
+      }
+    }
+  }
+
+  window.goStep = function (n) {
+    state.step = n;
+    [1, 2, 3].forEach((i) => {
+      document.getElementById("stepPane" + i).style.display = i === n ? "block" : "none";
+      const pill = document.querySelector('.step-pill[data-step="' + i + '"]');
+      if (pill) {
+        pill.classList.toggle("active", i === n);
+        pill.classList.toggle("done", i < n);
+      }
+    });
+  };
+
+  window.setNodeMode = function (mode) {
+    state.nodeMode = mode;
+    document.querySelectorAll("#nodeModeChips .chip").forEach((c) => {
+      c.classList.toggle("selected", c.dataset.mode === mode);
+    });
+    document.getElementById("fieldHosts").style.display = mode === "online" ? "block" : "none";
+  };
+
+  window.toggleTraceLang = function () {
+    const on = document.getElementById("chkTrace").checked;
+    document.getElementById("traceLangField").style.display = on ? "block" : "none";
+  };
+
+  function renderMeta(meta) {
+    state.meta = meta;
+    state.env = meta.default_env || "test";
+    state.canWrite = meta.can_write !== false;
+    document.getElementById("readonlyBanner").style.display = state.canWrite ? "none" : "block";
+    document.getElementById("btnSubmit").disabled = !state.canWrite;
+
+    // Envs
+    const envEl = document.getElementById("envChips");
+    envEl.innerHTML = "";
+    (meta.envs || []).forEach((e) => {
+      const c = document.createElement("div");
+      c.className = "chip" + (e.code === state.env ? " selected" : "");
+      c.textContent = e.name + " (" + e.code + ")";
+      c.onclick = () => {
+        state.env = e.code;
+        envEl.querySelectorAll(".chip").forEach((x) => x.classList.remove("selected"));
+        c.classList.add("selected");
+        updateStorePreview();
+      };
+      envEl.appendChild(c);
+    });
+
+    // Nodes
+    const nodes = meta.nodes || [];
+    const hostEl = document.getElementById("hostChips");
+    hostEl.innerHTML = "";
+    if (!nodes.length) {
+      hostEl.innerHTML = '<span style="color:var(--muted);font-size:12px;">当前尚无已注册在线采集节点，已自动切换为「新服务器」模式。</span>';
+      setNodeMode("new");
+    } else {
+      nodes.forEach((n) => {
+        const c = document.createElement("div");
+        const isSel = state.selectedHosts.has(n.host);
+        c.className = "chip" + (isSel ? " selected" : "");
+        c.innerHTML = '<span class="dot ' + (n.online ? "on" : "off") + '"></span>' + esc(n.host) + (n.ip ? " (" + esc(n.ip) + ")" : "");
+        c.onclick = () => {
+          if (state.selectedHosts.has(n.host)) state.selectedHosts.delete(n.host);
+          else state.selectedHosts.add(n.host);
+          c.classList.toggle("selected", state.selectedHosts.has(n.host));
+        };
+        hostEl.appendChild(c);
+      });
+    }
+
+    // Presets
+    const presetEl = document.getElementById("presetGrid");
+    presetEl.innerHTML = "";
+    (meta.presets || []).forEach((p) => {
+      const card = document.createElement("div");
+      card.className = "preset-card" + (p.id === state.preset ? " selected" : "");
+      card.innerHTML = '<div class="preset-name">' + esc(p.name) + '</div><div class="preset-desc">' + esc(p.description) + '</div>';
+      card.onclick = () => {
+        state.preset = p.id;
+        state.pathTouched = false;
+        presetEl.querySelectorAll(".preset-card").forEach((x) => x.classList.remove("selected"));
+        card.classList.add("selected");
+        updateStorePreview();
+      };
+      presetEl.appendChild(card);
+    });
+
+    // Trace langs
+    const langEl = document.getElementById("traceLangChips");
+    langEl.innerHTML = "";
+    (meta.trace_languages || []).forEach((l) => {
+      const c = document.createElement("div");
+      c.className = "chip" + (l.id === state.traceLang ? " selected" : "");
+      c.textContent = l.name;
+      c.onclick = () => {
+        state.traceLang = l.id;
+        langEl.querySelectorAll(".chip").forEach((x) => x.classList.remove("selected"));
+        c.classList.add("selected");
+      };
+      langEl.appendChild(c);
+    });
+
+    renderRecords(meta.records || []);
+    updateStorePreview();
+  }
+
+  function renderRecords(records) {
+    document.getElementById("recordsCount").textContent = records.length + " 项";
+    const tbody = document.getElementById("recordsTbody");
+    if (!records.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 3 步向导快速接入首个业务</td></tr>';
+      return;
+    }
+    tbody.innerHTML = records.map((r) => {
+      const badge = r.status === "ready"
+        ? '<span class="badge badge-ok">✅ 已就绪</span>'
+        : r.status === "partial"
+          ? '<span class="badge badge-wait">◐ 部分到达</span>'
+          : '<span class="badge badge-wait">⏳ 等待数据</span>';
+      const pathsText = (r.log_paths || []).join(", ");
+      return `<tr>
+        <td><strong>${esc(r.service_name)}</strong></td>
+        <td><span class="badge badge-muted">${esc(r.env)}</span></td>
+        <td>${esc(r.store_name)}</td>
+        <td style="max-width:260px;word-break:break-all;color:var(--muted);font-size:12px;">${esc(r.log_preset)} · ${esc(pathsText)}</td>
+        <td>${r.trace_enabled ? esc(r.trace_lang || "OTel") : "未启用"}</td>
+        <td>${badge}</td>
+        <td style="white-space:nowrap;">
+          <button class="btn btn-ghost btn-sm" onclick="inspectRecord(${r.id}, '${esc(r.service_name)}', '${esc(r.env)}', ${r.store_id}, ${r.trace_enabled ? "true" : "false"})">探活</button>
+          <button class="btn btn-ghost btn-sm" onclick="openAlertDrawer('${esc(r.service_name)}', '${esc(r.env)}')">⚡ 告警</button>
+        </td>
+      </tr>`;
+    }).join("");
+  }
+
+  window.openAlertDrawer = function (serviceName, env) {
+    const payload = {
+      intent: "trace_p95_latency",
+      target_type: "service",
+      target_name: serviceName || "",
+      env: env || "",
+      source: "onboarding",
+    };
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
+    } else if (window.ObsHubAlertDrawer) {
+      window.ObsHubAlertDrawer.open(payload);
+    }
+  };
+
+  window.copyText = function (text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast("已复制到剪贴板")).catch(() => showToast("复制失败，请手动选中"));
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); document.body.removeChild(ta);
+      showToast("已复制到剪贴板");
+    }
+  };
+
+  function renderResultPanel(res) {
+    state.activeRecordId = res.id;
+    state.activeResult = res;
+    document.getElementById("resultEmpty").style.display = "none";
+    document.getElementById("resultBody").style.display = "block";
+    document.getElementById("btnRefreshVerify").style.display = "inline-flex";
+
+    const rec = res.record || {};
+    let sumHtml = `<strong>${esc(rec.service_name)}</strong> (${esc(rec.env)}) · 日志库 <code>${esc(rec.store_name)}</code>`;
+    if (res.sync_hint) sumHtml += `<div style="color:var(--muted);margin-top:3px;">${esc(res.sync_hint)}</div>`;
+    if (res.alert_pack) {
+      sumHtml += res.alert_pack.ok
+        ? `<div style="color:var(--ok);margin-top:3px;">✅ 保底告警包已生效（新建 ${res.alert_pack.created || 0} 条，更新 ${res.alert_pack.updated || 0} 条）</div>`
+        : `<div style="color:var(--warn);margin-top:3px;">⚠️ 保底告警包暂未同步：${esc(res.alert_pack.error || "请稍后在告警抽屉重试")}</div>`;
+    }
+    document.getElementById("resultSummary").innerHTML = sumHtml;
+
+    const snips = [];
+    if (res.new_node_setup && res.new_node_setup.command) {
+      snips.push({ title: "🖥️ 新服务器单行采集安装命令", note: res.new_node_setup.note, cmd: res.new_node_setup.command });
+    }
+    if (res.otel_snippet && res.otel_snippet.command) {
+      snips.push({ title: "🔗 链路追踪接入参数 · " + res.otel_snippet.title, note: res.otel_snippet.note, cmd: res.otel_snippet.command });
+    }
+    const snipsEl = document.getElementById("snippetsArea");
+    snipsEl.innerHTML = "";
+    snips.forEach((s) => {
+      const head = document.createElement("div");
+      head.className = "code-head";
+      head.innerHTML = "<span>" + esc(s.title) + "</span>";
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "btn btn-ghost btn-sm";
+      copyBtn.type = "button";
+      copyBtn.textContent = "一键复制";
+      copyBtn.onclick = () => copyText(s.cmd);
+      head.appendChild(copyBtn);
+      snipsEl.appendChild(head);
+
+      const pre = document.createElement("pre");
+      pre.className = "code-block";
+      pre.textContent = s.cmd;
+      snipsEl.appendChild(pre);
+
+      if (s.note) {
+        const p = document.createElement("div");
+        p.style.cssText = "font-size:11.5px;color:var(--muted);margin-top:4px;";
+        p.textContent = s.note;
+        snipsEl.appendChild(p);
+      }
+    });
+
+    document.getElementById("btnConfigAlertForSvc").onclick = () => openAlertDrawer(rec.service_name, rec.env);
+    startVerifyLoop();
+  }
+
+  window.inspectRecord = function (id, svc, env, storeId, traceEnabled) {
+    renderResultPanel({
+      id,
+      record: { id, service_name: svc, env, store_id: storeId, store_name: svc + "-" + env, trace_enabled: traceEnabled },
+      sync_hint: "正在实时探测最近 5 分钟数据到达状态…",
+    });
+  };
+
+  function startVerifyLoop() {
+    clearInterval(state.verifyTimer);
+    pollVerify(false);
+    state.verifyTimer = setInterval(() => pollVerify(false), 4000);
+  }
+
+  window.pollVerify = async function (manual) {
+    if (!state.activeRecordId) return;
+    const { ok, data } = await api("/rd/wizard/onboarding/" + state.activeRecordId + "/verify");
+    if (!ok) {
+      if (manual) showToast("探活失败：" + (data.error || "服务暂不可用"));
+      return;
+    }
+    const logInfo = data.log || {};
+    const logBadge = document.getElementById("probeLogBadge");
+    const logDetail = document.getElementById("probeLogDetail");
+    const btnLog = document.getElementById("btnJumpLog");
+    if (logInfo.ready) {
+      logBadge.className = "badge badge-ok";
+      logBadge.textContent = "✅ 已收到首条数据";
+      logDetail.textContent = "最近 5 分钟已入库 " + (logInfo.count_5m || 1) + " 条日志";
+      btnLog.style.display = "inline-flex";
+      btnLog.onclick = () => {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: "obshub-open-logs", href: logInfo.link }, window.location.origin);
+        } else {
+          window.location.href = logInfo.link;
+        }
+      };
+    } else {
+      logBadge.className = "badge badge-wait";
+      logBadge.textContent = "⏳ 等待数据接入…";
+      logDetail.textContent = "最近 5 分钟尚未查到新日志（已等待 " + (data.elapsed_sec || 0) + "s）";
+      btnLog.style.display = "none";
+    }
+
+    const trInfo = data.trace || {};
+    const trRow = document.getElementById("probeTraceRow");
+    trRow.style.display = trInfo.enabled ? "flex" : "none";
+    if (trInfo.enabled) {
+      const trBadge = document.getElementById("probeTraceBadge");
+      const trDetail = document.getElementById("probeTraceDetail");
+      const btnTr = document.getElementById("btnJumpTrace");
+      if (trInfo.ready) {
+        trBadge.className = "badge badge-ok";
+        trBadge.textContent = "✅ 已收到首条链路";
+        trDetail.textContent = "已检测到链路数据（来源：" + (trInfo.detail && trInfo.detail.source || "OTel") + "）";
+        btnTr.style.display = "inline-flex";
+        btnTr.onclick = () => {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "obshub-open-logs", href: trInfo.link }, window.location.origin);
+          } else {
+            window.location.href = trInfo.link;
+          }
+        };
+      } else {
+        trBadge.className = "badge badge-wait";
+        trBadge.textContent = "⏳ 等待链路接入…";
+        trDetail.textContent = "最近 5 分钟尚未查到该服务的 Trace Span";
+        btnTr.style.display = "none";
+      }
+    }
+
+    const trouble = data.troubleshooting || [];
+    const troubleBox = document.getElementById("troubleBox");
+    if (trouble.length && data.status !== "ready") {
+      troubleBox.style.display = "block";
+      document.getElementById("troubleList").innerHTML = trouble.map((t) => "<li>" + esc(t) + "</li>").join("");
+    } else {
+      troubleBox.style.display = "none";
+    }
+
+    if (data.status === "ready") {
+      clearInterval(state.verifyTimer);
+      loadMeta();
+    }
+  };
+
+  window.submitOnboarding = async function () {
+    clearErrors();
+    const serviceName = (document.getElementById("inpService").value || "").trim().toLowerCase();
+    const logPaths = (document.getElementById("inpPaths").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (!serviceName) {
+      goStep(1);
+      setFieldError("fieldService", "errService", "请填写业务服务名称（例如 order-service）");
+      return;
+    }
+    if (state.nodeMode === "online" && state.selectedHosts.size === 0) {
+      goStep(2);
+      setFieldError("fieldHosts", "errHosts", "请至少选择一个在线采集节点，或切换为「新服务器」模式");
+      return;
+    }
+    if (!logPaths.length) {
+      goStep(2);
+      setFieldError("fieldPaths", "errPaths", "请至少填写一条绝对日志路径");
+      return;
+    }
+
+    const btn = document.getElementById("btnSubmit");
+    btn.disabled = true;
+    btn.textContent = "下发中…";
+    try {
+      const { ok, status, data } = await api("/rd/wizard/onboarding", {
+        method: "POST",
+        body: JSON.stringify({
+          service_name: serviceName,
+          env: state.env,
+          node_mode: state.nodeMode,
+          hosts: Array.from(state.selectedHosts),
+          log_paths: logPaths,
+          log_preset: state.preset,
+          trace_enabled: document.getElementById("chkTrace").checked,
+          trace_lang: state.traceLang,
+          default_alerts_enabled: document.getElementById("chkAlerts").checked,
+        }),
+      });
+      if (!ok) {
+        const msg = data.error || ("提交失败 (HTTP " + status + ")");
+        if (data.field === "service_name") { goStep(1); setFieldError("fieldService", "errService", msg); }
+        else if (data.field === "hosts") { goStep(2); setFieldError("fieldHosts", "errHosts", msg); }
+        else if (data.field === "log_paths") { goStep(2); setFieldError("fieldPaths", "errPaths", msg); }
+        else { setFieldError("fieldGeneralErr", "errGeneral", msg); }
+        return;
+      }
+      showToast("业务接入配置已下发，开始实时探活");
+      renderResultPanel(data);
+      loadMeta();
+    } finally {
+      btn.disabled = !state.canWrite;
+      btn.textContent = "🚀 立即生成并下发";
+    }
+  };
+
+  async function loadMeta() {
+    const { ok, data } = await api("/rd/wizard/onboarding/meta");
+    if (ok && data) renderMeta(data);
+  }
+
+  document.getElementById("inpService").addEventListener("input", updateStorePreview);
+  document.getElementById("inpPaths").addEventListener("input", () => { state.pathTouched = true; });
+  document.getElementById("btnOpenAlertWizard").addEventListener("click", () => {
+    const svc = (document.getElementById("inpService").value || "").trim().toLowerCase();
+    openAlertDrawer(svc, state.env);
+  });
+
+  loadMeta();
+})();
+</script>
+</body>
+</html>

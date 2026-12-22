@@ -55,18 +55,62 @@ processors:
     timeout: 2s
     send_batch_size: 256
 
+connectors:
+  # 将 OTLP 调用链实时聚合为服务/接口级 RED 黄金指标 (Rate / Errors / Duration)
+  spanmetrics:
+    namespace: traces.span.metrics
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s]
+    dimensions:
+      - name: http.method
+      - name: http.request.method
+      - name: http.status_code
+      - name: http.response.status_code
+      - name: deployment.environment
+      - name: deployment.environment.name
+    dimensions_cache_size: 1000
+    aggregation_temporality: AGGREGATION_TEMPORALITY_CUMULATIVE
+    metrics_flush_interval: 15s
+    metrics_expiration: 5m
+
 exporters:
   otlp/jaeger:
     endpoint: ${env:OBSHUB_JAEGER_OTLP_ENDPOINT:-obshub-jaeger:4317}
     tls:
       insecure: ${env:OBSHUB_JAEGER_OTLP_INSECURE:-true}
+  prometheusremotewrite/vm:
+    endpoint: ${env:OBSHUB_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}
+    timeout: 10s
+    resource_to_telemetry_conversion:
+      enabled: true
+    remote_write_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 200
+    retry_on_failure:
+      enabled: true
+      initial_interval: 2s
+      max_interval: 15s
+      max_elapsed_time: 60s
 
 service:
   telemetry:
     logs:
       level: warn
   pipelines:
-    traces:
+    # 链路明细通道（独立尾采样写入 Jaeger，不受指标远端写入抖动影响）
+    traces/jaeger:
       receivers: [otlp]
       processors: [memory_limiter, filter/drop-noise, tail_sampling, batch]
       exporters: [otlp/jaeger]
+    # 全量去噪调用链实时聚合为 RED 指标（不经 tail_sampling 避免 QPS/错误率失真）
+    traces/spanmetrics:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/drop-noise]
+      exporters: [spanmetrics]
+    metrics/spanmetrics:
+      receivers: [spanmetrics]
+      processors: [memory_limiter, batch]
+      exporters: [prometheusremotewrite/vm]

@@ -229,6 +229,12 @@
     font-size: 11.5px;
     color: var(--muted);
   }
+  .ti-meta > span:last-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
   .ti-svc {
     display: inline-flex;
     align-items: center;
@@ -246,6 +252,8 @@
     border-radius: 4px;
     font-size: 10.5px;
     font-weight: 700;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   /* Right Detail Pane */
@@ -398,10 +406,13 @@
   .wf-ruler {
     display: flex;
     justify-content: space-between;
+    gap: 6px;
     font-size: 10.5px;
     color: var(--muted);
-    padding-left: 4px;
+    padding: 0 6px 0 4px;
+    overflow: hidden;
   }
+  .wf-ruler span { white-space: nowrap; }
   .wf-track {
     position: relative;
     height: 18px;
@@ -590,6 +601,7 @@
             <button class="view-tab" id="tabStats" onclick="switchView('stats')">统计表</button>
           </div>
           <button class="btn-xs" onclick="openRelatedLogs()">关联日志</button>
+          <button class="btn-xs" onclick="openAlertWizardForTrace()" title="基于当前服务与端点一键配置零代码告警">⚡ 一键配告警</button>
         </div>
       </div>
       <div class="detail-body" id="detailBody">
@@ -1245,6 +1257,30 @@ function pickEnvStoreIds(stores, env, svc) {
 }
 
 let relatedLogsLoading = false;
+
+function openAlertWizardForTrace() {
+  const t = traces.find((x) => x.traceID === selectedTraceId);
+  const spans = (t && t.raw && t.raw.spans) || [];
+  const svc = t ? resolveTargetService(t) : (document.getElementById("svcSelect").value || "");
+  const env = svc ? detectEnvFromService(svc) : "";
+  const rootSpan = (selectedSpanId && spans.find((s) => s.spanID === selectedSpanId))
+    || spans.find((s) => !s.references || !s.references.length)
+    || spans[0]
+    || null;
+  const spanName = (rootSpan && rootSpan.operationName) || (t && t.rootOp) || "";
+  const isErr = Boolean((t && t.errorCount > 0) || spans.some((s) => isErrorSpan(s)));
+  const payload = {
+    intent: isErr ? "trace_error_rate" : "trace_p95_latency",
+    target_type: "service",
+    target_name: svc,
+    span_name: String(spanName || ""),
+    env: env || "",
+    source: "trace-console",
+  };
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
+  }
+}
 
 async function openRelatedLogs() {
   if (!selectedTraceId || relatedLogsLoading) return;

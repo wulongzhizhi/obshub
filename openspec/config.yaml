@@ -1,0 +1,50 @@
+schema: spec-driven
+
+context: |
+  项目：ObsHub（观澜 · 统一可观测与运维治理平台），代码仓库位于 /Users/shiguang/Documents/vscode_workerspace/obshub（开源仓库 https://github.com/wulongzhizhi/obshub，当前基线版本 v0.3.18）。
+  核心技术栈：
+    - 统一网关与前端壳层：obshub-gateway（Nginx 1.27-alpine）+ services/n9e-extension（原生 JS/HTML 注入菜单、四路 Keep-Alive iframe、主题同步与品牌路由拦截）。
+    - 指标、告警与 AI 核心：obshub-n9e（基于上游 Nightingale v9.4，严禁侵入修改上游 Go/React 源码，保持镜像可无痛升级）+ VictoriaMetrics。
+    - 日志、采集控制面与统一驾驶舱 BFF：obshub-log-engine（Python HTTP 服务，兼容 SQLite 与外部 MySQL 双方言，支持本地落盘与 Kafka + Elasticsearch 双链路）+ Vector + Categraf + yxl_collector_sync.py（15s 轮询热更新）。
+    - 分布式链路追踪：obshub-otel-collector（OpenTelemetry Collector Contrib 0.114.0）+ obshub-jaeger（Jaeger 1.62.0）。
+    - 证书到期监控：obshub-ssl-monitor（Python + OpenSSL，暴露 Prometheus /metrics 直连夜莺告警）。
+  双部署形态兼容：
+    - 开源开箱即用形态（deploy/docker-compose.yaml，端口 18090，内置容器中间件，所有中间件支持通过环境变量无缝替换为外部实例）。
+    - 内网测试/准生产形态（如 dev02-hz，端口 17000，复用外部存量 MySQL/Redis/VM/ES/Kafka 与双网络 compose-rds_nightingale + yxl-dev02_yxl）。
+  文档语言：所有 OpenSpec 产物使用简体中文，保留必要的英文协议、指标名、API 路径、字段名和错误码。
+  兼容性与演进原则：
+    - 数据库表结构变更必须同时兼容 SQLite 与 MySQL，坚持“只增不删”，支持旧版本镜像回读与秒级回滚。
+    - 新增交互与编排能力优先通过 obshub-log-engine BFF、obshub-menu.js 扩展与 Nightingale/OTel 标准 API/配置编排实现，不 Fork 编译夜莺前端或 Go 内核。
+  安全与开源红线：
+    - 日志目录采集向导必须严格校验绝对路径，禁止 `..` 路径穿越，默认拒绝采集 `/etc/shadow`、`/.ssh`、`/proc`、容器宿主机敏感凭据目录。
+    - 告警自愈严禁开放“由大模型自由生成任意 Shell 在宿主机盲执行”；所有自动自愈动作必须命中预审白名单幂等剧本，且强制遵循“先抓现场留证 → 校验冷却锁与爆炸半径熔断锁 → 受控执行 → 验证指标恢复 → 写入审计战报”。
+    - 发送至外部或本地 LLM 的日志与 Span 上下文必须经过敏感信息脱敏（Bearer Token、密码、AK/SK、身份证/手机号）。
+    - 公开仓库代码、默认配置、演示脚本与截图中严禁出现企业内部私有域名、内网 IP 或真实业务名称。
+
+rules:
+  proposal:
+    - 明确列出建设动机（Why）、具体变更范围（What Changes）、新增/修改能力清单（Capabilities）、预期量化收益、系统影响范围、回滚边界及非目标（Out of Scope）。
+    - 清晰区分当前代码库已核实的既有能力、本次架构决策与实施阶段需验证的前提条件。
+  specs:
+    - 每项 Requirement 必须使用 SHALL 或 MUST 描述用户或外部系统可观察的行为契约。
+    - 每项 Requirement 至少包含一个 GIVEN/WHEN/THEN 正常场景及至少一个失败降级或安全边界场景。
+    - 规格聚焦产品契约、输入输出与安全护栏，不硬编码临时内部变量名。
+  design:
+    - 必须完整说明跨组件数据流（前端向导/抽屉 -> Gateway -> Log-Engine BFF -> N9E / VictoriaMetrics / OTel / Agent / LLM）、接口与存储兼容性、安全熔断机制及平滑回滚方案。
+    - 涉及自动自愈时必须明确定义分级策略（L1/L2/L3）、前置现场留证（Forensics）、冷却时间窗（Cooldown）和集群爆炸半径熔断阈值（Blast-Radius Circuit Breaker）。
+  tasks:
+    - 按可独立交付、可灰度上线的阶段（Phase 0 ~ Phase 4）拆分任务，每个实现任务必须紧跟最小自动化验证或冒烟测试任务。
+    - 独立列出数据库双引擎（SQLite/MySQL）兼容测试、开源内置 Compose 验证、dev02-hz 外接拓扑无损灰度及回滚演练任务。
+    - 未取得真实运行与浏览器可见验收证据前，不得将发布任务标记为已完成。
+
+operations:
+  apply:
+    guidance:
+      - 实施前检查 Git 状态，不在开源跟踪文件中引入任何企业内网 IP、私有域名或凭据。
+      - 按 Phase 顺序推进，每完成一个子能力先跑通本地单元与端到端回归，再进入下一子能力。
+      - 升级 dev02-hz 等存量环境前，必须先备份现有配置文件与数据库表，并使用 `--no-deps` 按组件精确滚动更新，严禁直接使用开源默认 compose 覆盖存量外接网络配置。
+      - 严禁执行 `docker system prune`、删除持久化数据卷或清空历史监控/日志数据。
+  archive:
+    guidance:
+      - 仅当 tasks.md 全部勾选完成，且同时具备本地开箱环境与目标测试环境（含浏览器可见交互与回滚演练）验收证据后方可归档。
+      - 归档摘要须记录 Git Commit / Tag、GHCR 多架构镜像 Digest、新增表清单、核心回归结果与回滚命令。

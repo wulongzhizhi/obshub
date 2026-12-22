@@ -1540,6 +1540,18 @@ async function eventDetails(item) {
       window.open("/jaeger/trace/" + encodeURIComponent(clean), "_blank");
     }
   };
+  const openAlertBtn = btn("⚡ 一键配告警", () => {
+    const f = event.fields || {};
+    const svc = f.service_name || f.service || event.store_name || "";
+    const kw = (event.level === "ERROR" || event.level === "FATAL") ? String(event.message || "").slice(0, 60) : "";
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({
+        type: "obshub-open-alert-wizard",
+        payload: { intent: "log_error_burst", target_type: "service", target_name: svc, keyword: kw, env: f.env || "", source: "log-detail" },
+      }, window.location.origin);
+    }
+  });
+  tools.append(openAlertBtn);
   const t = pageOfKind("trace");
   if (event.trace_id && t)
     tools.append(
@@ -1833,8 +1845,10 @@ function logFields(facets) {
         .join(" / ");
       if (!(item.name + " " + docs).toLowerCase().includes(term)) continue;
       const line = el("li"),
+        codeEl = el("code", "", item.name),
         meta = el("small", "", item.kind + (item.occurrences != null ? " · " + num(item.occurrences) : ""));
-      append(line, el("code", "", item.name), meta);
+      codeEl.title = item.name;
+      append(line, codeEl, meta);
       if (docs) line.append(el("span", "log-field-doc", docs));
       list.append(line);
     }
@@ -2738,6 +2752,26 @@ async function logSearchWorkbench(area, p) {
   exportBtn.title = "导出当前查询结果，支持最高 50,000 条流式导出";
   const saveViewBtn = btn("保存视图", saveCurrentView);
   saveViewBtn.title = "保存当前查询条件，之后可从「保存的检索」中再次执行";
+  const quickAlertBtn = btn("⚡ 一键配告警", () => {
+    const selOpt = store.options && store.selectedIndex >= 0 ? store.options[store.selectedIndex] : null;
+    const rawName = store.value && selOpt ? String(selOpt.textContent || "").trim() : "";
+    const targetName = rawName.replace(/-(prod|test|dev|staging|uat)$/i, "");
+    const kwVal = (lineInput && lineInput.value ? lineInput.value.trim() : "") || input.value.trim();
+    const payload = {
+      intent: "log_error_burst",
+      target_type: "service",
+      target_name: targetName,
+      keyword: kwVal.slice(0, 80),
+      env: activeEnv && activeEnv !== "all" ? activeEnv : "",
+      source: "log-search",
+    };
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
+    }
+  });
+  quickAlertBtn.type = "button";
+  quickAlertBtn.style.whiteSpace = "nowrap";
+  quickAlertBtn.title = "基于当前日志库与检索关键词一键配置 ERROR 激增告警";
   const actions = append(el("div", "lq-actions"), submit, saveViewBtn, exportBtn);
   function buildQuery() {
     const q = {
@@ -3100,6 +3134,7 @@ async function logSearchWorkbench(area, p) {
     kqlBox,
     timePicker,
     primaryRunBtn,
+    quickAlertBtn,
     moreMenu,
   );
   const builder = append(el("div", "lq-builder lq-compact-builder"), compactRow1, compactRow2);

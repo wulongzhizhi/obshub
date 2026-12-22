@@ -33,6 +33,7 @@ services:
       N9E_REDIS_TYPE: "${N9E_REDIS_TYPE:-standalone}"
       N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
       OBSHUB_SSL_URL: "${OBSHUB_SSL_URL:-http://obshub-ssl-monitor:19690}"
+      OBSHUB_JAEGER_URL: "${OBSHUB_JAEGER_URL:-http://obshub-jaeger:16686/jaeger}"
       OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
       YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
       OBSHUB_VM_USER: "${OBSHUB_VM_USER:-}"
@@ -177,6 +178,7 @@ services:
       N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
       N9E_BRIDGE_SECRET: "${N9E_BRIDGE_SECRET:-obshub-local-secret}"
       OBSHUB_SSL_URL: "${OBSHUB_SSL_URL:-http://obshub-ssl-monitor:19690}"
+      OBSHUB_JAEGER_URL: "${OBSHUB_JAEGER_URL:-http://obshub-jaeger:16686/jaeger}"
       OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
       YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
       OBSHUB_VM_USER: "${OBSHUB_VM_USER:-}"
@@ -301,6 +303,7 @@ services:
     environment:
       OBSHUB_JAEGER_OTLP_ENDPOINT: "${OBSHUB_JAEGER_OTLP_ENDPOINT:-obshub-jaeger:4317}"
       OBSHUB_JAEGER_OTLP_INSECURE: "${OBSHUB_JAEGER_OTLP_INSECURE:-true}"
+      OBSHUB_VM_WRITE_URL: "${OBSHUB_VM_WRITE_URL:-${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}}"
     volumes:
       - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
     command: ["--config=/etc/otelcol/config.yaml"]

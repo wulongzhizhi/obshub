@@ -26,5 +26,5 @@ COPY --chown=10001:10001 formats/ ./formats/
 USER 10001:10001
 EXPOSE 19680
 HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:19680/rd/health', timeout=3).close()" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:19680/health', timeout=3).close()" || exit 1
 CMD ["python", "-B", "app.py", "--role", "admin", "--host", "0.0.0.0", "--port", "19680"]

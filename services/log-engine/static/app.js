@@ -1996,7 +1996,7 @@ async function logSearchWorkbench(area, p) {
   // 界面精简（yxl-0.014-ha-rc.1）：已隐藏 KQL 框并统一为「Label + 关键词」组合检索，默认固定走 query_string 模式
   mode.value = "query_string";
   function updateHint() {
-    input.placeholder = '例：fields.server_name:"dev02-hz" AND level:ERROR';
+    input.placeholder = '例：fields.service_name:"obshub-demo-api" AND level:ERROR';
   }
   mode.onchange = () => {
     updateHint();

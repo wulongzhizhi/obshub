@@ -510,7 +510,7 @@ async function collectorHubWorkspace(area, page) {
   }
 
   async function previewVector(host) {
-    const target = host && host !== "*" ? host : (nodes[0]?.host || "dev01-hz");
+    const target = host && host !== "*" ? host : (nodes[0]?.host || "app-node-01");
     try {
       const res = await request("/rd/collectors/vector-preview?host=" + encodeURIComponent(target));
       const hint = el("div", "modal-info-banner",
@@ -522,7 +522,7 @@ async function collectorHubWorkspace(area, page) {
   }
 
   async function previewCategraf(host) {
-    const target = host && host !== "*" ? host : (nodes[0]?.host || "dev01-hz");
+    const target = host && host !== "*" ? host : (nodes[0]?.host || "app-node-01");
     try {
       const res = await request("/rd/collectors/categraf-preview?host=" + encodeURIComponent(target));
       const files = res.files || {};
@@ -590,7 +590,7 @@ async function collectorHubWorkspace(area, page) {
     const excArea = el("textarea"); excArea.rows = 4;
     excArea.value = (task.exclude || data.default_excludes || []).join("\n");
     const ctrArea = el("textarea"); ctrArea.rows = 4;
-    ctrArea.placeholder = "每行一个容器名前缀，如：\nim_analysis_project\neasybiz-ai-platform-test";
+    ctrArea.placeholder = "每行一个容器名前缀，如：\nnginx-gateway\norder-service";
     ctrArea.value = (task.containers || []).join("\n");
     const [keyWrap, keyInput] = field("目标日志库 API Key（该库首次托管时填写，已绑定可留空）", "password", "");
     const enabledBox = el("input"); enabledBox.type = "checkbox"; enabledBox.checked = editing ? Boolean(task.enabled) : true;
@@ -844,7 +844,7 @@ async function collectorHubWorkspace(area, page) {
     }
     if (activeTab === "vector") {
       const top = append(el("div", "toolbar"), btn("新增 Vector 采集任务", () => openVectorTaskModal()),
-        btn("预览合并配置", () => previewVector(nodes[0]?.host || "dev01-hz")));
+        btn("预览合并配置", () => previewVector(nodes[0]?.host || "app-node-01")));
       const cols = [
         ["任务名称", (t) => t.name],
         ["目标主机", (t) => t.host],
@@ -867,7 +867,7 @@ async function collectorHubWorkspace(area, page) {
     }
     if (activeTab === "categraf") {
       const top = append(el("div", "toolbar"), btn("新增 Categraf 指标配置", () => openCategrafModal()),
-        btn("预览配置包", () => previewCategraf(nodes[0]?.host || "dev01-hz")));
+        btn("预览配置包", () => previewCategraf(nodes[0]?.host || "app-node-01")));
       const cols = [
         ["配置名称", (c) => c.name],
         ["目标主机", (c) => c.host],
@@ -890,7 +890,7 @@ async function collectorHubWorkspace(area, page) {
     if (activeTab === "http_probes") {
       const top = append(el("div", "toolbar"),
         btn("新增 CDN / ESA / 前端拨测", () => openHttpProbeModal()),
-        btn("预览下发配置", () => previewCategraf(nodes[0]?.host || "dev01-hz")),
+        btn("预览下发配置", () => previewCategraf(nodes[0]?.host || "app-node-01")),
         btn("夜莺告警 PromQL 参考", openProbeAlertGuide));
       const cols = [
         ["任务名称", (p) => p.name],

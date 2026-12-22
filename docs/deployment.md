@@ -1,6 +1,8 @@
-# ObsHub 部署与镜像构建指南
+# ObsHub 进阶部署与镜像构建指南
 
-本文档涵盖 **本地单机体验**、**全栈生产部署（含 Kafka/ES）** 以及 **GitLab CI/CD 镜像构建与分发**。
+> 如果你是第一次接触 Docker 或监控系统，推荐先看：[小白零基础保姆级部署指南](quickstart-beginner.md)。
+
+本文档涵盖 **多场景编排**、**GitHub Actions / GitLab CI/CD 镜像构建与分发** 以及 **进阶排障**。
 
 ---
 
@@ -23,19 +25,19 @@ sudo sysctl -w vm.max_map_count=262144
 
 仓库通过 `docker-compose.yaml` Profile 提供 4 种开箱即用的场景，所有模式均内置 `obshub-bootstrap`（自动注册 Nightingale 数据源与 SSL 告警规则）：
 
-### 场景 1：默认全能体验版（`make up`，推荐）
+### 场景 1：默认全能体验版（`docker compose up -d` 或 `make up`，推荐）
 包含：`MySQL` + `Redis` + `VictoriaMetrics` + `Nightingale` + `Log Engine (local)` + `SSL Monitor` + `OTel Collector` + `Jaeger (内存存储)` + `Self Categraf` + `Gateway`。
 ```bash
-cp deploy/.env.example deploy/.env
-make up
-make demo   # 可选：注入一条带 TraceID 的测试链路与关联日志
+cd deploy
+docker compose pull && docker compose up -d
+# 或本地源码构建：make up
+python3 scripts/demo.py   # 可选：注入公开测试链路、日志与 SSL 域名
 ```
 访问 `http://127.0.0.1:18090`，默认账号 `root` / `root.2020`。
 
 ### 场景 2：极简轻量版（`make up-lite`）
 适合 `2 vCPU / 4 GB` 个人测试机或仅需「指标 + 驾驶舱 + 轻量日志 + SSL 监控」的场景，不启动 OTel Collector 与 Jaeger。
 ```bash
-cp deploy/.env.example deploy/.env
 make up-lite
 ```
 

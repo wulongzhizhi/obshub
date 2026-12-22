@@ -129,8 +129,22 @@
     style.textContent = `
       .obshub-group .obshub-chev { transition: transform 150ms ease; display: inline-flex; }
       .obshub-group.is-open .obshub-chev { transform: rotate(90deg); }
-      .obshub-subitem.is-active { background: var(--fc-sidemenu-item-active-bg, rgba(108, 83, 177, 0.14)) !important; font-weight: 600; }
-      .obshub-subitem.is-active span { color: var(--fc-sidemenu-item-active-text, #6c53b1) !important; }
+      .obshub-subitem.is-active { background: var(--obshub-active-bg, rgba(108, 83, 177, 0.14)) !important; font-weight: 600; }
+      .obshub-subitem.is-active span { color: var(--obshub-active-text, #6c53b1) !important; }
+      body.theme-dark .obshub-subitem.is-active { background: rgba(148, 112, 255, 0.22) !important; }
+      body.theme-dark .obshub-subitem.is-active span { color: #b89eff !important; }
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group),
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) *,
+      body.obshub-embed-active [id="#tailwind"] [data-radix-scroll-area-viewport] a:not(.obshub-subitem) {
+        --fc-sidemenu-item-active-bg: transparent !important;
+        --fc-sidemenu-item-active-text: var(--fc-sidemenu-item-text) !important;
+      }
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) [class*="bg-[var(--fc-sidemenu-item-active-bg)]"],
+      body.obshub-embed-active [id="#tailwind"] .side-menu-section-list > div:not(.obshub-group) a[aria-current="page"] {
+        background: transparent !important;
+        color: var(--fc-sidemenu-item-text) !important;
+        font-weight: 400 !important;
+      }
       #obshub-pane { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 40; background: var(--fc-fill-1, #f7f7f8); display: none; }
       #obshub-pane iframe { width: 100%; height: 100%; border: none; display: none; }
       #obshub-pane iframe.is-visible { display: block; }
@@ -283,7 +297,17 @@
     }
 
     syncIframeTheme();
+    document.body.classList.add("obshub-embed-active");
+    const sideEl = document.getElementById("#tailwind");
+    if (sideEl) {
+      sideEl.style.setProperty("--fc-sidemenu-item-active-bg", "transparent");
+      sideEl.style.setProperty("--fc-sidemenu-item-active-text", "var(--fc-sidemenu-item-text)");
+    }
     activeHref = href;
+    const expectedHash = "#" + href;
+    if (window.location.hash !== expectedHash) {
+      try { history.replaceState(null, "", expectedHash); } catch (_) { window.location.hash = expectedHash; }
+    }
     const baseHref = href.split("?")[0];
     let activeEl = null;
     document.querySelectorAll(".obshub-subitem").forEach((a) => {
@@ -291,15 +315,18 @@
       a.classList.toggle("is-active", matched);
       if (matched) activeEl = a;
     });
-    // Ensure parent group is expanded and active menu item is scrolled into view
+    // Accordion: keep only the active ObsHub group expanded so native Nightingale menus remain visible
     if (activeEl) {
       const groupWrap = activeEl.closest(".obshub-group");
-      if (groupWrap && !groupWrap.classList.contains("is-open")) {
+      if (groupWrap) {
         const gid = groupWrap.dataset.obshubGroup;
-        openState[gid] = true;
-        saveOpenState();
-        groupWrap.classList.add("is-open");
-        if (groupWrap.children[1]) groupWrap.children[1].style.height = "auto";
+        collapseOtherGroups(gid);
+        if (!groupWrap.classList.contains("is-open")) {
+          openState[gid] = true;
+          saveOpenState();
+          groupWrap.classList.add("is-open");
+          if (groupWrap.children[1]) groupWrap.children[1].style.height = "auto";
+        }
       }
       if (typeof activeEl.scrollIntoView === "function") {
         activeEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -307,11 +334,32 @@
     }
   }
 
+  function collapseOtherGroups(keepGroupId) {
+    document.querySelectorAll(".obshub-group").forEach((wrap) => {
+      const gid = wrap.dataset.obshubGroup;
+      if (gid && gid !== keepGroupId && wrap.classList.contains("is-open")) {
+        openState[gid] = false;
+        wrap.classList.remove("is-open");
+        if (wrap.children[1]) wrap.children[1].style.height = "0px";
+      }
+    });
+    saveOpenState();
+  }
+
   function hideEmbedded() {
+    document.body.classList.remove("obshub-embed-active");
+    const sideEl = document.getElementById("#tailwind");
+    if (sideEl) {
+      sideEl.style.removeProperty("--fc-sidemenu-item-active-bg");
+      sideEl.style.removeProperty("--fc-sidemenu-item-active-text");
+    }
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.display = "none";
     activeHref = null;
     document.querySelectorAll(".obshub-subitem").forEach((a) => a.classList.remove("is-active"));
+    if (window.location.hash && /^#\/(view|ssl-console|trace-console)/.test(window.location.hash)) {
+      try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch (_) {}
+    }
   }
 
   function buildGroup(group) {
@@ -349,7 +397,9 @@
     subWrap.appendChild(list);
     header.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation();
-      openState[group.id] = !openState[group.id];
+      const nextOpen = !openState[group.id];
+      if (nextOpen) collapseOtherGroups(group.id);
+      openState[group.id] = nextOpen;
       saveOpenState();
       wrap.classList.toggle("is-open", openState[group.id]);
       subWrap.style.height = openState[group.id] ? "auto" : "0px";
@@ -422,6 +472,10 @@
       const sched = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
       sched(prewarmLogIframe, { timeout: 2500 });
     }
+    const initHash = window.location.hash ? window.location.hash.slice(1) : "";
+    if (!activeHref && (initHash.startsWith("/view/") || initHash.startsWith("/ssl-console") || initHash.startsWith("/trace-console"))) {
+      setTimeout(() => showEmbedded(initHash), 50);
+    }
     return true;
   }
 
@@ -440,19 +494,30 @@
     characterData: true,
   });
 
-  // 2) Hook SPA history navigation (e.g. /login -> /landing)
+  // 2) Hook SPA history navigation (e.g. /login -> /landing or clicking native N9E menu)
+  let lastN9ePath = window.location.pathname;
   ["pushState", "replaceState"].forEach((fn) => {
     const orig = history[fn];
     if (typeof orig === "function") {
       history[fn] = function () {
         const ret = orig.apply(this, arguments);
+        if (window.location.pathname !== lastN9ePath) {
+          lastN9ePath = window.location.pathname;
+          if (activeHref) hideEmbedded();
+        }
         setTimeout(scheduleInject, 60);
         setTimeout(scheduleInject, 300);
         return ret;
       };
     }
   });
-  window.addEventListener("popstate", scheduleInject);
+  window.addEventListener("popstate", () => {
+    if (window.location.pathname !== lastN9ePath) {
+      lastN9ePath = window.location.pathname;
+      if (activeHref) hideEmbedded();
+    }
+    scheduleInject();
+  });
 
   // 3) Short boot-time fallback polling (stops immediately once mounted or after 8s)
   let pollTicks = 0;

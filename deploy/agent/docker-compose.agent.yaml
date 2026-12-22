@@ -56,4 +56,4 @@ services:
       - ../self-monitor/categraf/input.disk:/etc/categraf/conf/input.disk:ro
       - ../self-monitor/categraf/input.system:/etc/categraf/conf/input.system:ro
       - ../self-monitor/categraf/input.net:/etc/categraf/conf/input.net:ro
-    command: ["-configs", "/etc/categraf/conf"]
+    command: ["/usr/bin/categraf", "-configs", "/etc/categraf/conf"]

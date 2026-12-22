@@ -33,7 +33,6 @@ services:
     command: ["python3", "/bootstrap.py", "--init-config"]
 
   obshub-mysql:
-    profiles: ["lite", "default", "full"]
     image: mysql:8.4
     container_name: obshub-mysql
     restart: unless-stopped
@@ -52,7 +51,6 @@ services:
       retries: 20
 
   obshub-redis:
-    profiles: ["lite", "default", "full"]
     image: redis:7-alpine
     container_name: obshub-redis
     restart: unless-stopped
@@ -67,7 +65,6 @@ services:
       retries: 10
 
   victoriametrics:
-    profiles: ["lite", "default", "full"]
     image: victoriametrics/victoria-metrics:v1.79.12
     container_name: obshub-victoriametrics
     restart: unless-stopped
@@ -82,7 +79,7 @@ services:
       - obshub-net
 
   obshub-n9e:
-    image: flashcatcloud/nightingale:v9.4.0
+    image: "${N9E_IMAGE:-flashcatcloud/nightingale:latest}"
     container_name: obshub-n9e
     restart: unless-stopped
     environment:
@@ -97,10 +94,8 @@ services:
         condition: service_completed_successfully
       obshub-mysql:
         condition: service_healthy
-        required: false
       obshub-redis:
         condition: service_healthy
-        required: false
     command: ["/app/n9e"]
 
   obshub-bootstrap:
@@ -127,7 +122,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-obshub}/obshub-log-engine:${OBSHUB_TAG:-local}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-latest}"
     container_name: obshub-log-engine
     restart: unless-stopped
     environment:
@@ -156,7 +151,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-obshub}/obshub-log-engine:${OBSHUB_TAG:-local}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-latest}"
     container_name: obshub-log-transfer
     restart: unless-stopped
     environment:
@@ -185,7 +180,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-obshub}/obshub-ssl-monitor:${OBSHUB_TAG:-local}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-latest}"
     container_name: obshub-ssl-monitor
     restart: unless-stopped
     environment:
@@ -202,7 +197,6 @@ services:
       - obshub-n9e
 
   obshub-self-categraf:
-    profiles: ["lite", "default", "full"]
     image: flashcatcloud/categraf:latest
     container_name: obshub-self-categraf
     restart: unless-stopped
@@ -220,10 +214,9 @@ services:
       - victoriametrics
       - obshub-n9e
       - obshub-ssl-monitor
-    command: ["-configs", "/etc/categraf/conf"]
+    command: ["/usr/bin/categraf", "-configs", "/etc/categraf/conf"]
 
   obshub-jaeger:
-    profiles: ["default", "full", "external"]
     image: jaegertracing/all-in-one:1.62.0
     container_name: obshub-jaeger
     restart: unless-stopped
@@ -241,7 +234,6 @@ services:
       - obshub-net
 
   obshub-otel-collector:
-    profiles: ["default", "full", "external"]
     image: otel/opentelemetry-collector-contrib:0.114.0
     container_name: obshub-otel-collector
     restart: unless-stopped
@@ -260,7 +252,7 @@ services:
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
-    image: "${OBSHUB_REGISTRY:-obshub}/obshub-gateway:${OBSHUB_TAG:-local}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-gateway:${OBSHUB_TAG:-latest}"
     container_name: obshub-gateway
     restart: unless-stopped
     ports:
@@ -268,15 +260,10 @@ services:
     networks:
       - obshub-net
     depends_on:
-      obshub-n9e:
-        condition: service_started
-      obshub-log-engine:
-        condition: service_started
-      obshub-ssl-monitor:
-        condition: service_started
-      obshub-jaeger:
-        condition: service_started
-        required: false
+      - obshub-n9e
+      - obshub-log-engine
+      - obshub-ssl-monitor
+      - obshub-jaeger
 
   # === 全栈高吞吐可选组件 (make up-full) ===
   obshub-zookeeper:

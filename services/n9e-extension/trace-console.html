@@ -1196,7 +1196,7 @@ function isGatewayService(svc) {
 /**
  * Resolve the actual business service to correlate logs for, avoiding gateway hijacking:
  * 1) Currently inspected Span's service (if user opened a Span drawer)
- * 2) Explicitly selected service in the top filter dropdown (e.g. im-meeting-test)
+ * 2) Explicitly selected service in the top filter dropdown (e.g. obshub-demo-api)
  * 3) First non-gateway error Span's service (pinpoints the failing downstream service)
  * 4) First non-gateway service present in the trace
  * 5) Fallback to rootSvc

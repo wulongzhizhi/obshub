@@ -32,15 +32,15 @@ def render_n9e_config(src_dir: Path, dst_dir: Path) -> None:
     tpl_path = src_dir / "config.toml.tpl"
     tpl_text = tpl_path.read_text(encoding="utf-8")
     replacements = {
-        "${N9E_DB_USER}": os.environ.get("N9E_DB_USER", "root"),
-        "${N9E_DB_PASSWORD}": os.environ.get("N9E_DB_PASSWORD", os.environ.get("MYSQL_ROOT_PASSWORD", "1234")),
-        "${N9E_DB_HOST}": os.environ.get("N9E_DB_HOST", "obshub-mysql"),
-        "${N9E_DB_PORT}": os.environ.get("N9E_DB_PORT", "3306"),
-        "${N9E_DB_NAME}": os.environ.get("N9E_DB_NAME", "n9e_v6"),
-        "${N9E_REDIS_ADDR}": os.environ.get("N9E_REDIS_ADDR", "obshub-redis:6379"),
-        "${N9E_REDIS_PASSWORD}": os.environ.get("N9E_REDIS_PASSWORD", ""),
-        "${N9E_REDIS_DB}": os.environ.get("N9E_REDIS_DB", "0"),
-        "${N9E_VM_WRITE_URL}": os.environ.get("YXL_VM_WRITE_URL", "http://victoriametrics:8428/api/v1/write"),
+        "${N9E_DB_USER}": os.environ.get("N9E_DB_USER") or "root",
+        "${N9E_DB_PASSWORD}": os.environ.get("N9E_DB_PASSWORD") or os.environ.get("MYSQL_ROOT_PASSWORD") or "1234",
+        "${N9E_DB_HOST}": os.environ.get("N9E_DB_HOST") or "obshub-mysql",
+        "${N9E_DB_PORT}": os.environ.get("N9E_DB_PORT") or "3306",
+        "${N9E_DB_NAME}": os.environ.get("N9E_DB_NAME") or "n9e_v6",
+        "${N9E_REDIS_ADDR}": os.environ.get("N9E_REDIS_ADDR") or "obshub-redis:6379",
+        "${N9E_REDIS_PASSWORD}": os.environ.get("N9E_REDIS_PASSWORD") or "",
+        "${N9E_REDIS_DB}": os.environ.get("N9E_REDIS_DB") or "0",
+        "${N9E_VM_WRITE_URL}": os.environ.get("YXL_VM_WRITE_URL") or "http://victoriametrics:8428/api/v1/write",
     }
     for key, val in replacements.items():
         tpl_text = tpl_text.replace(key, val)
@@ -145,7 +145,7 @@ def seed_n9e() -> None:
     if vm_ds_id:
         _, rules_res = _http_json(f"{base_url}/api/n9e/busi-group/1/alert-rules", headers=jwt_headers)
         rule_names = {r.get("name") for r in (rules_res.get("dat") or []) if isinstance(r, dict)}
-        ssl_rule_name = "ObsHub SSL 证书临期告警 (<15天)"
+        ssl_rule_name = "ObsHub SSL 证书临期告警 (低于15天)"
         if ssl_rule_name not in rule_names:
             rule_payload = [
                 {
@@ -183,7 +183,8 @@ def seed_n9e() -> None:
                 payload=rule_payload,
                 headers=jwt_headers,
             )
-            print(f"[obshub-bootstrap] Seeded default SSL alert rule: status={st} err={res.get('err', '')}")
+            rule_errs = res.get("dat") if isinstance(res.get("dat"), dict) else {}
+            print(f"[obshub-bootstrap] Seeded default SSL alert rule: status={st} err={res.get('err', '')} rule_errs={rule_errs}")
 
 
 def main() -> None:

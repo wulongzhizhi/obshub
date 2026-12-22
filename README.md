@@ -16,6 +16,20 @@
 
 ---
 
+## 界面预览
+
+> 统一访问入口融合夜莺原生能力与 ObsHub 观澜四大核心控制台，支持浅色/深色主题实时同步。
+
+![监控驾驶舱总屏](docs/images/01-cockpit-overview.png)
+
+| 日志查询（多环境隔离 & 毫秒级检索） | 分布式链路追踪（OTel + Jaeger 瀑布图） |
+| --- | --- |
+| ![日志查询](docs/images/02-log-search.png) | ![链路追踪瀑布图](docs/images/03-trace-waterfall.png) |
+| **关联时间线（TraceID ↔ 日志双向串联）** | **SSL 证书到期监控（导入 + 远程 TLS 探测）** |
+| ![关联时间线](docs/images/04-log-timeline.png) | ![SSL 证书管理](docs/images/05-ssl-monitor.png) |
+
+---
+
 ## 整体架构概览
 
 ```mermaid
@@ -64,33 +78,34 @@ flowchart LR
 
 ---
 
-## 5 分钟快速启动（支持按场景一键部署）
+## 3 分钟快速启动（支持直接 `docker compose up -d`）
 
-前置依赖：`Docker`、`Docker Compose v2.20+`、`Make`（可选）。
+> 零基础新手推荐先看保姆级图文步骤：[小白零基础保姆级部署指南](docs/quickstart-beginner.md)
+
+前置依赖：`Docker`、`Docker Compose`（同时兼容 `docker compose` 与旧版 `docker-compose`，无需 `make`、无需手动配置 `.env`）。
 
 ```bash
-# 1. 克隆仓库并进入目录
-git clone <your-repo-url> obshub && cd obshub
+# 1. 克隆仓库并进入 deploy 目录
+git clone https://github.com/wulongzhizhi/obshub.git && cd obshub/deploy
 
-# 2. 初始化环境变量（默认即可本地运行，生产请修改密码与密钥）
-cp deploy/.env.example deploy/.env
+# 2. 方式 A：直接拉取预构建镜像并启动（推荐，无需本地编译）
+docker compose pull && docker compose up -d
 
-# 3. 按你的使用场景选择一条启动命令：
-make up          # 默认全能体验：N9E + VM + 驾驶舱 + 日志 + SSL + OTel/Jaeger + 自监控（推荐）
-# make up-lite   # 极简轻量版：不含 OTel/Jaeger，适合 2C4G 小内存测试机
-# make up-full   # 生产高吞吐版：启用 ZooKeeper + Kafka + Elasticsearch + Log Transfer
-# make up-external # 仅启动无状态计算层，对接外部已有 MySQL / Redis / VictoriaMetrics
+#    方式 B：本地从源码构建并启动（适合二次开发或内网离线环境）
+# docker compose up -d --build
 
-# 4. （可选）注入一条带 TraceID 的测试链路与关联日志，立即体验联动排障
-make demo
+# 3. （可选）注入一条带 TraceID 的测试链路、关联日志与公开 SSL 监控（www.baidu.com）
+python3 scripts/demo.py
 
-# 5. 查看运行状态
-make ps
+# 4. 查看运行状态（obshub-config-init 与 obshub-bootstrap 为 Exited(0) 属正常完成）
+docker compose ps
 ```
+
+> 习惯使用 `Makefile` 的研发也可在仓库根目录执行 `make up`（默认全能体验）、`make up-lite`（2C4G 极简版）、`make up-full`（Kafka+ES 高吞吐版）、`make up-external`（对接外部 DB/Redis/VM）或 `make demo`。
 
 > 启动时 `obshub-config-init` 与 `obshub-bootstrap` 会自动完成配置渲染、Nightingale 默认 `VictoriaMetrics` 数据源注册及 SSL 证书到期告警规则初始化，并由内置 `obshub-self-categraf` 采集本机与各组件指标，15 秒内驾驶舱即可看到实时数据。
 
-* **统一访问入口**：`http://127.0.0.1:18090`（可在 `.env` 中通过 `OBSHUB_PORT` 调整）
+* **统一访问入口**：`http://127.0.0.1:18090`（如需修改端口，复制 `.env.example` 为 `.env` 后调整 `OBSHUB_PORT`）
 * **默认登录账号**：`root` / `root.2020`（登录后请及时修改密码）
 * **OTLP 链路接收端口**：`4317`（gRPC）/ `4318`（HTTP）
 
@@ -98,8 +113,9 @@ make ps
 
 ## 文档导航
 
+* [docs/quickstart-beginner.md](docs/quickstart-beginner.md) — **小白零基础保姆级部署指南（推荐新手先看）**
 * [docs/architecture.md](docs/architecture.md) — 整体架构、核心使用场景与中间件作用详解
-* [docs/deployment.md](docs/deployment.md) — 轻量体验版 vs Kafka+ES 全栈部署、GitLab CI/CD 镜像构建与排障指南
+* [docs/deployment.md](docs/deployment.md) — 多场景进阶部署、GitHub/GitLab 镜像构建与排障指南
 * [docs/agent-guide.md](docs/agent-guide.md) — 被观测节点接入指南（Categraf、Vector 热更新、OTel JavaAgent）
 * [CHANGELOG.md](CHANGELOG.md) — 版本演进与功能变更记录
 

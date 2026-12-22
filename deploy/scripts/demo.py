@@ -141,7 +141,15 @@ def main() -> None:
 
     st_log, res_log = _req(f"{base}/rd/ingest", log_payload, headers={"X-YXL-Key": api_key})
     print(f"[demo] Sent correlated logs -> HTTP {st_log} {res_log}")
-    print(f"\nDemo ready! Open {base}/trace-console or search trace_id={trace_id} in 日志查询.")
+
+    # 5. Seed a public SSL probe target (www.baidu.com)
+    st_ssl, res_ssl = _req(
+        f"{base}/api/n9e/ssl/api/v1/ssl/probe",
+        {"hostname": "www.baidu.com", "port": 443},
+        headers=auth_headers,
+    )
+    print(f"[demo] Registered public SSL probe www.baidu.com:443 -> HTTP {st_ssl}")
+    print(f"\nDemo ready! Open {base}/#/trace-console or search trace_id={trace_id} in 日志查询.")
 
 
 if __name__ == "__main__":

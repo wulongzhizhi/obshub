@@ -1,10 +1,11 @@
-/* ObsHub Nightingale Sidebar Extension v0.3.22
+/* ObsHub Nightingale Sidebar Extension v0.3.23 (auto-synced with VERSION)
  * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理, 链路追踪 (/trace-console) into Nightingale native sidebar
  * - Mounts inside Nightingale's [data-radix-scroll-area-viewport] so expanded menus scroll natively without clipping
  * - Supports cross-iframe Trace <-> Log navigation (obshub-open-trace / obshub-open-logs / hashchange) with active menu highlight
  * - Quad Keep-Alive iframes (Cockpit + Log SPA + SSL console + Trace console) — zero reload & instant tab switching
  * - Triple-guard injection (characterData + SPA history hook + boot fallback) so menus render on first visit/login
  * - Collapsed by default with localStorage persistence + real-time Light/Dark theme sync
+ * - v0.3.18-opt: Event-driven brand sync (debounced MutationObserver + SPA hooks, zero setInterval polling, scoped to sidebar/header)
  */
 (function () {
   "use strict";
@@ -500,8 +501,11 @@
     else setTimeout(run, 16);
   }
 
-  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.24";
-  const OBSHUB_LOGO_VER = "v=0.3.24";
+  // v0.3.18-opt: __OBSHUB_VER__ is replaced from root VERSION during gateway Docker build
+  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=__OBSHUB_VER__";
+  const OBSHUB_LOGO_VER = "v=__OBSHUB_VER__";
+  let brandSyncTimer = null;
+
   function syncBrandTitle() {
     const title = (document.title || "").trim();
     if (!title || title === "Nightingale") {
@@ -529,9 +533,15 @@
         img.setAttribute("src", src.split("?")[0] + "?" + OBSHUB_LOGO_VER);
       }
     });
-    // Safe display-only text branding (touches only text nodes, preserves React handlers)
-    if (document.body) {
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    // v0.3.18-opt: Scope TreeWalker strictly to sidebar + top header (avoid scanning large log/dashboard DOM)
+    const roots = [];
+    const side = document.getElementById("#tailwind");
+    if (side) roots.push(side);
+    document.querySelectorAll('header, .n9e-page-header, [class*="page-header"]').forEach((el) => {
+      if (!side || !side.contains(el)) roots.push(el);
+    });
+    roots.forEach((root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
         const v = node.nodeValue;
@@ -547,7 +557,7 @@
           if (btn) btn.style.display = "none";
         }
       }
-      document.querySelectorAll('a[href*="flashcat.cloud"], a[href*="ccfos/nightingale"]').forEach((a) => {
+      root.querySelectorAll('a[href*="flashcat.cloud"], a[href*="ccfos/nightingale"]').forEach((a) => {
         const txt = (a.textContent || "").trim();
         if (txt.indexOf("问题") !== -1 || txt.indexOf("Issue") !== -1) {
           a.setAttribute("href", "https://github.com/wulongzhizhi/obshub/issues");
@@ -555,17 +565,28 @@
           a.setAttribute("href", "https://github.com/wulongzhizhi/obshub");
         }
       });
-    }
+    });
   }
+
+  function scheduleBrandSync() {
+    if (brandSyncTimer) return;
+    brandSyncTimer = setTimeout(() => {
+      brandSyncTimer = null;
+      syncBrandTitle();
+    }, 120);
+  }
+
   syncBrandTitle();
   const titleEl = document.querySelector("title");
   if (titleEl) {
-    new MutationObserver(syncBrandTitle).observe(titleEl, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(scheduleBrandSync).observe(titleEl, { childList: true, characterData: true, subtree: true });
   }
-  setInterval(syncBrandTitle, 1500);
 
-  // 1) Observe DOM additions AND async i18n text updates
-  new MutationObserver(scheduleInject).observe(document.documentElement, {
+  // 1) Observe DOM additions AND async i18n text updates (event-driven, zero polling)
+  new MutationObserver(() => {
+    scheduleInject();
+    scheduleBrandSync();
+  }).observe(document.documentElement, {
     childList: true,
     subtree: true,
     characterData: true,

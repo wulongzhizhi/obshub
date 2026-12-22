@@ -11,8 +11,13 @@ ENV NGINX_ENVSUBST_FILTER="OBSHUB_" \
     OBSHUB_JAEGER_UPSTREAM="obshub-jaeger:16686" \
     OBSHUB_OTEL_HTTP_UPSTREAM="obshub-otel-collector:4318"
 
+# v0.3.18-opt: Inject root VERSION into nginx template & obshub-menu.js at build time
+# so browser static-asset cache busting (?v=<VERSION>) stays automatically in sync on every release.
+COPY VERSION /etc/nginx/obshub/VERSION
 COPY services/gateway/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY services/n9e-extension/ /etc/nginx/obshub/
+RUN OBSHUB_VER="$(tr -d '[:space:]' < /etc/nginx/obshub/VERSION)" \
+    && sed -i "s/__OBSHUB_VER__/${OBSHUB_VER}/g" /etc/nginx/templates/default.conf.template /etc/nginx/obshub/obshub-menu.js
 
 EXPOSE 80
 

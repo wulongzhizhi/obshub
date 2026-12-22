@@ -144,13 +144,15 @@ server {
         proxy_read_timeout 180s;
     }
 
-    # 5a. Redirect legacy /nightingale-ai paths to /obshub-ai
+    # 5a. Redirect legacy /nightingale-ai paths to /obshub-ai (preserves host & port)
     location ~ ^/nightingale-ai(/.*)?$ {
         absolute_redirect off;
         return 302 /obshub-ai$1$is_args$args;
     }
 
     # 5b. Nightingale Entry JS Bundle (source-level brand text & route replacement — zero flicker)
+    # v0.3.18-opt: Bypass upstream 304 so sub_filter always runs on origin fetch, while returning
+    # immutable strong cache to browsers (cache-busted automatically via ?v=__OBSHUB_VER__ in index.html).
     location ~ ^/assets/index-.*\.js$ {
         proxy_pass http://$n9e_upstream;
         proxy_set_header Host $host;
@@ -164,13 +166,14 @@ server {
         sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
         sub_filter '/nightingale-ai' '/obshub-ai';
         sub_filter '\/nightingale-ai\/' '\/obshub-ai\/';
-        sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=0.3.24`';
-        sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=0.3.24`';
-        sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=0.3.24`';
-        add_header Cache-Control "no-cache";
+        sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=__OBSHUB_VER__`';
+        sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=__OBSHUB_VER__`';
+        sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=__OBSHUB_VER__`';
+        add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
-    # 6. Nightingale Web UI (injects ObsHub sidebar menus into HTML)
+    # 6. Nightingale Web UI (injects ObsHub sidebar menus & versioned asset URLs into HTML)
+    # v0.3.18-opt: Keep HTML no-cache so browsers pick up new ?v=__OBSHUB_VER__ immediately on upgrade.
     location / {
         proxy_pass http://$n9e_upstream;
         proxy_set_header Host $host;
@@ -181,9 +184,10 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 180s;
-        sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=0.3.24" /><title>ObsHub · 观澜</title>';
-        sub_filter '.js"></script>' '.js?v=0.3.24"></script>';
-        sub_filter '</body>' '<script src="/obshub-menu.js?v=0.3.24"></script></body>';
+        add_header Cache-Control "no-cache";
+        sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=__OBSHUB_VER__" /><title>ObsHub · 观澜</title>';
+        sub_filter '.js"></script>' '.js?v=__OBSHUB_VER__"></script>';
+        sub_filter '</body>' '<script src="/obshub-menu.js?v=__OBSHUB_VER__"></script></body>';
         sub_filter_once off;
     }
 }

@@ -4,12 +4,16 @@
 
 ## [v0.3.18] - 2026-12-22
 
-### ObsHub 原创品牌图标与界面门面升级（`services/gateway`, `services/n9e-extension` `v0.3.20`）
+### ObsHub 原创品牌图标、路由统一与网关性能优化（`services/gateway`, `services/n9e-extension` `v0.3.23`）
 - **新增 100% 原创纯代码 SVG 品牌视觉资产（`services/n9e-extension/brand/`）**：
-  - 设计并纳入 **OH 脉冲合体（OH Monogram）** 原创矢量徽标，提供浅色/深色展开版（`obshub-logo-light.svg` / `obshub-logo-dark.svg`）与折叠/Favicon 图标版（`obshub-icon.svg` / `obshub-icon-dark.svg`），零版权风险且高分屏清晰无锯齿。
-- **网关层无侵入品牌替换（`services/gateway/nginx.conf.template`, `obshub-menu.js` `v0.3.20`）**：
-  - 在 `obshub-gateway` 拦截 `/image/favicon.*`、`/image/logo*.png|svg`、`/image/login-logo.png` 并以 `image/svg+xml` 返回 ObsHub 原创图标，保持 `obshub-n9e` 上游内核 100% 纯净，未来升级夜莺版本不丢品牌；
-  - 通过 `sub_filter` 与 `syncBrandTitle()` 统一浏览器标签页标题为 `ObsHub · 观澜` 与自定义 Favicon。
+  - 设计并纳入 **OH 脉冲合体（OH Monogram）** 鲜亮电光紫原创矢量徽标，提供浅色/深色展开版（`obshub-logo-light.svg` / `obshub-logo-dark.svg`）与折叠/Favicon 图标版（`obshub-icon.svg` / `obshub-icon-dark.svg`），零版权风险且高分屏清晰无锯齿。
+- **网关层无侵入品牌与路由统一（`services/gateway/nginx.conf.template`, `Dockerfile`）**：
+  - 拦截 `/favicon.ico`、`/image/obshub-favicon.svg`、`/image/logo*.png|svg`、`/image/login-logo.png` 并以 `image/svg+xml` 输出，保持 `obshub-n9e` 上游内核 100% 纯净；
+  - 对入口 JS（`/assets/index-*.js`）执行源头 `sub_filter`：将 `/nightingale-ai` 路由整体迁移为 `/obshub-ai`（兼容旧路径相对 `302` 跳转），并将打字机欢迎语与引导卡片源头替换为 `ObsHub AI` / `快速了解 ObsHub`，彻底消除打字机闪烁；
+  - **性能优化**：入口 JS 启用 `Cache-Control: public, max-age=31536000, immutable` 强缓存（上游请求清空 `If-Modified-Since`/`If-None-Match` 保证首次拉取必经 `sub_filter`），`index.html` 保持 `no-cache`，并在 Docker 构建期自动注入根目录 `VERSION` 作为 `?v=<VERSION>` 版本戳，实现零手动维护的发版自动清缓存。
+- **前端体验与性能打磨（`services/n9e-extension/obshub-menu.js` `v0.3.23`）**：
+  - 登录后及点击「首页」默认直达「监控驾驶舱 · 监控总屏」，隐藏商业推广按钮；
+  - 移除 `1.5s` `setInterval` 全量 DOM 轮询，改为节流事件驱动（`MutationObserver` + SPA 路由钩子）且仅扫描侧边栏与顶部 Header，消除大页面主线程开销。
 - **文档与预览图更新**：
   - 重新截取 `docs/images/01-cockpit-overview.png` ~ `05-ssl-monitor.png` 全部 5 张 1440×900 高清界面预览图，并在 `README.md` 展示新品牌标识与 Apache-2.0 上游致谢（Powered by Nightingale）。
 

@@ -500,8 +500,8 @@
     else setTimeout(run, 16);
   }
 
-  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.22";
-  const OBSHUB_LOGO_VER = "v=0.3.22";
+  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.23";
+  const OBSHUB_LOGO_VER = "v=0.3.23";
   function syncBrandTitle() {
     const title = (document.title || "").trim();
     if (!title || title === "Nightingale") {
@@ -523,7 +523,7 @@
       link.href = OBSHUB_FAVICON_URL;
       document.head.appendChild(link);
     }
-    document.querySelectorAll('img[src*="/image/logo"]').forEach((img) => {
+    document.querySelectorAll('img[src*="/image/logo"], img[src*="/image/login-logo"]').forEach((img) => {
       const src = img.getAttribute("src") || "";
       if (src.indexOf(OBSHUB_LOGO_VER) === -1) {
         img.setAttribute("src", src.split("?")[0] + "?" + OBSHUB_LOGO_VER);

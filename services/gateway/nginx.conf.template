@@ -149,11 +149,16 @@ server {
         proxy_pass http://$n9e_upstream;
         proxy_set_header Host $host;
         proxy_set_header Accept-Encoding "";
+        proxy_set_header If-Modified-Since "";
+        proxy_set_header If-None-Match "";
         sub_filter_types application/javascript text/javascript;
         sub_filter_once off;
         sub_filter 'brand:`NightingaleAI`' 'brand:`ObsHub AI`';
         sub_filter '`Nightingale AI`' '`ObsHub AI`';
         sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
+        sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=0.3.23`';
+        sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=0.3.23`';
+        sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=0.3.23`';
         add_header Cache-Control "no-cache";
     }
 
@@ -168,8 +173,9 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 180s;
-        sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=0.3.22" /><title>ObsHub · 观澜</title>';
-        sub_filter '</body>' '<script src="/obshub-menu.js?v=0.3.22"></script></body>';
-        sub_filter_once on;
+        sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=0.3.23" /><title>ObsHub · 观澜</title>';
+        sub_filter '.js"></script>' '.js?v=0.3.23"></script>';
+        sub_filter '</body>' '<script src="/obshub-menu.js?v=0.3.23"></script></body>';
+        sub_filter_once off;
     }
 }

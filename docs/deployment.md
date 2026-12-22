@@ -103,20 +103,26 @@ ObsHub 的所有核心中间件（MySQL、Redis、VictoriaMetrics、Kafka、Elas
 
 ---
 
-## 三、在 GitLab 中构建与分发 Docker 镜像
+## 三、镜像版本矩阵与 GitHub / GitLab CI/CD 分发
 
-仓库根目录已提供 [.gitlab-ci.yml](../.gitlab-ci.yml)，支持自动构建以下三个自包含业务镜像并推送至 GitLab Container Registry（或 Harbor）：
-* `obshub-log-engine`（[services/log-engine/Dockerfile](../services/log-engine/Dockerfile)）
-* `obshub-ssl-monitor`（[services/ssl-monitor/Dockerfile](../services/ssl-monitor/Dockerfile)）
-* `obshub-gateway`（[services/gateway/Dockerfile](../services/gateway/Dockerfile)）
+### 1. 镜像清单与版本锁定矩阵
 
-### 1. 配置 GitLab CI/CD 变量
-在 GitLab 项目 `Settings -> CI/CD -> Variables` 中确认或覆盖：
-* 默认使用 GitLab 内置变量 `CI_REGISTRY`、`CI_REGISTRY_IMAGE`、`CI_REGISTRY_USER`、`CI_REGISTRY_PASSWORD`；
-* 如需推送到外部 Harbor，可配置 `CI_REGISTRY`、`HARBOR_USER`、`HARBOR_PASSWORD`；
-* 如构建机处于国内网络环境，可设置构建参数 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
+ObsHub 平台 5 个核心镜像统一托管于 `ghcr.io/wulongzhizhi/`（或内网 GitLab/Harbor），标签与仓库 `VERSION` 保持一致；所有第三方开源中间件均锁定精确版本（不使用 `:latest`）：
 
-### 2. 触发构建与使用镜像
+| 类别 | 镜像名 | 锁定版本 / 说明 |
+| --- | --- | --- |
+| **ObsHub 平台镜像（5 个）** | `obshub-gateway`、`obshub-log-engine`、`obshub-ssl-monitor` | `${OBSHUB_TAG:-v0.3.17}`（其中 `config-init` / `bootstrap` 复用 `obshub-ssl-monitor`） |
+| | `obshub-n9e` | `${OBSHUB_TAG:-v0.3.17}`（同时打 `:v9.4.0`，基于 Nightingale `v9.4.0`） |
+| | `obshub-categraf` | `${OBSHUB_TAG:-v0.3.17}`（同时打 `:v0.5.29`，Alpine 精简版，体积较官方 656 MB 缩减至 ~281 MB，省 ~375 MB） |
+| **公共中间件镜像** | `mysql` / `redis` / `victoriametrics` | `8.4` / `7.4-alpine` / `v1.79.12` |
+| | `jaegertracing/all-in-one` / `otel-collector-contrib` | `1.62.0` / `0.114.0` |
+| | `elasticsearch` / `kafka` / `zookeeper` *(full)* | `8.5.3` / `2.13-2.8.1` / `3.9` |
+
+### 2. GitHub Actions & GitLab CI/CD 自动构建
+* **GitHub Actions**（[.github/workflows/docker-publish.yml](../.github/workflows/docker-publish.yml)）：推送 `main` 或打 `v*` Tag 时自动构建 `linux/amd64` + `linux/arm64` 多架构镜像并推送至 `ghcr.io/wulongzhizhi/`。
+* **GitLab CI/CD**（[.gitlab-ci.yml](../.gitlab-ci.yml)）：在 GitLab `Settings -> CI/CD -> Variables` 配置 `CI_REGISTRY` / `CI_REGISTRY_USER` / `CI_REGISTRY_PASSWORD`（国内构建机可附加 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`），自动构建并推送上述 5 个镜像。
+
+### 3. 触发构建与使用镜像
 * 推送代码到 `main` 分支或打 Git Tag（如 `v0.3.17`）时，流水线会自动构建并打上 `<VERSION>` 与 `latest` 标签。
 * 目标服务器拉取运行时，只需在 `deploy/.env` 中设置：
   ```env

@@ -3,7 +3,6 @@ stages:
 
 variables:
   DOCKER_TLS_CERTDIR: "/certs"
-  PLATFORMS: "linux/amd64"
 
 .build_template: &build_template
   stage: build
@@ -58,3 +57,31 @@ build:gateway:
         .
     - docker push "$CI_REGISTRY_IMAGE/obshub-gateway:$APP_VERSION"
     - docker push "$CI_REGISTRY_IMAGE/obshub-gateway:latest"
+
+build:n9e:
+  <<: *build_template
+  script:
+    - |
+      docker build \
+        -t "$CI_REGISTRY_IMAGE/obshub-n9e:$APP_VERSION" \
+        -t "$CI_REGISTRY_IMAGE/obshub-n9e:v9.4.0" \
+        -t "$CI_REGISTRY_IMAGE/obshub-n9e:latest" \
+        -f services/n9e/Dockerfile \
+        services/n9e
+    - docker push "$CI_REGISTRY_IMAGE/obshub-n9e:$APP_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-n9e:v9.4.0"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-n9e:latest"
+
+build:categraf:
+  <<: *build_template
+  script:
+    - |
+      docker build \
+        -t "$CI_REGISTRY_IMAGE/obshub-categraf:$APP_VERSION" \
+        -t "$CI_REGISTRY_IMAGE/obshub-categraf:v0.5.29" \
+        -t "$CI_REGISTRY_IMAGE/obshub-categraf:latest" \
+        -f services/categraf/Dockerfile \
+        services/categraf
+    - docker push "$CI_REGISTRY_IMAGE/obshub-categraf:$APP_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-categraf:v0.5.29"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-categraf:latest"

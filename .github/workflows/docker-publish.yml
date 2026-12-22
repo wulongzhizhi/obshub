@@ -25,12 +25,23 @@ jobs:
           - name: obshub-log-engine
             context: services/log-engine
             dockerfile: services/log-engine/Dockerfile
+            extra_tag: ""
           - name: obshub-ssl-monitor
             context: services/ssl-monitor
             dockerfile: services/ssl-monitor/Dockerfile
+            extra_tag: ""
           - name: obshub-gateway
             context: .
             dockerfile: services/gateway/Dockerfile
+            extra_tag: ""
+          - name: obshub-n9e
+            context: services/n9e
+            dockerfile: services/n9e/Dockerfile
+            extra_tag: "v9.4.0"
+          - name: obshub-categraf
+            context: services/categraf
+            dockerfile: services/categraf/Dockerfile
+            extra_tag: "v0.5.29"
 
     steps:
       - name: Checkout
@@ -58,7 +69,11 @@ jobs:
           fi
           OWNER_LOWER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER_LOWER}/${{ matrix.name }}"
-          echo "tags=${IMAGE}:latest,${IMAGE}:${VERSION_TAG}" >> "$GITHUB_OUTPUT"
+          TAGS="${IMAGE}:latest,${IMAGE}:${VERSION_TAG}"
+          if [[ -n "${{ matrix.extra_tag }}" ]]; then
+            TAGS="${TAGS},${IMAGE}:${{ matrix.extra_tag }}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6

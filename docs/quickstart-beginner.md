@@ -23,7 +23,12 @@ docker --version && (docker compose version || docker-compose --version)
   sudo systemctl enable --now docker
   ```
 
-> **提示**：你的机器最低建议 **2 核 4G 内存**（只跑基础版）或 **4 核 8G 内存**（开启 Kafka+ES 全栈版）。
+> **机器配置参考**：
+> - **默认内置版**（最推荐）：最低 **2 核 4G**，长期稳定建议 **4 核 4~8G**；
+> - **全栈版（含 Kafka + ES）**：最低 **4 核 8G**，稳定运行建议 **8 核 16G**；
+> - **已有外部数据库/中间件**：只需 **2 核 2~4G** 跑 ObsHub 控制台即可。
+>
+> 各中间件详细 CPU / 内存占用表见：[资源容量与中间件配置评估](deployment.md#一环境准备与资源容量评估)。
 
 ---
 

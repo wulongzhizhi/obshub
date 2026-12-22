@@ -84,6 +84,8 @@ flowchart LR
 
 前置依赖：`Docker`、`Docker Compose`（同时兼容 `docker compose` 与旧版 `docker-compose`，无需 `make`、无需手动配置 `.env`）。
 
+> **资源建议**：默认内置版最低 `2C4G`（推荐 `4C4~8G`）；全栈 Kafka+ES 版最低 `4C8G`（推荐 `8C16G`）；纯计算层外接已有中间件仅需 `2C2~4G`。详见 [各中间件 CPU/内存评估表](docs/deployment.md#一环境准备与资源容量评估)。
+
 ```bash
 # 1. 克隆仓库并进入 deploy 目录
 git clone https://github.com/wulongzhizhi/obshub.git && cd obshub/deploy
@@ -115,7 +117,7 @@ docker compose ps
 
 * [docs/quickstart-beginner.md](docs/quickstart-beginner.md) — **小白零基础保姆级部署指南（推荐新手先看）**
 * [docs/architecture.md](docs/architecture.md) — 整体架构、核心使用场景与中间件作用详解
-* [docs/deployment.md](docs/deployment.md) — 多场景进阶部署、GitHub/GitLab 镜像构建与排障指南
+* [docs/deployment.md](docs/deployment.md) — 多场景进阶部署、**各中间件资源容量评估**、外部中间件替换与 CI/CD 镜像构建指南
 * [docs/agent-guide.md](docs/agent-guide.md) — 被观测节点接入指南（Categraf、Vector 热更新、OTel JavaAgent）
 * [CHANGELOG.md](CHANGELOG.md) — 版本演进与功能变更记录
 

@@ -6,18 +6,42 @@
 
 ---
 
-## 一、环境准备
+## 一、环境准备与资源容量评估
 
 * Docker `>= 24.0`
-* Docker Compose `v2.20+`
-* 建议最低资源：
-  * **轻量体验模式**：2 vCPU / 4 GB RAM
-  * **全栈模式（含 Kafka + ES）**：4 vCPU / 8 GB RAM（需保证宿主机 `vm.max_map_count >= 262144`）
+* Docker Compose `v2.20+`（或兼容 `docker-compose`）
+* 如启用内置 Elasticsearch（`full` 模式），请先在 Linux 宿主机调大虚拟内存映射上限：
+  ```bash
+  sudo sysctl -w vm.max_map_count=262144
+  ```
 
-```bash
-# 如启用 Elasticsearch，请先在 Linux 宿主机执行：
-sudo sysctl -w vm.max_map_count=262144
-```
+### 1. 整机稳定配置建议（含中间件）
+
+> ObsHub 自身无状态计算层（`n9e` + `log-engine` + `ssl-monitor` + `gateway` + `self-categraf`）实测常驻仅约 **0.5~1 核 CPU、~0.4~1.5 GB 内存**，整机资源大头主要在数据库与检索中间件。
+
+| 部署形态 | 最低起步 | **推荐稳定配置** | 适用规模与说明 |
+| --- | --- | --- | --- |
+| **仅计算层（全外接外部中间件）**<br>（`docker-compose.external.yaml`） | 1 核 / 1 GB | **2 核 / 2~4 GB** | 企业已有 RDS / Redis / VM / ES 时独立部署控制台 |
+| **标准内置版（默认）**<br>（MySQL + Redis + VM + Jaeger 内存 + OTel） | 2 核 / 4 GB | **4 核 / 4~8 GB** | 实测常驻约 `1.0~1.5 GB`，适合个人、测试环境或 1~5 台主机 |
+| **全栈内置版（`--profile full`）**<br>（含 Kafka + ZooKeeper + Elasticsearch） | 4 核 / 8 GB | **8 核 / 16 GB** | ES 与 Kafka 占整体资源 70% 以上，适合中小团队 5~20 台主机长期稳定运行 |
+| **生产中大型规模**（20~50+ 台主机） | 8 核 / 16 GB | **16 核 / 32 GB**（建议 ES/MySQL 独立拆分） | 保障 ES 堆内存 + OS Page Cache 充裕，建议挂载 **50~100 GB+ SSD** |
+
+### 2. 各中间件 CPU 与内存需求明细
+
+| 中间件 | 角色定位 | 最低 CPU / 内存 | **推荐稳定 CPU / 内存** | 资源特性与调优建议 |
+| --- | --- | --- | --- | --- |
+| **Elasticsearch** *(全栈模式)* | 日志与链路检索引擎 | 2 核 / 2 GB | **4 核 / 4~8 GB** | **最耗资源组件**。JVM 堆（`.env` 中 `ES_JAVA_OPTS`）建议设为分配内存的 50%（如 `-Xms2g -Xmx2g`），余下留给 OS Page Cache；建议开启 `RD_ES_MESSAGE_WILDCARD=0` 降耗。 |
+| **MySQL (8.4)** | 夜莺元数据存储 | 0.5 核 / 512 MB | **1~2 核 / 1~2 GB** | 空载约占 525 MB，生产建议替换外部独立 RDS。 |
+| **Kafka** *(全栈模式)* | 日志削峰消息队列 | 0.5 核 / 512 MB | **1~2 核 / 1~2 GB** | 正常负载约占 620 MB，依赖磁盘顺序写与 Page Cache 缓冲突发流量。 |
+| **VictoriaMetrics** | 核心时序指标库 (TSDB) | 0.5 核 / 256 MB | **1~2 核 / 1~2 GB** | 极省资源（单机约 70~220 MB），看板高并发或指标基数上涨时优先扩内存。 |
+| **OTel Collector** | 链路降噪与尾采样网关 | 0.25 核 / 256 MB | **0.5~1 核 / 512 MB~1 GB** | 尾采样（`tail_sampling`）需在内存暂存 5s 活跃 Trace，`memory_limiter` 建议为容器上限的 75%。 |
+| **Jaeger** | 链路查询与存储引擎 | 0.25 核 / 256 MB | **0.5~1 核 / 512 MB~1 GB** | 对接 ES 时自身极轻（~25~50 MB）；内置 `memory` 模式内存随保留 Span 增长，建议 512 MB~1 GB。 |
+| **ZooKeeper** *(全栈模式)* | Kafka 元数据协调 | 0.2 核 / 256 MB | **0.5 核 / 512 MB** | 实测仅占 ~80 MB。 |
+| **Redis (7)** | 夜莺 JWT 会话与状态缓存 | 0.2 核 / 128 MB | **0.5 核 / 256~512 MB** | 内存型轻量组件（空载 ~6 MB，实网 ~100~256 MB）。 |
+| **Nginx** (`obshub-gateway`) | 统一入口网关与鉴权代理 | 0.1 核 / 64 MB | **0.5 核 / 128~256 MB** | 实测仅占 5~15 MB，已开启无临时文件缓冲直透与长连接复用。 |
+
+### 3. 被观测节点（Agent 端）资源开销
+* 业务机运行 `categraf` + `vector` + `yxl_collector_sync.py` 实测合计约 **150~250 MB 内存、0.05~0.2 核 CPU**，可通过容器或 systemd 限额保护业务进程。
 
 ---
 
@@ -111,5 +135,8 @@ ObsHub 的所有核心中间件（MySQL、Redis、VictoriaMetrics、Kafka、Elas
    * 检查 `obshub-log-engine` 日志确认 `RD_INGEST_MODE` 与实际启动的中间件一致（轻量模式为 `local`，全栈模式为 `kafka`）。
 3. **Trace 控制台打开跳转 401/302 登录页**
    * 需先通过 `obshub-gateway` 入口登录 Nightingale（写入 `obshub_n9e_token` Cookie），不要直接绕过网关访问后端端口。
-4. **Nightingale 首次启动数据库初始化慢**
-   * 首次启动时 `obshub-mysql` 会执行 `deploy/initsql/` 初始化表结构，`obshub-n9e` 会在健康检查通过后自动拉起，请等待约 20~30 秒。
+4. **Nightingale 首次启动数据库初始化慢 / 外部空库怎么建表**
+   * 首次启动时 `obshub-mysql` 会初始化库表，`obshub-config-init` 会自动等待 MySQL 握手与 Redis 就绪，请等待约 20~30 秒；
+   * 若切换为外部全新 MySQL/RDS，只需预先 `CREATE DATABASE <N9E_DB_NAME>;` 并授权，Nightingale v9 启动时会自动初始化全部 161 张表，无需手工导入 SQL。
+5. **刚启动 15 秒内驾驶舱主机数据为空**
+   * 内置 `obshub-self-categraf` 采集周期为 15 秒，加上 VictoriaMetrics 刷盘窗口，首次启动后约 **20~30 秒** 驾驶舱才会展示 `obshub-center` 的 CPU/内存指标，刷新页面即可看到。

@@ -1,0 +1,1412 @@
+<!--
+  ObsHub Trace Console (SkyWalking-style)
+  Version: v0.3.4
+  Changelog:
+    - v0.1.0: Initial lightweight SkyWalking-style split view (waterfall, self-time, stats table, span drawer, 24h UTC+8).
+    - v0.2.0: Default limit=20 (cuts payload 3.14MB -> 1.16MB), non-blocking operations fetch + 60s cache, AbortController.
+    - v0.3.0: Eliminate double-query (1h->2h) waterfall, persist user lookback/limit/service preferences,
+              sessionStorage services cache (2m TTL) for parallel t=0ms boot, clear versioned comments.
+    - v0.3.1: Remove slow "原版 Jaeger" UI button; upgrade openRelatedLogs() to isolate test/prod stores & env,
+              prefer exact TraceID match, fallback to service+env+time-window (+ERROR level on error traces) via postMessage.
+    - v0.3.2: Fix gateway rootSvc hijacking in openRelatedLogs() via resolveTargetService(t)
+              (selectedSpan > serviceSelect > non-gateway error Span > non-gateway Span > rootSvc).
+    - v0.3.3: Add in-flight debounce lock, same-origin cookie auth fallback, trace_id field priority probe,
+              two-stage fallback (ERROR -> all levels, ±60s test / ±30s prod), and correlate_mode banner params.
+    - v0.3.4: Parallel boot when prefs.service or traceId is present, 150ms filter debounce,
+              and parent hash TraceID fallback so log->trace jumps never miss out-of-window traces.
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>调用链瀑布图 · ObsHub</title>
+<script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("theme");
+      var dark = q === "dark" || (!q && window.parent && window.parent !== window && window.parent.document.body.classList.contains("theme-dark"));
+      document.documentElement.dataset.n9eTheme = dark ? "dark" : "light";
+    } catch (e) {
+      document.documentElement.dataset.n9eTheme = "light";
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --sub-bg: #f4f5f7;
+    --hover-bg: #f9fafb;
+    --selected-bg: #f3eefc;
+    --text: #181c25;
+    --muted: #657386;
+    --border: #e3e5ea;
+    --input-bg: #ffffff;
+    --primary: #6c53b1;
+    --primary-hover: #5b439c;
+    --primary-soft: #f3eefc;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --warn: #d97706;
+    --warn-bg: #fef3c7;
+    --err: #dc2626;
+    --err-bg: #fee2e2;
+  }
+  html[data-n9e-theme="dark"] {
+    --bg: #0c0c0e;
+    --card: #161618;
+    --sub-bg: #1c1c20;
+    --hover-bg: #222228;
+    --selected-bg: rgba(148, 112, 255, 0.16);
+    --text: #f2f2f2;
+    --muted: #9ca3af;
+    --border: #2c2c32;
+    --input-bg: #25252a;
+    --primary: #9470ff;
+    --primary-hover: #a587ff;
+    --primary-soft: rgba(148, 112, 255, 0.16);
+    --ok: #4ade80;
+    --ok-bg: rgba(33, 196, 93, 0.16);
+    --warn: #fbbf24;
+    --warn-bg: rgba(245, 194, 10, 0.16);
+    --err: #f87171;
+    --err-bg: rgba(239, 67, 67, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+  }
+  .ico { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .is-spinning { animation: spin 0.85s linear infinite; }
+
+  /* Top Filter Bar */
+  .topbar {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    font-size: 14px;
+    margin-right: 4px;
+    color: var(--text);
+  }
+  .brand svg { color: var(--primary); width: 16px; height: 16px; }
+  select, input {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  select:focus, input:focus { border-color: var(--primary); }
+  button {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: all 0.12s;
+  }
+  button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
+  .btn-xs { height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .tz-tag {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--muted);
+    background: var(--sub-bg);
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+
+  /* Split Workspace */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 340px 1fr;
+  }
+
+  /* Left Trace List */
+  .left-pane {
+    background: var(--card);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .list-head {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--sub-bg);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .trace-list {
+    flex: 1;
+    overflow-y: auto;
+  }
+  .trace-item {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    border-left: 3px solid transparent;
+    transition: background 0.1s;
+  }
+  .trace-item:hover { background: var(--hover-bg); }
+  .trace-item.active {
+    background: var(--selected-bg);
+    border-left-color: var(--primary);
+  }
+  .ti-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .ti-op {
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-all;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .dur-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .dur-ok { background: var(--ok-bg); color: var(--ok); }
+  .dur-warn { background: var(--warn-bg); color: var(--warn); }
+  .dur-err { background: var(--err-bg); color: var(--err); }
+  .ti-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .ti-svc {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .svc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .err-badge {
+    background: var(--err-bg);
+    color: var(--err);
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  /* Right Detail Pane */
+  .right-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+  }
+  .detail-head {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .dh-left { min-width: 0; }
+  .dh-title {
+    font-size: 14.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .dh-sub {
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .dh-sub code {
+    background: var(--sub-bg);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: ui-monospace, monospace;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .dh-actions { display: flex; align-items: center; gap: 8px; }
+  .view-tabs {
+    display: inline-flex;
+    background: var(--sub-bg);
+    padding: 2px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .view-tab {
+    height: 24px;
+    padding: 0 10px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    border-radius: 4px;
+  }
+  .view-tab.active {
+    background: var(--card);
+    color: var(--primary);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  /* Waterfall Table */
+  .detail-body {
+    flex: 1;
+    overflow: auto;
+    padding: 12px 14px;
+  }
+  .wf-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .wf-head, .wf-row {
+    display: grid;
+    grid-template-columns: minmax(280px, 38%) 78px 78px 1fr;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+  }
+  .wf-head {
+    background: var(--sub-bg);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11.5px;
+    padding: 7px 10px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  .wf-row {
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.1s;
+  }
+  .wf-row:hover { background: var(--hover-bg); }
+  .wf-row.selected { background: var(--selected-bg); }
+  .wf-row.is-err { background: rgba(220, 38, 38, 0.04); }
+  .wf-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    padding-right: 8px;
+  }
+  .wf-toggle {
+    width: 16px;
+    height: 16px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .wf-svc-tag {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-weight: 600;
+    flex-shrink: 0;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wf-op-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .wf-num {
+    text-align: right;
+    padding-right: 10px;
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .wf-num strong { color: var(--text); font-weight: 600; }
+  .wf-ruler {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--muted);
+    padding-left: 4px;
+  }
+  .wf-track {
+    position: relative;
+    height: 18px;
+    background: var(--sub-bg);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .wf-bar {
+    position: absolute;
+    top: 3px;
+    height: 12px;
+    border-radius: 2px;
+    min-width: 2px;
+    opacity: 0.88;
+  }
+  .wf-bar-lbl {
+    position: absolute;
+    top: 1px;
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  /* Stats Table */
+  .stats-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .stats-table th {
+    text-align: left;
+    padding: 8px 10px;
+    background: var(--sub-bg);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+  }
+  .stats-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .stats-table tr:hover td { background: var(--hover-bg); }
+
+  /* Span Drawer */
+  .drawer-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(12, 16, 24, 0.25);
+    display: none;
+    justify-content: flex-end;
+    z-index: 100;
+  }
+  .drawer-mask.open { display: flex; }
+  .drawer {
+    width: 500px;
+    max-width: 92vw;
+    height: 100%;
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.16);
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer-head {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .drawer-head h3 { font-size: 14px; font-weight: 700; word-break: break-all; }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 14px 16px; }
+  .sec-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 14px 0 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+  .sec-title:first-child { margin-top: 0; }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 6px 10px;
+    font-size: 12px;
+  }
+  .kv-k { color: var(--muted); }
+  .kv-v { word-break: break-all; font-family: ui-monospace, monospace; }
+  .tag-row {
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    gap: 8px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .tag-row:hover { background: var(--hover-bg); }
+  .tag-k { color: var(--muted); word-break: break-all; }
+  .tag-v { word-break: break-all; font-family: ui-monospace, monospace; cursor: pointer; }
+  .log-card {
+    background: var(--sub-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+  .log-ts { font-size: 11px; color: var(--muted); margin-bottom: 4px; font-family: ui-monospace, monospace; }
+  .empty-state {
+    padding: 48px 20px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .toast {
+    position: fixed;
+    bottom: 16px;
+    right: 18px;
+    background: #181c25;
+    color: #fff;
+    padding: 8px 13px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: none;
+    z-index: 200;
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><line x1="8.7" y1="7.3" x2="15.3" y2="10.7"/><line x1="8.7" y1="16.7" x2="15.3" y2="13.3"/></svg>
+      <span>调用链追踪</span>
+    </span>
+    <select id="svcSelect" aria-label="选择服务" style="min-width:165px" onchange="onServiceChange()">
+      <option value="">加载服务中...</option>
+    </select>
+    <select id="opSelect" aria-label="选择端点" style="max-width:210px">
+      <option value="">全部端点 (Operation)</option>
+    </select>
+    <select id="statusSelect" aria-label="状态筛选">
+      <option value="all">全部状态</option>
+      <option value="error">仅异常 (Error)</option>
+    </select>
+    <select id="lookbackSelect" aria-label="时间范围" onchange="clearTraceIdAndSearch()">
+      <option value="900">最近 15 分钟</option>
+      <option value="3600">最近 1 小时</option>
+      <option value="7200" selected>最近 2 小时</option>
+      <option value="21600">最近 6 小时</option>
+      <option value="86400">最近 24 小时</option>
+    </select>
+    <input id="minDurInput" type="number" min="0" placeholder="最小耗时 ms" style="width:105px" />
+    <input id="traceIdInput" placeholder="Trace ID 直查..." style="width:155px" onkeydown="if(event.key==='Enter') searchTraces()" />
+    <select id="sortSelect" aria-label="排序方式" onchange="renderTraceList()">
+      <option value="recent">最新优先</option>
+      <option value="slowest">最慢优先</option>
+      <option value="spans">Span 最多</option>
+    </select>
+    <select id="limitSelect" aria-label="条数限制" onchange="clearTraceIdAndSearch()">
+      <option value="20" selected>20 条</option>
+      <option value="50">50 条</option>
+      <option value="100">100 条</option>
+    </select>
+    <button class="primary" id="searchBtn" onclick="searchTraces()">
+      <svg id="searchIcon" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      <span id="searchBtnText">查询</span>
+    </button>
+    <span class="tz-tag">UTC+8 · 24小时制</span>
+  </div>
+
+  <div class="workspace">
+    <div class="left-pane">
+      <div class="list-head">
+        <span id="listSummary">等待查询...</span>
+        <span id="queryCost"></span>
+      </div>
+      <div class="trace-list" id="traceList">
+        <div class="empty-state">正在加载调用链数据...</div>
+      </div>
+    </div>
+
+    <div class="right-pane">
+      <div class="detail-head" id="detailHead" style="display:none">
+        <div class="dh-left">
+          <div class="dh-title" id="dhTitle">-</div>
+          <div class="dh-sub" id="dhSub"></div>
+        </div>
+        <div class="dh-actions">
+          <div class="view-tabs">
+            <button class="view-tab active" id="tabWaterfall" onclick="switchView('waterfall')">瀑布图</button>
+            <button class="view-tab" id="tabStats" onclick="switchView('stats')">统计表</button>
+          </div>
+          <button class="btn-xs" onclick="openRelatedLogs()">关联日志</button>
+        </div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="empty-state">请在左侧选择一条 Trace 查看瀑布图与 Span 详情</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Span Detail Drawer -->
+  <div class="drawer-mask" id="spanDrawer" onclick="if(event.target===this) closeDrawer()">
+    <div class="drawer">
+      <div class="drawer-head">
+        <h3 id="drawerTitle">Span 详情</h3>
+        <button class="btn-xs" onclick="closeDrawer()">✕</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const API = "/jaeger/api";
+const PREFS_KEY = "obshub_trace_prefs_v1";
+const SVC_CACHE_KEY = "obshub_trace_svcs_v1";
+const PALETTE = ["#6c53b1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#6366f1", "#14b8a6", "#f97316"];
+let serviceColors = new Map();
+let traces = [];
+let selectedTraceId = null;
+let selectedSpanId = null;
+let currentView = "waterfall";
+let collapsedSpans = new Set();
+let opsCache = new Map(); // svc -> { ts, ops }
+let activeSearchCtrl = null;
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, s => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[s]));
+}
+
+function toast(m) {
+  const el = document.getElementById("toast");
+  el.textContent = m;
+  el.style.display = "block";
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.style.display = "none", 2600);
+}
+
+function copyText(val) {
+  navigator.clipboard?.writeText(String(val)).then(() => toast("已复制到剪贴板")).catch(() => {});
+}
+
+function svcColor(name) {
+  if (!serviceColors.has(name)) {
+    serviceColors.set(name, PALETTE[serviceColors.size % PALETTE.length]);
+  }
+  return serviceColors.get(name);
+}
+
+function fmtDurUs(us) {
+  if (us < 1000) return `${Math.round(us)}µs`;
+  if (us < 1000000) return `${(us / 1000).toFixed(2)}ms`;
+  return `${(us / 1000000).toFixed(2)}s`;
+}
+
+function pad(n) { return String(n).padStart(2, "0"); }
+
+function fmtTime24(ms) {
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return sameDay ? `今天 ${hm}` : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+}
+
+function fmtFull24(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+}
+
+function fmtRelative(ms) {
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return "刚刚";
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  if (h < 24) return rm > 0 ? `${h} 小时 ${rm} 分钟前` : `${h} 小时前`;
+  return `${Math.floor(h / 24)} 天前`;
+}
+
+function isErrorSpan(span) {
+  return (span.tags || []).some(t =>
+    (t.key === "error" && (t.value === true || t.value === "true")) ||
+    (t.key === "otel.status_code" && t.value === "ERROR")
+  );
+}
+
+function summarizeTrace(t) {
+  const spans = t.spans || [];
+  const procs = t.processes || {};
+  let minStart = Infinity, maxEnd = 0, errCount = 0;
+  const svcSet = new Set();
+  for (const s of spans) {
+    if (s.startTime < minStart) minStart = s.startTime;
+    const end = s.startTime + s.duration;
+    if (end > maxEnd) maxEnd = end;
+    const pName = (procs[s.processID] && procs[s.processID].serviceName) || "unknown";
+    svcSet.add(pName);
+    if (isErrorSpan(s)) errCount++;
+  }
+  const rootSpan = spans.find(s => !(s.references || []).some(r => r.refType === "CHILD_OF")) || spans[0];
+  const rootSvc = rootSpan ? ((procs[rootSpan.processID] && procs[rootSpan.processID].serviceName) || "") : "";
+  return {
+    raw: t,
+    traceID: t.traceID,
+    rootOp: rootSpan ? rootSpan.operationName : t.traceID,
+    rootSvc,
+    startMs: Math.floor(minStart / 1000),
+    minStartUs: minStart,
+    totalUs: Math.max(1, maxEnd - minStart),
+    spanCount: spans.length,
+    svcCount: svcSet.size,
+    errCount
+  };
+}
+
+function loadPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+  } catch (e) {
+    return {};
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({
+      service: document.getElementById("svcSelect").value,
+      lookback: document.getElementById("lookbackSelect").value,
+      limit: document.getElementById("limitSelect").value
+    }));
+  } catch (e) {}
+}
+
+function applyServiceOptions(list, preferredSvc) {
+  const sel = document.getElementById("svcSelect");
+  sel.innerHTML = list.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("") || '<option value="">无服务</option>';
+  if (preferredSvc && list.includes(preferredSvc)) {
+    sel.value = preferredSvc;
+  }
+  return sel.value || list[0] || "";
+}
+
+async function loadServices(preferredSvc) {
+  // Use 2-minute sessionStorage cache so init() can start searchTraces() at t=0ms
+  let cachedList = null;
+  try {
+    const raw = sessionStorage.getItem(SVC_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.list) && parsed.list.length && (Date.now() - parsed.ts) < 120000) {
+        cachedList = parsed.list;
+      }
+    }
+  } catch (e) {}
+
+  if (cachedList) {
+    const chosen = applyServiceOptions(cachedList, preferredSvc);
+    // Background refresh without blocking
+    fetch(`${API}/services`).then(r => r.json()).then(d => {
+      const fresh = (d && d.data) || [];
+      if (fresh.length) {
+        try { sessionStorage.setItem(SVC_CACHE_KEY, JSON.stringify({ ts: Date.now(), list: fresh })); } catch (e) {}
+      }
+    }).catch(() => {});
+    return chosen;
+  }
+
+  const res = await fetch(`${API}/services`);
+  const d = await res.json();
+  const list = (d && d.data) || [];
+  try { sessionStorage.setItem(SVC_CACHE_KEY, JSON.stringify({ ts: Date.now(), list })); } catch (e) {}
+  return applyServiceOptions(list, preferredSvc);
+}
+
+async function loadOperations(svc) {
+  const sel = document.getElementById("opSelect");
+  sel.innerHTML = '<option value="">全部端点 (Operation)</option>';
+  if (!svc) return;
+  const cached = opsCache.get(svc);
+  if (cached && (Date.now() - cached.ts) < 60000) {
+    sel.innerHTML += cached.ops.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+    return;
+  }
+  try {
+    const res = await fetch(`${API}/services/${encodeURIComponent(svc)}/operations`);
+    const d = await res.json();
+    const ops = (d && d.data) || [];
+    opsCache.set(svc, { ts: Date.now(), ops });
+    if (document.getElementById("svcSelect").value === svc) {
+      sel.innerHTML += ops.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+    }
+  } catch (e) {}
+}
+
+let searchDebounceTimer = null;
+
+function scheduleSearch() {
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => searchTraces(), 150);
+}
+
+function clearTraceIdAndSearch() {
+  const tidEl = document.getElementById("traceIdInput");
+  if (tidEl) tidEl.value = "";
+  savePrefs();
+  scheduleSearch();
+}
+
+function onServiceChange() {
+  const svc = document.getElementById("svcSelect").value;
+  const tidEl = document.getElementById("traceIdInput");
+  if (tidEl) tidEl.value = "";
+  savePrefs();
+  loadOperations(svc); // non-blocking parallel fetch
+  scheduleSearch();
+}
+
+async function searchTraces(autoExpandIfEmpty = false) {
+  if (activeSearchCtrl) activeSearchCtrl.abort();
+  activeSearchCtrl = new AbortController();
+  const signal = activeSearchCtrl.signal;
+
+  const btn = document.getElementById("searchBtn");
+  const ico = document.getElementById("searchIcon");
+  const txt = document.getElementById("searchBtnText");
+  btn.disabled = true;
+  ico.classList.add("is-spinning");
+  txt.textContent = "查询中";
+
+  const t0 = performance.now();
+  try {
+    const traceId = document.getElementById("traceIdInput").value.trim();
+    if (traceId) {
+      const res = await fetch(`${API}/traces/${encodeURIComponent(traceId)}`, { signal });
+      const d = await res.json();
+      traces = ((d && d.data) || []).map(summarizeTrace);
+    } else {
+      const svc = document.getElementById("svcSelect").value;
+      if (!svc) {
+        traces = [];
+        renderTraceList();
+        return;
+      }
+      const op = document.getElementById("opSelect").value;
+      const lookbackSec = Number(document.getElementById("lookbackSelect").value || 3600);
+      const limit = Number(document.getElementById("limitSelect")?.value || 20);
+      const minDur = Number(document.getElementById("minDurInput").value || 0);
+      const status = document.getElementById("statusSelect").value;
+      const endUs = Date.now() * 1000;
+      const startUs = endUs - lookbackSec * 1000000;
+      const params = new URLSearchParams({
+        service: svc,
+        start: String(startUs),
+        end: String(endUs),
+        limit: String(limit)
+      });
+      if (op) params.set("operation", op);
+      if (minDur > 0) params.set("minDuration", `${minDur}ms`);
+      if (status === "error") params.set("tags", JSON.stringify({ error: "true" }));
+
+      const res = await fetch(`${API}/traces?${params.toString()}`, { signal });
+      const d = await res.json();
+      traces = ((d && d.data) || []).map(summarizeTrace);
+
+      if (autoExpandIfEmpty && traces.length === 0 && lookbackSec < 7200) {
+        document.getElementById("lookbackSelect").value = "7200";
+        return searchTraces(false);
+      }
+    }
+    const cost = Math.round(performance.now() - t0);
+    document.getElementById("queryCost").textContent = `${cost}ms`;
+    renderTraceList();
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    toast("查询失败：" + (e.message || "网络异常"));
+  } finally {
+    btn.disabled = false;
+    ico.classList.remove("is-spinning");
+    txt.textContent = "查询";
+  }
+}
+
+function renderTraceList() {
+  const sort = document.getElementById("sortSelect").value;
+  const sorted = [...traces].sort((a, b) => {
+    if (sort === "slowest") return b.totalUs - a.totalUs;
+    if (sort === "spans") return b.spanCount - a.spanCount;
+    return b.startMs - a.startMs;
+  });
+
+  document.getElementById("listSummary").textContent = `共 ${sorted.length} 条链路`;
+  const listEl = document.getElementById("traceList");
+  if (!sorted.length) {
+    listEl.innerHTML = '<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围</div>';
+    document.getElementById("detailHead").style.display = "none";
+    document.getElementById("detailBody").innerHTML = '<div class="empty-state">暂无可展示的调用链</div>';
+    selectedTraceId = null;
+    return;
+  }
+
+  if (!selectedTraceId || !sorted.some(x => x.traceID === selectedTraceId)) {
+    selectedTraceId = sorted[0].traceID;
+    collapsedSpans.clear();
+  }
+
+  listEl.innerHTML = sorted.map(t => {
+    const durCls = t.errCount > 0 || t.totalUs >= 1000000 ? "dur-err" : t.totalUs >= 200000 ? "dur-warn" : "dur-ok";
+    const errBadge = t.errCount > 0 ? `<span class="err-badge">${t.errCount} 错误</span>` : "";
+    const activeCls = t.traceID === selectedTraceId ? "active" : "";
+    return `<div class="trace-item ${activeCls}" onclick="selectTrace('${esc(t.traceID)}')">
+      <div class="ti-top">
+        <div class="ti-op" title="${esc(t.rootOp)}">${esc(t.rootOp)}</div>
+        <span class="dur-pill ${durCls}">${esc(fmtDurUs(t.totalUs))}</span>
+      </div>
+      <div class="ti-meta">
+        <span class="ti-svc">
+          <span class="svc-dot" style="background:${svcColor(t.rootSvc)}"></span>
+          <span>${esc(t.rootSvc)} · ${t.spanCount} Spans</span>
+          ${errBadge}
+        </span>
+        <span title="${esc(fmtFull24(t.startMs))}">${esc(fmtTime24(t.startMs))} · ${esc(fmtRelative(t.startMs))}</span>
+      </div>
+    </div>`;
+  }).join("");
+
+  renderSelectedTrace();
+}
+
+function selectTrace(traceId) {
+  selectedTraceId = traceId;
+  selectedSpanId = null;
+  collapsedSpans.clear();
+  renderTraceList();
+}
+
+function switchView(view) {
+  currentView = view;
+  document.getElementById("tabWaterfall").classList.toggle("active", view === "waterfall");
+  document.getElementById("tabStats").classList.toggle("active", view === "stats");
+  renderSelectedTrace();
+}
+
+function buildSpanTree(traceSummary) {
+  const raw = traceSummary.raw;
+  const procs = raw.processes || {};
+  const map = new Map();
+  const nodes = (raw.spans || []).map(s => {
+    const svc = (procs[s.processID] && procs[s.processID].serviceName) || "unknown";
+    const parentRef = (s.references || []).find(r => r.refType === "CHILD_OF" || r.refType === "FOLLOWS_FROM");
+    const n = {
+      span: s,
+      spanID: s.spanID,
+      parentID: parentRef ? parentRef.spanID : null,
+      svc,
+      op: s.operationName,
+      startUs: s.startTime,
+      endUs: s.startTime + s.duration,
+      durationUs: s.duration,
+      selfUs: s.duration,
+      isErr: isErrorSpan(s),
+      children: []
+    };
+    map.set(n.spanID, n);
+    return n;
+  });
+
+  const roots = [];
+  for (const n of nodes) {
+    if (n.parentID && map.has(n.parentID) && n.parentID !== n.spanID) {
+      map.get(n.parentID).children.push(n);
+    } else {
+      roots.push(n);
+    }
+  }
+
+  function sortAndCalcSelf(node) {
+    node.children.sort((a, b) => a.startUs - b.startUs);
+    let childCovered = 0;
+    const intervals = [];
+    for (const c of node.children) {
+      sortAndCalcSelf(c);
+      const cs = Math.max(node.startUs, c.startUs);
+      const ce = Math.min(node.endUs, c.endUs);
+      if (ce > cs) intervals.push([cs, ce]);
+    }
+    intervals.sort((a, b) => a[0] - b[0]);
+    let curS = -1, curE = -1;
+    for (const [s, e] of intervals) {
+      if (s > curE) {
+        if (curE > curS) childCovered += (curE - curS);
+        curS = s; curE = e;
+      } else {
+        curE = Math.max(curE, e);
+      }
+    }
+    if (curE > curS) childCovered += (curE - curS);
+    node.selfUs = Math.max(0, node.durationUs - childCovered);
+  }
+
+  roots.sort((a, b) => a.startUs - b.startUs);
+  roots.forEach(sortAndCalcSelf);
+  return { roots, nodes, map };
+}
+
+function renderSelectedTrace() {
+  const t = traces.find(x => x.traceID === selectedTraceId);
+  if (!t) return;
+
+  document.getElementById("detailHead").style.display = "flex";
+  document.getElementById("dhTitle").innerHTML = `
+    <span>${esc(t.rootOp)}</span>
+    ${t.errCount > 0 ? `<span class="err-badge">${t.errCount} 个异常 Span</span>` : ""}
+  `;
+  document.getElementById("dhSub").innerHTML = `
+    <span>TraceID: <code title="点击复制" onclick="copyText('${esc(t.traceID)}')">${esc(t.traceID)}</code></span>
+    <span>开始: ${esc(fmtFull24(t.startMs))}</span>
+    <span>总耗时: <strong>${esc(fmtDurUs(t.totalUs))}</strong></span>
+    <span>${t.spanCount} Spans · ${t.svcCount} 服务</span>
+  `;
+
+  const { roots, nodes, map } = buildSpanTree(t);
+  window.__currentSpanMap = map;
+  window.__currentTraceSummary = t;
+
+  const body = document.getElementById("detailBody");
+  if (currentView === "stats") {
+    const agg = new Map();
+    for (const n of nodes) {
+      const k = n.svc + "||" + n.op;
+      if (!agg.has(k)) agg.set(k, { svc: n.svc, op: n.op, count: 0, errs: 0, totalUs: 0, selfUs: 0, maxUs: 0 });
+      const g = agg.get(k);
+      g.count++;
+      if (n.isErr) g.errs++;
+      g.totalUs += n.durationUs;
+      g.selfUs += n.selfUs;
+      if (n.durationUs > g.maxUs) g.maxUs = n.durationUs;
+    }
+    const rows = Array.from(agg.values()).sort((a, b) => b.selfUs - a.selfUs);
+    body.innerHTML = `<div class="wf-card">
+      <table class="stats-table">
+        <thead>
+          <tr><th>服务</th><th>端点 (Operation)</th><th>次数</th><th>异常</th><th>Self 耗时</th><th>总耗时</th><th>Self 占比</th><th>最大耗时</th></tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => {
+            const pct = ((r.selfUs / t.totalUs) * 100).toFixed(1);
+            return `<tr>
+              <td><span class="wf-svc-tag" style="background:${svcColor(r.svc)}1a;color:${svcColor(r.svc)}">${esc(r.svc)}</span></td>
+              <td>${esc(r.op)}</td>
+              <td>${r.count}</td>
+              <td>${r.errs > 0 ? `<span class="err-badge">${r.errs}</span>` : "0"}</td>
+              <td><strong>${esc(fmtDurUs(r.selfUs))}</strong></td>
+              <td>${esc(fmtDurUs(r.totalUs))}</td>
+              <td>${pct}%</td>
+              <td>${esc(fmtDurUs(r.maxUs))}</td>
+            </tr>`;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>`;
+    return;
+  }
+
+  // Flatten visible tree rows
+  const flat = [];
+  function walk(node, depth) {
+    flat.push({ node, depth });
+    if (!collapsedSpans.has(node.spanID)) {
+      for (const c of node.children) walk(c, depth + 1);
+    }
+  }
+  roots.forEach(r => walk(r, 0));
+
+  const totalUs = t.totalUs;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(p => fmtDurUs(totalUs * p));
+
+  body.innerHTML = `<div class="wf-card">
+    <div class="wf-head">
+      <div>服务 / 端点 (点击 Span 查看详情)</div>
+      <div class="wf-num">自身耗时</div>
+      <div class="wf-num">总耗时</div>
+      <div class="wf-ruler">${ticks.map(x => `<span>${esc(x)}</span>`).join("")}</div>
+    </div>
+    ${flat.map(({ node, depth }) => {
+      const leftPct = Math.max(0, ((node.startUs - t.minStartUs) / totalUs) * 100);
+      const widthPct = Math.max(0.4, Math.min(100 - leftPct, (node.durationUs / totalUs) * 100));
+      const color = node.isErr ? "#dc2626" : svcColor(node.svc);
+      const hasKids = node.children.length > 0;
+      const isCol = collapsedSpans.has(node.spanID);
+      const selCls = node.spanID === selectedSpanId ? "selected" : "";
+      const errCls = node.isErr ? "is-err" : "";
+      const lblLeft = leftPct > 70 ? `right:${(100 - leftPct + 1).toFixed(2)}%` : `left:${Math.min(92, leftPct + widthPct + 0.8).toFixed(2)}%`;
+
+      return `<div class="wf-row ${selCls} ${errCls}" onclick="openSpanDrawer('${esc(node.spanID)}')">
+        <div class="wf-name" style="padding-left:${depth * 14}px">
+          ${hasKids
+            ? `<button class="wf-toggle" onclick="event.stopPropagation();toggleSpan('${esc(node.spanID)}')">${isCol ? "▸" : "▾"}</button>`
+            : '<span style="width:16px;flex-shrink:0"></span>'}
+          <span class="wf-svc-tag" style="background:${color}1a;color:${color}">${esc(node.svc)}</span>
+          <span class="wf-op-txt" title="${esc(node.op)}">${esc(node.op)}</span>
+          ${node.isErr ? '<span class="err-badge">ERR</span>' : ""}
+        </div>
+        <div class="wf-num">${esc(fmtDurUs(node.selfUs))}</div>
+        <div class="wf-num"><strong>${esc(fmtDurUs(node.durationUs))}</strong></div>
+        <div class="wf-track">
+          <div class="wf-bar" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${color}"></div>
+          <span class="wf-bar-lbl" style="${lblLeft}">${esc(fmtDurUs(node.durationUs))}</span>
+        </div>
+      </div>`;
+    }).join("")}
+  </div>`;
+}
+
+function toggleSpan(spanId) {
+  if (collapsedSpans.has(spanId)) collapsedSpans.delete(spanId);
+  else collapsedSpans.add(spanId);
+  renderSelectedTrace();
+}
+
+function openSpanDrawer(spanId) {
+  selectedSpanId = spanId;
+  const node = window.__currentSpanMap && window.__currentSpanMap.get(spanId);
+  const t = window.__currentTraceSummary;
+  if (!node || !t) return;
+  renderSelectedTrace();
+
+  const s = node.span;
+  const offsetUs = Math.max(0, node.startUs - t.minStartUs);
+  document.getElementById("drawerTitle").textContent = `${node.svc} · ${node.op}`;
+
+  const tags = (s.tags || []).map(tag => `
+    <div class="tag-row">
+      <div class="tag-k">${esc(tag.key)}</div>
+      <div class="tag-v" title="点击复制" onclick="copyText(${JSON.stringify(String(tag.value))})">${esc(tag.value)}</div>
+    </div>
+  `).join("") || '<div style="color:var(--muted);font-size:12px">无 Tags</div>';
+
+  const logs = (s.logs || []).map(lg => {
+    const fHtml = (lg.fields || []).map(f => `<div><span style="color:var(--muted)">${esc(f.key)}:</span> <span style="font-family:ui-monospace,monospace;word-break:break-all">${esc(f.value)}</span></div>`).join("");
+    return `<div class="log-card"><div class="log-ts">${esc(fmtFull24(Math.floor(lg.timestamp / 1000)))}</div>${fHtml}</div>`;
+  }).join("") || '<div style="color:var(--muted);font-size:12px">无 Logs / Events</div>';
+
+  document.getElementById("drawerBody").innerHTML = `
+    <div class="sec-title">基本信息</div>
+    <div class="kv-grid">
+      <div class="kv-k">Service</div><div class="kv-v">${esc(node.svc)}</div>
+      <div class="kv-k">Operation</div><div class="kv-v">${esc(node.op)}</div>
+      <div class="kv-k">Span ID</div><div class="kv-v">${esc(node.spanID)}</div>
+      <div class="kv-k">Parent ID</div><div class="kv-v">${esc(node.parentID || "-")}</div>
+      <div class="kv-k">开始时间</div><div class="kv-v">${esc(fmtFull24(Math.floor(node.startUs / 1000)))} (偏移 +${esc(fmtDurUs(offsetUs))})</div>
+      <div class="kv-k">耗时拆解</div><div class="kv-v">总 ${esc(fmtDurUs(node.durationUs))} / 自身 ${esc(fmtDurUs(node.selfUs))}</div>
+      <div class="kv-k">状态</div><div class="kv-v">${node.isErr ? '<span class="err-badge">Error</span>' : '<span style="color:var(--ok);font-weight:600">OK</span>'}</div>
+    </div>
+    <div class="sec-title">Tags (${(s.tags || []).length})</div>
+    <div>${tags}</div>
+    <div class="sec-title">Logs / Events (${(s.logs || []).length})</div>
+    <div>${logs}</div>
+  `;
+  document.getElementById("spanDrawer").classList.add("open");
+}
+
+function closeDrawer() {
+  document.getElementById("spanDrawer").classList.remove("open");
+}
+
+let cachedStores = null;
+
+async function fetchStoresSafe() {
+  if (cachedStores) return cachedStores;
+  try {
+    const tok = localStorage.getItem("access_token") || "";
+    const headers = tok ? { Authorization: "Bearer " + tok } : {};
+    const r = await fetch("/rd/search/stores", { headers, credentials: "same-origin" });
+    if (r.ok) {
+      const d = await r.json();
+      cachedStores = d.items || [];
+      return cachedStores;
+    }
+  } catch (_) {}
+  return [];
+}
+
+function detectEnvFromService(svc) {
+  return /(^|[-_])(test|dev|qa|uat|staging)($|[-_])/i.test(svc || "") ? "test" : "prod";
+}
+
+function isGatewayService(svc) {
+  return /(^|[-_])gateway($|[-_])/i.test(svc || "");
+}
+
+/**
+ * Resolve the actual business service to correlate logs for, avoiding gateway hijacking:
+ * 1) Currently inspected Span's service (if user opened a Span drawer)
+ * 2) Explicitly selected service in the top filter dropdown (e.g. im-meeting-test)
+ * 3) First non-gateway error Span's service (pinpoints the failing downstream service)
+ * 4) First non-gateway service present in the trace
+ * 5) Fallback to rootSvc
+ */
+function resolveTargetService(t) {
+  const spans = (t && t.raw && t.raw.spans) || [];
+  const procs = (t && t.raw && t.raw.processes) || {};
+  const spanSvc = (s) => (s && procs[s.processID] && procs[s.processID].serviceName) || "";
+
+  if (selectedSpanId) {
+    const sel = spans.find((s) => s.spanID === selectedSpanId);
+    const s = spanSvc(sel);
+    if (s) return s;
+  }
+
+  const filterSvc = (document.getElementById("svcSelect") && document.getElementById("svcSelect").value) || "";
+  if (filterSvc) return filterSvc;
+
+  const errSpan = spans.find((s) => isErrorSpan(s) && !isGatewayService(spanSvc(s)));
+  if (errSpan) return spanSvc(errSpan);
+
+  for (const s of spans) {
+    const name = spanSvc(s);
+    if (name && !isGatewayService(name)) return name;
+  }
+
+  return (t && t.rootSvc) || "";
+}
+
+function pickEnvStoreIds(stores, env, svc) {
+  const isProd = env === "prod";
+  const wantGateway = isGatewayService(svc);
+  const matched = stores.filter((s) => {
+    const n = String(s.name || "").toLowerCase();
+    // Skip non-app stores like sec-audit / infra-syslog / data-middleware when picking business log store
+    if (/(audit|syslog|middleware)/.test(n)) return false;
+    return isProd ? n.startsWith("prod-") : !n.startsWith("prod-");
+  });
+  // Prioritize edge-gateway store for gateway services, app stores for business services
+  matched.sort((a, b) => {
+    const ag = /gateway/.test(String(a.name || "").toLowerCase()) ? 1 : 0;
+    const bg = /gateway/.test(String(b.name || "").toLowerCase()) ? 1 : 0;
+    return wantGateway ? bg - ag : ag - bg;
+  });
+  return matched.map((s) => s.id);
+}
+
+let relatedLogsLoading = false;
+
+async function openRelatedLogs() {
+  if (!selectedTraceId || relatedLogsLoading) return;
+  relatedLogsLoading = true;
+  try {
+    copyText(selectedTraceId);
+    const t = traces.find((x) => x.traceID === selectedTraceId);
+    const svc = resolveTargetService(t);
+    const env = detectEnvFromService(svc);
+
+    // Stage 1 time window (±30s) for exact TraceID probe; Stage 2 widens test env to ±60s
+    const tracePadMs = 30000;
+    const fallbackPadMs = env === "prod" ? 30000 : 60000;
+    const traceStartMs = t ? Math.max(0, t.startMs - tracePadMs) : Date.now() - 15 * 60000;
+    const traceEndMs = t ? t.startMs + Math.ceil((t.totalUs || 0) / 1000) + tracePadMs : Date.now();
+    const fbStartMs = t ? Math.max(0, t.startMs - fallbackPadMs) : Date.now() - 15 * 60000;
+    const fbEndMs = t ? t.startMs + Math.ceil((t.totalUs || 0) / 1000) + fallbackPadMs : Date.now();
+
+    const stores = await fetchStoresSafe();
+    const envStoreIds = pickEnvStoreIds(stores, env, svc);
+    const tok = localStorage.getItem("access_token") || "";
+    const headers = tok ? { Authorization: "Bearer " + tok } : {};
+    const fetchOpts = { headers, credentials: "same-origin" };
+
+    let targetStoreId = envStoreIds[0] || "";
+    let targetQuery = "";
+    let targetLevel = "";
+    let startIso = new Date(traceStartMs).toISOString();
+    let endIso = new Date(traceEndMs).toISOString();
+    let correlateMode = "trace";
+
+    // 1) Try exact TraceID match (trace_id field or raw text) within target environment stores
+    if (envStoreIds.length) {
+      try {
+        const traceQuery = 'trace_id:"' + selectedTraceId + '" OR "' + selectedTraceId + '"';
+        const probeTrace = await fetch(
+          "/rd/search?store_ids=" + encodeURIComponent(envStoreIds.join(",")) +
+          "&query_string=" + encodeURIComponent(traceQuery) +
+          "&start=" + encodeURIComponent(startIso) +
+          "&end=" + encodeURIComponent(endIso) +
+          "&limit=1",
+          fetchOpts
+        ).then((r) => (r.ok ? r.json() : null));
+        if (probeTrace && probeTrace.total > 0 && probeTrace.items && probeTrace.items[0]) {
+          targetStoreId = probeTrace.items[0].store_id || targetStoreId;
+          targetQuery = selectedTraceId;
+        }
+      } catch (_) {}
+    }
+
+    // 2) Fallback: correlate by service + env + time window (ERROR first, then all levels if 0 hits)
+    if (!targetQuery) {
+      correlateMode = "fallback";
+      startIso = new Date(fbStartMs).toISOString();
+      endIso = new Date(fbEndMs).toISOString();
+      const clauses = [];
+      if (svc) clauses.push('(fields.service_name:"' + svc + '" OR fields.service:"' + svc + '")');
+      clauses.push('fields.env:"' + env + '"');
+      targetQuery = clauses.join(" AND ");
+      if (t && t.errCount > 0) targetLevel = "ERROR";
+
+      if (envStoreIds.length) {
+        try {
+          const probeSvc = await fetch(
+            "/rd/search?store_ids=" + encodeURIComponent(envStoreIds.join(",")) +
+            "&query_string=" + encodeURIComponent(targetQuery) +
+            "&start=" + encodeURIComponent(startIso) +
+            "&end=" + encodeURIComponent(endIso) +
+            (targetLevel ? "&level=" + encodeURIComponent(targetLevel) : "") +
+            "&limit=1",
+            fetchOpts
+          ).then((r) => (r.ok ? r.json() : null));
+          if (probeSvc && probeSvc.total > 0 && probeSvc.items && probeSvc.items[0]) {
+            targetStoreId = probeSvc.items[0].store_id || targetStoreId;
+          } else if (targetLevel) {
+            // Retry without level=ERROR in case errors were logged as WARN/INFO
+            targetLevel = "";
+            const probeAll = await fetch(
+              "/rd/search?store_ids=" + encodeURIComponent(envStoreIds.join(",")) +
+              "&query_string=" + encodeURIComponent(targetQuery) +
+              "&start=" + encodeURIComponent(startIso) +
+              "&end=" + encodeURIComponent(endIso) +
+              "&limit=1",
+              fetchOpts
+            ).then((r) => (r.ok ? r.json() : null));
+            if (probeAll && probeAll.items && probeAll.items[0] && probeAll.items[0].store_id) {
+              targetStoreId = probeAll.items[0].store_id;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    const params = new URLSearchParams();
+    if (targetStoreId) params.set("store_id", String(targetStoreId));
+    params.set("query_string", targetQuery);
+    if (targetLevel) params.set("level", targetLevel);
+    params.set("start", startIso);
+    params.set("end", endIso);
+    params.set("correlate_mode", correlateMode);
+    params.set("correlate_trace", selectedTraceId);
+    if (svc) params.set("correlate_svc", svc);
+    params.set("correlate_env", env);
+    const targetHref = "/view/search?" + params.toString();
+
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "obshub-open-logs", href: targetHref }, window.location.origin);
+        return;
+      }
+    } catch (e) {}
+    window.location.href = targetHref;
+  } finally {
+    relatedLogsLoading = false;
+  }
+}
+
+function extractTraceIdFromParentHash() {
+  try {
+    if (!window.parent || window.parent === window) return "";
+    const h = window.parent.location.hash || "";
+    const qIdx = h.indexOf("?");
+    if (qIdx < 0) return "";
+    const hp = new URLSearchParams(h.slice(qIdx + 1));
+    const cand = (hp.get("traceId") || hp.get("query_string") || "").trim();
+    return /^[a-f0-9]{32}$/i.test(cand) ? cand : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function init() {
+  const q = new URLSearchParams(location.search);
+  const tid = (q.get("traceId") || "").trim() || extractTraceIdFromParentHash();
+  if (tid) document.getElementById("traceIdInput").value = tid;
+
+  const prefs = loadPrefs();
+  if (prefs.lookback) document.getElementById("lookbackSelect").value = prefs.lookback;
+  if (prefs.limit) document.getElementById("limitSelect").value = prefs.limit;
+
+  if (tid) {
+    const svcPromise = loadServices(prefs.service);
+    await searchTraces(false);
+    const chosenSvc = await svcPromise;
+    if (chosenSvc) loadOperations(chosenSvc);
+    return;
+  }
+
+  if (prefs.service) {
+    const sel = document.getElementById("svcSelect");
+    sel.innerHTML = `<option value="${esc(prefs.service)}" selected>${esc(prefs.service)}</option>`;
+    loadOperations(prefs.service);
+    await Promise.all([loadServices(prefs.service), searchTraces(false)]);
+    return;
+  }
+
+  const chosenSvc = await loadServices(prefs.service);
+  if (chosenSvc) loadOperations(chosenSvc); // parallel, non-blocking
+  await searchTraces(false); // single query (no 1h->2h double waterfall)
+}
+
+init();
+</script>
+</body>
+</html>

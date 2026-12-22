@@ -1,4 +1,5 @@
 COMPOSE := docker compose -f deploy/docker-compose.yaml
+COMPOSE_EXT := docker compose -f deploy/docker-compose.yaml -f deploy/docker-compose.external.yaml
 
 .PHONY: up up-lite up-full up-external down build ps logs demo
 
@@ -12,7 +13,7 @@ up-full:
 	$(COMPOSE) --profile full up -d --build
 
 up-external:
-	$(COMPOSE) up -d --build --no-deps obshub-config-init obshub-n9e obshub-bootstrap obshub-log-engine obshub-ssl-monitor obshub-jaeger obshub-otel-collector obshub-gateway
+	$(COMPOSE_EXT) up -d --build
 
 down:
 	$(COMPOSE) --profile full down

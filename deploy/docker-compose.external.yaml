@@ -1,0 +1,31 @@
+# ObsHub 外部中间件覆盖文件（用于按需禁用内置 Docker 中间件，切换至外部独立部署实例）
+#
+# 用法示例：
+# 1. 全部使用外部中间件：
+#    docker compose -f docker-compose.yaml -f docker-compose.external.yaml up -d
+# 2. 仅替换部分中间件（例如只用外部 MySQL+Redis，仍保留内置 VictoriaMetrics 与链路追踪）：
+#    在 .env 设置：
+#      COMPOSE_FILE=docker-compose.yaml:docker-compose.external.yaml
+#      COMPOSE_PROFILES=internal-vm,internal-trace,internal-self-monitor
+#    然后直接执行 docker compose up -d
+# 3. 对接外部 Kafka + 外部 Elasticsearch 时，将 transfer 加入 COMPOSE_PROFILES 即可启动消费进程：
+#      COMPOSE_PROFILES=internal-vm,internal-trace,transfer
+
+services:
+  obshub-mysql:
+    profiles: ["internal-mysql"]
+
+  obshub-redis:
+    profiles: ["internal-redis"]
+
+  victoriametrics:
+    profiles: ["internal-vm"]
+
+  obshub-jaeger:
+    profiles: ["internal-trace"]
+
+  obshub-otel-collector:
+    profiles: ["internal-trace"]
+
+  obshub-self-categraf:
+    profiles: ["internal-self-monitor"]

@@ -58,18 +58,37 @@ def legacy_profile():
 
 def kafka_options(default_brokers):
     cfg = legacy_profile()
-    if not cfg:
-        return {'bootstrap_servers': default_brokers}
-    kafka = cfg['kafka']
-    brokers = kafka['brokers']
-    if not isinstance(brokers, list) or not brokers:
-        raise ValueError('旧 Kafka broker 列表不能为空')
-    for address in brokers:
-        uri = urlsplit('//' + address)
-        if (not valid_host(uri.hostname) or not uri.port or uri.username is not None or
-                uri.password is not None or uri.path or uri.query or uri.fragment):
-            raise ValueError('Kafka 地址要求 host:port')
-    return {'bootstrap_servers': brokers}
+    if cfg:
+        kafka = cfg['kafka']
+        brokers = kafka['brokers']
+        if not isinstance(brokers, list) or not brokers:
+            raise ValueError('旧 Kafka broker 列表不能为空')
+        for address in brokers:
+            uri = urlsplit('//' + address)
+            if (not valid_host(uri.hostname) or not uri.port or uri.username is not None or
+                    uri.password is not None or uri.path or uri.query or uri.fragment):
+                raise ValueError('Kafka 地址要求 host:port')
+        return {'bootstrap_servers': brokers}
+
+    opts = {'bootstrap_servers': default_brokers}
+    sec_proto = os.environ.get('RD_KAFKA_SECURITY_PROTOCOL', '').strip().upper()
+    if sec_proto:
+        opts['security_protocol'] = sec_proto
+    sasl_mech = os.environ.get('RD_KAFKA_SASL_MECHANISM', '').strip().upper()
+    if sasl_mech:
+        opts['sasl_mechanism'] = sasl_mech
+    sasl_user = os.environ.get('RD_KAFKA_SASL_USER', '').strip()
+    sasl_pass = os.environ.get('RD_KAFKA_SASL_PASSWORD', '')
+    if sasl_user:
+        opts['sasl_plain_username'] = sasl_user
+        opts['sasl_plain_password'] = sasl_pass
+    if sec_proto in ('SSL', 'SASL_SSL'):
+        ctx = ssl.create_default_context()
+        if os.environ.get('RD_KAFKA_SSL_SKIP_VERIFY', '').strip().lower() in ('1', 'true', 'yes'):
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        opts['ssl_context'] = ctx
+    return opts
 
 
 def local_es_ports():
@@ -114,13 +133,42 @@ def es_profile_settings(es):
     return tuple(dict.fromkeys(nodes)), headers, context
 
 
+def _env_es_settings():
+    raw_urls = os.environ.get('RD_ES_URL', '').strip()
+    user = os.environ.get('RD_ES_USER', '').strip()
+    password = os.environ.get('RD_ES_PASSWORD', '')
+    skip_tls = os.environ.get('RD_ES_SKIP_TLS', '').strip().lower() in ('1', 'true', 'yes')
+    if not raw_urls and not user:
+        return None
+    es_cfg = {}
+    if raw_urls:
+        es_cfg['addresses'] = [u.strip() for u in raw_urls.split(',') if u.strip()]
+    else:
+        host = os.environ.get('RD_ES_HOST', '127.0.0.1').strip()
+        ports = local_es_ports()
+        scheme = os.environ.get('RD_ES_SCHEME', 'http').strip().lower()
+        es_cfg['addresses'] = [f'{scheme}://{host}:{p}' for p in ports]
+    if user:
+        es_cfg['username'] = user
+        es_cfg['password'] = password
+    nodes, headers, context = es_profile_settings(es_cfg)
+    if context is not None and skip_tls:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return nodes, headers, context
+
+
 def es_connection(default_host, default_ports, timeout):
     cfg = legacy_profile()
     if cfg:
         nodes, headers, context = es_profile_settings(cfg['elasticsearch'])
     else:
-        nodes = tuple((default_host, port) for port in default_ports)
-        headers, context = {}, None
+        env_es = _env_es_settings()
+        if env_es is not None:
+            nodes, headers, context = env_es
+        else:
+            nodes = tuple((default_host, port) for port in default_ports)
+            headers, context = {}, None
     deadline = time.monotonic() + timeout
     error = None
     for index, (host, port) in enumerate(nodes):

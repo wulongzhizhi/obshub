@@ -57,9 +57,9 @@ processors:
 
 exporters:
   otlp/jaeger:
-    endpoint: obshub-jaeger:4317
+    endpoint: ${env:OBSHUB_JAEGER_OTLP_ENDPOINT:-obshub-jaeger:4317}
     tls:
-      insecure: true
+      insecure: ${env:OBSHUB_JAEGER_OTLP_INSECURE:-true}
 
 service:
   telemetry:

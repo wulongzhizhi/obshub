@@ -155,9 +155,19 @@ def _http_get_text(url: str, timeout: float = 3.0) -> str | None:
         return None
 
 
+def _vm_auth_headers() -> dict[str, str]:
+    user = os.environ.get("OBSHUB_VM_USER", "").strip()
+    pwd = os.environ.get("OBSHUB_VM_PASS", "")
+    if not user:
+        return {}
+    import base64
+    tok = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {tok}"}
+
+
 def _vm_query(promql: str) -> list[dict]:
     qs = urllib.parse.urlencode({"query": promql})
-    data = _http_get_json(f"{_vm_base_url()}/api/v1/query?{qs}", timeout=4.0)
+    data = _http_get_json(f"{_vm_base_url()}/api/v1/query?{qs}", headers=_vm_auth_headers(), timeout=4.0)
     if not data or data.get("status") != "success":
         return []
     return data.get("data", {}).get("result") or []
@@ -172,7 +182,7 @@ def _vm_query_range(promql: str, duration_sec: int, step_sec: int) -> list[dict]
         "end": str(end),
         "step": str(step_sec),
     })
-    data = _http_get_json(f"{_vm_base_url()}/api/v1/query_range?{qs}", timeout=5.0)
+    data = _http_get_json(f"{_vm_base_url()}/api/v1/query_range?{qs}", headers=_vm_auth_headers(), timeout=5.0)
     if not data or data.get("status") != "success":
         return []
     return data.get("data", {}).get("result") or []

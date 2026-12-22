@@ -58,11 +58,24 @@ make up-lite
    make up-full
    ```
 
-### 场景 4：对接外部已有中间件（`make up-external`）
-如果企业内已有阿里云 RDS、独立 Redis、VictoriaMetrics 或 Elasticsearch 集群，只需：
-1. 编辑 `deploy/.env`，将 `N9E_DB_HOST`、`N9E_DB_PASSWORD`、`N9E_REDIS_ADDR`、`YXL_VM_WRITE_URL`、`OBSHUB_VM_QUERY_URL` 等指向外部实例；
-2. 执行 `make up-external`，仅启动 `config-init`、`n9e`、`bootstrap`、`log-engine`、`ssl-monitor`、`jaeger`、`otel-collector`、`gateway`。
-   *(如需外部 Kafka+ES 模式，在 `.env` 配好 `RD_INGEST_MODE=kafka`、`RD_KAFKA_BROKERS` 与 `RD_ES_HOST` 后，再额外启动 `obshub-log-transfer` 即可。)*
+### 场景 4：自由替换部分或全部外部中间件（`docker-compose.external.yaml`）
+ObsHub 的所有核心中间件（MySQL、Redis、VictoriaMetrics、Kafka、Elasticsearch、Jaeger、OTel Collector）均支持**按需单独替换或全部替换**，无需修改代码：
+
+1. 复制环境变量模板：`cp deploy/.env.example deploy/.env`，修改你需要替换的外部中间件地址与凭据（如 `N9E_DB_*`、`N9E_REDIS_*`、`OBSHUB_VM_*`、`RD_ES_URL` / `RD_ES_USER`、`RD_KAFKA_*`、`OBSHUB_JAEGER_UPSTREAM`）。
+   * *提示：对接全新的外部空 MySQL 时，只需预先 `CREATE DATABASE <N9E_DB_NAME>;` 并授权，Nightingale 首次启动会自动初始化全部表结构；`obshub-bootstrap` 会自动注册或更新数据源。*
+2. **全部使用外部中间件**（仅启动无状态计算层：`config-init`、`n9e`、`bootstrap`、`log-engine`、`ssl-monitor`、`gateway`）：
+   ```bash
+   cd deploy
+   docker compose -f docker-compose.yaml -f docker-compose.external.yaml up -d
+   ```
+3. **混合模式（只替换部分中间件，其余继续用 Docker 内置）**：
+   在 `.env` 中配置 `COMPOSE_FILE` 与 `COMPOSE_PROFILES` 后，依然只需执行 `docker compose up -d`：
+   ```env
+   COMPOSE_FILE=docker-compose.yaml:docker-compose.external.yaml
+   # 按需保留内置组件：internal-mysql, internal-redis, internal-vm, internal-trace, internal-self-monitor
+   # 若对接外部 Kafka + ES 需启动日志消费进程，额外加入 transfer
+   COMPOSE_PROFILES=internal-vm,internal-trace,internal-self-monitor
+   ```
 
 ---
 

@@ -58,9 +58,10 @@ MaxIdleConns = 50
 
 [Redis]
 Address = "${N9E_REDIS_ADDR}"
+Username = "${N9E_REDIS_USERNAME}"
 Password = "${N9E_REDIS_PASSWORD}"
 DB = ${N9E_REDIS_DB}
-RedisType = "standalone"
+RedisType = "${N9E_REDIS_TYPE}"
 
 [Alert]
 [Alert.Heartbeat]
@@ -82,8 +83,8 @@ ForceUseServerTS = true
 
 [[Pushgw.Writers]]
 Url = "${N9E_VM_WRITE_URL}"
-BasicAuthUser = ""
-BasicAuthPass = ""
+BasicAuthUser = "${N9E_VM_USER}"
+BasicAuthPass = "${N9E_VM_PASS}"
 Headers = ["X-From", "n9e"]
 Timeout = 10000
 DialTimeout = 3000

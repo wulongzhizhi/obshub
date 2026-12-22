@@ -5,6 +5,7 @@ networks:
 volumes:
   obshub-mysql-data:
   obshub-n9e-etc:
+  obshub-categraf-conf:
   obshub-vm-data:
   obshub-log-state:
   obshub-ssl-state:
@@ -23,13 +24,26 @@ services:
       N9E_DB_PASSWORD: "${N9E_DB_PASSWORD:-}"
       N9E_DB_NAME: "${N9E_DB_NAME:-n9e_v6}"
       N9E_REDIS_ADDR: "${N9E_REDIS_ADDR:-obshub-redis:6379}"
+      N9E_REDIS_USERNAME: "${N9E_REDIS_USERNAME:-}"
       N9E_REDIS_PASSWORD: "${N9E_REDIS_PASSWORD:-}"
       N9E_REDIS_DB: "${N9E_REDIS_DB:-0}"
+      N9E_REDIS_TYPE: "${N9E_REDIS_TYPE:-standalone}"
+      N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
+      OBSHUB_SSL_URL: "${OBSHUB_SSL_URL:-http://obshub-ssl-monitor:19690}"
+      OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
       YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
+      OBSHUB_VM_USER: "${OBSHUB_VM_USER:-}"
+      OBSHUB_VM_PASS: "${OBSHUB_VM_PASS:-}"
+      OBSHUB_SELF_HOSTNAME: "${OBSHUB_SELF_HOSTNAME:-obshub-center}"
+      OBSHUB_SKIP_WAIT: "${OBSHUB_SKIP_WAIT:-0}"
     volumes:
       - ./etc-nightingale:/n9e-etc-src:ro
       - obshub-n9e-etc:/n9e-etc-dst
+      - ./self-monitor/categraf:/categraf-conf-src:ro
+      - obshub-categraf-conf:/categraf-conf-dst
       - ./scripts/bootstrap.py:/bootstrap.py:ro
+    networks:
+      - obshub-net
     command: ["python3", "/bootstrap.py", "--init-config"]
 
   obshub-mysql:
@@ -92,10 +106,6 @@ services:
     depends_on:
       obshub-config-init:
         condition: service_completed_successfully
-      obshub-mysql:
-        condition: service_healthy
-      obshub-redis:
-        condition: service_healthy
     command: ["/app/n9e"]
 
   obshub-bootstrap:
@@ -103,13 +113,20 @@ services:
     container_name: obshub-bootstrap
     restart: "no"
     environment:
-      N9E_BASE_URL: "http://obshub-n9e:17000"
+      N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
       N9E_ADMIN_USER: "${N9E_ADMIN_USER:-root}"
       N9E_ADMIN_PASS: "${N9E_ADMIN_PASS:-root.2020}"
       OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
+      OBSHUB_VM_USER: "${OBSHUB_VM_USER:-}"
+      OBSHUB_VM_PASS: "${OBSHUB_VM_PASS:-}"
       RD_INGEST_MODE: "${RD_INGEST_MODE:-local}"
+      RD_ES_URL: "${RD_ES_URL:-}"
+      RD_ES_SCHEME: "${RD_ES_SCHEME:-http}"
       RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
       RD_ES_PORT: "${RD_ES_PORT:-9200}"
+      RD_ES_USER: "${RD_ES_USER:-}"
+      RD_ES_PASSWORD: "${RD_ES_PASSWORD:-}"
+      RD_ES_SKIP_TLS: "${RD_ES_SKIP_TLS:-false}"
     volumes:
       - ./scripts/bootstrap.py:/bootstrap.py:ro
     networks:
@@ -133,12 +150,28 @@ services:
       RD_INGEST_MODE: "${RD_INGEST_MODE:-local}"
       RD_FLOW_ENABLED: "0"
       RD_KAFKA_BROKERS: "${RD_KAFKA_BROKERS:-obshub-kafka:9092}"
+      RD_KAFKA_INTAKE_PARTITIONS: "${RD_KAFKA_INTAKE_PARTITIONS:-6}"
+      RD_KAFKA_INTAKE_REPLICAS: "${RD_KAFKA_INTAKE_REPLICAS:-1}"
+      RD_KAFKA_SECURITY_PROTOCOL: "${RD_KAFKA_SECURITY_PROTOCOL:-}"
+      RD_KAFKA_SASL_MECHANISM: "${RD_KAFKA_SASL_MECHANISM:-}"
+      RD_KAFKA_SASL_USER: "${RD_KAFKA_SASL_USER:-}"
+      RD_KAFKA_SASL_PASSWORD: "${RD_KAFKA_SASL_PASSWORD:-}"
+      RD_KAFKA_SSL_SKIP_VERIFY: "${RD_KAFKA_SSL_SKIP_VERIFY:-false}"
+      RD_ES_URL: "${RD_ES_URL:-}"
+      RD_ES_SCHEME: "${RD_ES_SCHEME:-http}"
       RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
       RD_ES_PORT: "${RD_ES_PORT:-9200}"
-      N9E_BASE_URL: "http://obshub-n9e:17000"
+      RD_ES_USER: "${RD_ES_USER:-}"
+      RD_ES_PASSWORD: "${RD_ES_PASSWORD:-}"
+      RD_ES_SKIP_TLS: "${RD_ES_SKIP_TLS:-false}"
+      RD_ES_REPLICAS: "${RD_ES_REPLICAS:-0}"
+      N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
       N9E_BRIDGE_SECRET: "${N9E_BRIDGE_SECRET:-obshub-local-secret}"
+      OBSHUB_SSL_URL: "${OBSHUB_SSL_URL:-http://obshub-ssl-monitor:19690}"
       OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
       YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
+      OBSHUB_VM_USER: "${OBSHUB_VM_USER:-}"
+      OBSHUB_VM_PASS: "${OBSHUB_VM_PASS:-}"
     volumes:
       - obshub-log-state:/state
     networks:
@@ -147,7 +180,7 @@ services:
       - obshub-n9e
 
   obshub-log-transfer:
-    profiles: ["full"]
+    profiles: ["full", "transfer"]
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
@@ -162,8 +195,20 @@ services:
       RD_INGEST_MODE: "kafka"
       RD_FLOW_ENABLED: "1"
       RD_KAFKA_BROKERS: "${RD_KAFKA_BROKERS:-obshub-kafka:9092}"
+      RD_KAFKA_INTAKE_PARTITIONS: "${RD_KAFKA_INTAKE_PARTITIONS:-6}"
+      RD_KAFKA_INTAKE_REPLICAS: "${RD_KAFKA_INTAKE_REPLICAS:-1}"
+      RD_KAFKA_SECURITY_PROTOCOL: "${RD_KAFKA_SECURITY_PROTOCOL:-}"
+      RD_KAFKA_SASL_MECHANISM: "${RD_KAFKA_SASL_MECHANISM:-}"
+      RD_KAFKA_SASL_USER: "${RD_KAFKA_SASL_USER:-}"
+      RD_KAFKA_SASL_PASSWORD: "${RD_KAFKA_SASL_PASSWORD:-}"
+      RD_KAFKA_SSL_SKIP_VERIFY: "${RD_KAFKA_SSL_SKIP_VERIFY:-false}"
+      RD_ES_URL: "${RD_ES_URL:-}"
+      RD_ES_SCHEME: "${RD_ES_SCHEME:-http}"
       RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
       RD_ES_PORT: "${RD_ES_PORT:-9200}"
+      RD_ES_USER: "${RD_ES_USER:-}"
+      RD_ES_PASSWORD: "${RD_ES_PASSWORD:-}"
+      RD_ES_SKIP_TLS: "${RD_ES_SKIP_TLS:-false}"
       RD_ES_REPLICAS: "${RD_ES_REPLICAS:-0}"
       RD_LICENSE_MODE: "local"
     volumes:
@@ -172,8 +217,6 @@ services:
       - obshub-net
     depends_on:
       - obshub-log-engine
-      - obshub-kafka
-      - obshub-elasticsearch
     command: ["python", "-B", "app.py", "--role", "transfer", "--host", "0.0.0.0", "--port", "19681"]
 
   obshub-ssl-monitor:
@@ -188,7 +231,7 @@ services:
       SSL_MONITOR_HOST: "0.0.0.0"
       SSL_MONITOR_PORT: "19690"
       SSL_STATE_DIR: "/state"
-      N9E_BASE_URL: "http://obshub-n9e:17000"
+      N9E_BASE_URL: "${N9E_BASE_URL:-http://obshub-n9e:17000}"
     volumes:
       - obshub-ssl-state:/state
     networks:
@@ -207,13 +250,12 @@ services:
       HOST_MOUNT_PREFIX: /rootfs
     volumes:
       - /:/rootfs:ro
-      - ./self-monitor/categraf:/etc/categraf/conf:ro
+      - obshub-categraf-conf:/etc/categraf/conf:ro
     networks:
       - obshub-net
     depends_on:
-      - victoriametrics
-      - obshub-n9e
-      - obshub-ssl-monitor
+      obshub-config-init:
+        condition: service_completed_successfully
     command: ["/usr/bin/categraf", "-configs", "/etc/categraf/conf"]
 
   obshub-jaeger:
@@ -224,7 +266,11 @@ services:
       TZ: Asia/Shanghai
       SPAN_STORAGE_TYPE: "${SPAN_STORAGE_TYPE:-memory}"
       ES_SERVER_URLS: "${ES_SERVER_URLS:-http://obshub-elasticsearch:9200}"
-      ES_INDEX_PREFIX: "obshub"
+      ES_USERNAME: "${RD_ES_USER:-}"
+      ES_PASSWORD: "${RD_ES_PASSWORD:-}"
+      ES_TLS_ENABLED: "${JAEGER_ES_TLS_ENABLED:-false}"
+      ES_TLS_SKIP_HOST_VERIFY: "${RD_ES_SKIP_TLS:-false}"
+      ES_INDEX_PREFIX: "${JAEGER_ES_INDEX_PREFIX:-obshub}"
       ES_NUM_SHARDS: "1"
       ES_NUM_REPLICAS: "0"
       ES_MAX_SPAN_AGE: "48h0m0s"
@@ -240,13 +286,14 @@ services:
     ports:
       - "${OBSHUB_OTLP_GRPC_PORT:-4317}:4317"
       - "${OBSHUB_OTLP_HTTP_PORT:-4318}:4318"
+    environment:
+      OBSHUB_JAEGER_OTLP_ENDPOINT: "${OBSHUB_JAEGER_OTLP_ENDPOINT:-obshub-jaeger:4317}"
+      OBSHUB_JAEGER_OTLP_INSECURE: "${OBSHUB_JAEGER_OTLP_INSECURE:-true}"
     volumes:
       - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
     command: ["--config=/etc/otelcol/config.yaml"]
     networks:
       - obshub-net
-    depends_on:
-      - obshub-jaeger
 
   obshub-gateway:
     build:
@@ -257,15 +304,21 @@ services:
     restart: unless-stopped
     ports:
       - "${OBSHUB_PORT:-18090}:80"
+    environment:
+      OBSHUB_DNS_RESOLVER: "${OBSHUB_DNS_RESOLVER:-127.0.0.11}"
+      OBSHUB_N9E_UPSTREAM: "${OBSHUB_N9E_UPSTREAM:-obshub-n9e:17000}"
+      OBSHUB_LOG_ENGINE_UPSTREAM: "${OBSHUB_LOG_ENGINE_UPSTREAM:-obshub-log-engine:19680}"
+      OBSHUB_SSL_UPSTREAM: "${OBSHUB_SSL_UPSTREAM:-obshub-ssl-monitor:19690}"
+      OBSHUB_JAEGER_UPSTREAM: "${OBSHUB_JAEGER_UPSTREAM:-obshub-jaeger:16686}"
+      OBSHUB_OTEL_HTTP_UPSTREAM: "${OBSHUB_OTEL_HTTP_UPSTREAM:-obshub-otel-collector:4318}"
     networks:
       - obshub-net
     depends_on:
       - obshub-n9e
       - obshub-log-engine
       - obshub-ssl-monitor
-      - obshub-jaeger
 
-  # === 全栈高吞吐可选组件 (make up-full) ===
+  # === 全栈高吞吐可选组件 (docker compose --profile full up -d) ===
   obshub-zookeeper:
     profiles: ["full"]
     image: zookeeper:3.9

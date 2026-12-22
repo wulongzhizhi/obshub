@@ -32,19 +32,31 @@ def main() -> None:
     base = f"http://127.0.0.1:{port}"
     otlp = os.environ.get("OBSHUB_OTLP_HTTP", "http://127.0.0.1:4318/v1/traces")
 
-    # 1. Login to Nightingale to get JWT
-    st, login = _req(f"{base}/api/n9e/auth/login", {"username": "root", "password": os.environ.get("N9E_ADMIN_PASS", "root.2020")})
-    token = (login.get("dat") or {}).get("access_token")
+    # 1. Login to Nightingale to get JWT (wait briefly if N9E is still booting)
+    token = None
+    st, login = 0, {}
+    for _ in range(15):
+        st, login = _req(f"{base}/api/n9e/auth/login", {"username": "root", "password": os.environ.get("N9E_ADMIN_PASS", "root.2020")})
+        token = (login.get("dat") or {}).get("access_token")
+        if st == 200 and token:
+            break
+        time.sleep(2)
     if st != 200 or not token:
         print(f"[demo] Failed to login Nightingale at {base}: {st} {login}")
         sys.exit(1)
 
     auth_headers = {"Authorization": f"Bearer {token}"}
 
-    # 2. Ensure a demo log store exists
-    req = urllib.request.Request(f"{base}/rd/stores", headers=auth_headers, method="GET")
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        stores = json.loads(resp.read().decode("utf-8")).get("items") or []
+    # 2. Ensure a demo log store exists (retry briefly if log-engine is still booting)
+    stores = []
+    for _ in range(10):
+        try:
+            req = urllib.request.Request(f"{base}/rd/stores", headers=auth_headers, method="GET")
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                stores = json.loads(resp.read().decode("utf-8")).get("items") or []
+                break
+        except Exception:
+            time.sleep(2)
 
     demo_store = next((s for s in stores if s.get("name") == "obshub-demo"), None)
     if demo_store is None:
@@ -53,7 +65,7 @@ def main() -> None:
             {"name": "obshub-demo", "description": "ObsHub 快速体验示例日志库", "retention_days": 3},
             headers=auth_headers,
         )
-        if st != 200:
+        if st not in (200, 201):
             print(f"[demo] Failed to create demo log store: {st} {created}")
             sys.exit(1)
         demo_store = created

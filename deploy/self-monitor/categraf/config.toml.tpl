@@ -1,5 +1,5 @@
 [global]
-hostname = "obshub-center"
+hostname = "${CATEGRAF_HOSTNAME}"
 omit_hostname = false
 interval = 15
 
@@ -8,10 +8,12 @@ batch = 2000
 chan_size = 10000
 
 [[writers]]
-url = "http://victoriametrics:8428/api/v1/write"
+url = "${YXL_VM_WRITE_URL}"
+basic_auth_user = "${OBSHUB_VM_USER}"
+basic_auth_pass = "${OBSHUB_VM_PASS}"
 ignore_hostname = false
 
 [heartbeat]
 enable = true
-url = "http://obshub-n9e:17000/v1/n9e/heartbeat"
+url = "${N9E_HEARTBEAT_URL}"
 interval = 10

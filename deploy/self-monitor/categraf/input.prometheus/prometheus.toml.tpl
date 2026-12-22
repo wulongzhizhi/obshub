@@ -1,13 +1,13 @@
 interval = 15
 
 [[instances]]
-urls = ["http://obshub-ssl-monitor:19690/metrics"]
+urls = ["${OBSHUB_SSL_METRICS_URL}"]
 labels = { service = "obshub-ssl-monitor" }
 
 [[instances]]
-urls = ["http://victoriametrics:8428/metrics"]
+urls = ["${OBSHUB_VM_METRICS_URL}"]
 labels = { service = "victoriametrics" }
 
 [[instances]]
-urls = ["http://obshub-n9e:17000/metrics"]
+urls = ["${OBSHUB_N9E_METRICS_URL}"]
 labels = { service = "obshub-n9e" }

@@ -110,7 +110,7 @@ function copyTextFallback(text) {
 }
 function modal(title, ...children) {
   const isDrawer = title === "日志详情" || title === "原始日志";
-  const isWide = title === "关联日志" || title.includes("配置预览");
+  const isWide = title.startsWith("关联日志") || title.includes("配置预览");
   dialog.classList.toggle("modal-drawer", isDrawer);
   dialog.classList.toggle("modal-wide", isWide && !isDrawer);
   const closeBtn = btn("✕ 关闭", () => dialog.close());
@@ -389,12 +389,14 @@ function pretty(v) {
   if (typeof v === "object") return JSON.stringify(v);
   return String(v);
 }
-function timestamp(v) {
+function timestamp(v, withMs = false) {
   if (!v) return "—";
   const date = new Date(typeof v === "number" ? v * 1000 : v);
-  return Number.isFinite(date.getTime())
-    ? date.toLocaleString("zh-CN", { hour12: false })
-    : pretty(v);
+  if (!Number.isFinite(date.getTime())) return pretty(v);
+  const base = date.toLocaleString("zh-CN", { hour12: false });
+  return withMs
+    ? base + "." + String(date.getMilliseconds()).padStart(3, "0")
+    : base;
 }
 // 优化（yxl-0.019-ha-rc.1）：统一获取浏览器 IANA 时区及 UTC 偏移徽标，确保直方图、筛选框与日志时间口径一致
 function browserTimeZone() {
@@ -750,7 +752,9 @@ window.obshubNavigate = function (href) {
   if (dialog && dialog.open) dialog.close();
   const basePath = href.split("?")[0];
   const nextUrl = href + (href.includes("?") ? "&" : "?") + "embed=1";
-  if (location.pathname !== basePath) {
+  const nextSearch = "?" + nextUrl.split("?")[1];
+  // Re-render whenever path or query parameters change (including resetting back to bare /view/search)
+  if (location.pathname !== basePath || location.search !== nextSearch) {
     history.pushState({}, "", nextUrl);
     showPage();
   }
@@ -1527,17 +1531,34 @@ async function eventDetails(item) {
         showPage();
       }),
     );
+  const openWaterfall = (id) => {
+    const clean = String(id || "").trim();
+    if (!clean) return;
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "obshub-open-trace", traceId: clean }, window.location.origin);
+    } else {
+      window.open("/jaeger/trace/" + encodeURIComponent(clean), "_blank");
+    }
+  };
   const t = pageOfKind("trace");
   if (event.trace_id && t)
     tools.append(
       btn("查看同一追踪 ID", () => {
         dialog.close();
+        const center = event.ts ? Date.parse(event.ts) : NaN;
+        const win = Number.isFinite(center)
+          ? { start: new Date(center - 1800e3).toISOString(), end: new Date(center + 300e3).toISOString() }
+          : {};
         history.pushState(
           {},
           "",
-          uri(t) + "?trace_id=" + encodeURIComponent(event.trace_id),
+          queryURL(uri(t), { trace_id: event.trace_id, ...win }),
         );
         showPage();
+      }),
+      btn("耗时瀑布图 ↗", () => {
+        dialog.close();
+        openWaterfall(event.trace_id);
       }),
     );
   tools.append(
@@ -1553,16 +1574,21 @@ async function eventDetails(item) {
       options,
       btn("按字段关联", async () => {
         if (!options.value) throw Error("请选择关联字段");
+        const center = event.ts ? Date.parse(event.ts) : NaN;
+        const win = Number.isFinite(center)
+          ? { start: new Date(center - 1800e3).toISOString(), end: new Date(center + 300e3).toISOString() }
+          : {};
         const related = await request(
           queryURL("/rd/search/" + event.id + "/related", {
             field: options.value,
+            ...win,
           }),
         );
         modal(
-          "关联日志",
+          "关联日志 · " + options.value.replace(/^fields\./, ""),
           table(
             related.items || [],
-            ["ts", "store_name", "level", "message"],
+            ["ts", "store_name", "level", "message", "trace_id"],
             eventDetails,
           ),
         );
@@ -1653,7 +1679,7 @@ function logRows(items, needle) {
     };
     const msg = el("td", "log-message", item.message);
     msg.title = item.message;
-    const date = el("time", "", timestamp(item.ts));
+    const date = el("time", "", timestamp(item.ts, true));
     date.dateTime = item.ts;
     date.title = item.ts;
     append(
@@ -1680,7 +1706,7 @@ function logResultCards(items, needle, list = el("div", "lq-result-list")) {
     row.tabIndex = 0;
     row.setAttribute("aria-label", "查看记录 " + (item.id || ""));
     const top = el("div", "lq-result-top");
-    const time = el("time", "lq-result-time", timestamp(item.ts));
+    const time = el("time", "lq-result-time", timestamp(item.ts, true));
     time.dateTime = item.ts || "";
     time.title = item.ts || "";
     const level = String(item.level || "—");
@@ -2782,7 +2808,27 @@ async function logSearchWorkbench(area, p) {
   );
   const builder = append(el("div", "lq-builder lq-compact-builder"), compactRow1, compactRow2);
   append(form, builder);
-  append(root, categoryPanel, form, results);
+  const correlateMode = initial.get("correlate_mode") || "";
+  if (correlateMode) {
+    const cTrace = initial.get("correlate_trace") || "";
+    const cSvc = initial.get("correlate_svc") || "";
+    const cEnv = initial.get("correlate_env") || "";
+    const isFallback = correlateMode === "fallback";
+    const banner = el("div", "lq-correlate-banner");
+    banner.style.cssText = isFallback
+      ? "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;margin-bottom:10px;border-radius:8px;font-size:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#b45309;"
+      : "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;margin-bottom:10px;border-radius:8px;font-size:12px;background:rgba(99,102,241,0.10);border:1px solid rgba(99,102,241,0.30);color:#4338ca;";
+    const msgText = isFallback
+      ? `调用链关联降级：未采集到 TraceID「${cTrace}」的日志，已自动切换为服务「${cSvc || "未知"}」（${cEnv || "test"}）+ 对应时间窗检索`
+      : `调用链精确关联：已按 TraceID「${cTrace}」匹配相关日志`;
+    const closeBanner = btn("✕", () => banner.remove());
+    closeBanner.type = "button";
+    closeBanner.style.cssText = "background:none;border:none;cursor:pointer;font-size:12px;padding:2px 6px;color:inherit;";
+    append(banner, el("span", "", msgText), closeBanner);
+    append(root, categoryPanel, form, banner, results);
+  } else {
+    append(root, categoryPanel, form, results);
+  }
   area.append(root);
 
   function renderResultStatus(extra = "", state = "") {
@@ -3076,17 +3122,26 @@ async function tracePage(area, p) {
   const since = el("input"),
     until = el("input");
   since.type = until.type = "datetime-local";
-  for (const [key, entry] of [
-    ["start", since],
-    ["end", until],
-  ])
-    if (initial.get(key)) {
-      const d = new Date(initial.get(key));
-      if (Number.isFinite(d.getTime()))
-        entry.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-          .toISOString()
-          .slice(0, 16);
-    }
+  const toLocal = (d) =>
+    new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+  const hasStart = Boolean(initial.get("start")),
+    hasEnd = Boolean(initial.get("end"));
+  if (!hasStart && !hasEnd) {
+    const now = Date.now();
+    since.value = toLocal(new Date(now - 86400e3));
+    until.value = toLocal(new Date(now));
+  } else {
+    for (const [key, entry] of [
+      ["start", since],
+      ["end", until],
+    ])
+      if (initial.get(key)) {
+        const d = new Date(initial.get(key));
+        if (Number.isFinite(d.getTime())) entry.value = toLocal(d);
+      }
+  }
   const submit = el("button", "primary", "关联查询");
   submit.type = "submit";
   append(
@@ -3147,15 +3202,42 @@ async function tracePage(area, p) {
         btn("导出本页 JSON", () =>
           jsonDownload("trace.json", d),
         ),
+        btn("耗时瀑布图 ↗", () => {
+          const id = txt.value.trim();
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "obshub-open-trace", traceId: id }, window.location.origin);
+          } else {
+            window.open("/jaeger/trace/" + encodeURIComponent(id), "_blank");
+          }
+        }),
       );
       pg.children[1].disabled = offset === 0;
       pg.children[2].disabled = offset + limit >= d.total;
+      const hops = new Map();
+      for (const row of d.items || []) {
+        const svc = (row.fields && (row.fields.service_name || row.fields.service)) || row.store_name || "unknown";
+        const ms = Date.parse(row.ts);
+        const cur = hops.get(svc) || { count: 0, err: 0, min: ms, max: ms };
+        cur.count += 1;
+        if (row.level === "ERROR" || row.level === "FATAL") cur.err += 1;
+        if (Number.isFinite(ms)) {
+          if (!Number.isFinite(cur.min) || ms < cur.min) cur.min = ms;
+          if (!Number.isFinite(cur.max) || ms > cur.max) cur.max = ms;
+        }
+        hops.set(svc, cur);
+      }
+      const summary = el("div", "filters");
+      for (const [svc, s] of hops.entries()) {
+        const span = Number.isFinite(s.min) && Number.isFinite(s.max) ? ` · ${Math.max(0, s.max - s.min)}ms` : "";
+        const tag = el("span", "lq-tag " + (s.err ? "lq-level-critical" : "lq-tag-service"), `${svc} (${s.count}${span}${s.err ? ` · ${s.err} ERR` : ""})`);
+        summary.append(tag);
+      }
       const results = table(
         d.items || [],
         ["ts", "store_name", "level", "message", "trace_id"],
         eventDetails,
       );
-      res.replaceChildren(panel("查询结果", pg, results));
+      res.replaceChildren(panel("查询结果", pg, ...(hops.size ? [summary] : []), results));
     } catch (e) {
       res.replaceChildren(message(e.message));
     }

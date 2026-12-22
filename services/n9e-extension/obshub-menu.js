@@ -1,6 +1,8 @@
-/* ObsHub Nightingale Sidebar Extension v0.3.4
- * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理 into Nightingale native sidebar
- * - Tri Keep-Alive iframes (Cockpit + Log SPA + SSL console) — zero reload & instant tab switching
+/* ObsHub Nightingale Sidebar Extension v0.3.17
+ * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理, 链路追踪 (/trace-console) into Nightingale native sidebar
+ * - Mounts inside Nightingale's [data-radix-scroll-area-viewport] so expanded menus scroll natively without clipping
+ * - Supports cross-iframe Trace <-> Log navigation (obshub-open-trace / obshub-open-logs / hashchange) with active menu highlight
+ * - Quad Keep-Alive iframes (Cockpit + Log SPA + SSL console + Trace console) — zero reload & instant tab switching
  * - Triple-guard injection (characterData + SPA history hook + boot fallback) so menus render on first visit/login
  * - Collapsed by default with localStorage persistence + real-time Light/Dark theme sync
  */
@@ -56,6 +58,14 @@
       items: [
         { title: "证书管理", href: "/ssl-console" }
       ]
+    },
+    {
+      id: "obshub-trace",
+      title: "链路追踪",
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><line x1="8.7" y1="7.3" x2="15.3" y2="10.7"/><line x1="8.7" y1="16.7" x2="15.3" y2="13.3"/></svg>',
+      items: [
+        { title: "调用链瀑布图", href: "/trace-console" }
+      ]
     }
   ];
 
@@ -70,6 +80,7 @@
     "obshub-log-mgmt": false,
     "obshub-log-collect": false,
     "obshub-ssl": false,
+    "obshub-trace": false,
   };
   function loadOpenState() {
     try {
@@ -88,11 +99,22 @@
     return document.body && document.body.classList.contains("theme-dark") ? "dark" : "light";
   }
 
+  function syncAuthCookie() {
+    try {
+      const tok = localStorage.getItem("access_token") || "";
+      if (tok) {
+        document.cookie = "obshub_n9e_token=" + encodeURIComponent(tok) + "; Path=/; SameSite=Lax";
+      } else {
+        document.cookie = "obshub_n9e_token=; Path=/; Max-Age=0; SameSite=Lax";
+      }
+    } catch (_) {}
+  }
+
   function syncIframeTheme() {
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit"].forEach((id) => {
+    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
       const iframe = document.getElementById(id);
       if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
         iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
@@ -130,9 +152,10 @@
         '<div id="obshub-loading-bar"></div>' +
         '<iframe id="obshub-iframe-log" title="ObsHub Logs"></iframe>' +
         '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>' +
-        '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>';
+        '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>' +
+        '<iframe id="obshub-iframe-trace" title="ObsHub Trace"></iframe>';
       content.appendChild(pane);
-      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit"].forEach((id) => {
+      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
         const f = document.getElementById(id);
         f.addEventListener("load", () => {
           f.dataset.loaded = "1";
@@ -166,20 +189,47 @@
   }
 
   function showEmbedded(href) {
+    syncAuthCookie();
     const pane = ensurePane();
     if (!pane) return;
     const logFrame = document.getElementById("obshub-iframe-log");
     const sslFrame = document.getElementById("obshub-iframe-ssl");
     const cockpitFrame = document.getElementById("obshub-iframe-cockpit");
+    const traceFrame = document.getElementById("obshub-iframe-trace");
     const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
     const isCockpit = href === "/view/cockpit" || href.startsWith("/view/cockpit?");
-    const isLog = !isCockpit && href.startsWith("/view/");
+    const isTrace = href === "/trace-console" || href.startsWith("/trace-console?") || href.startsWith("/jaeger/");
+    const isLog = !isCockpit && !isTrace && href.startsWith("/view/");
 
     pane.style.display = "block";
-    if (isCockpit) {
+    if (isTrace) {
       logFrame.classList.remove("is-visible");
       sslFrame.classList.remove("is-visible");
+      cockpitFrame.classList.remove("is-visible");
+      traceFrame.classList.add("is-visible");
+      let traceHref = href;
+      if (traceHref === "/trace-console" && window.location.hash) {
+        const qIdx = window.location.hash.indexOf("?");
+        if (qIdx >= 0) {
+          const hp = new URLSearchParams(window.location.hash.slice(qIdx + 1));
+          const cand = (hp.get("traceId") || hp.get("query_string") || "").trim();
+          if (/^[a-f0-9]{32}$/i.test(cand)) {
+            traceHref = "/trace-console?traceId=" + encodeURIComponent(cand);
+          }
+        }
+      }
+      const target = traceHref.startsWith("/trace-console")
+        ? traceHref + (traceHref.includes("?") ? "&" : "?") + "embed=1&theme=" + theme
+        : traceHref;
+      if (traceFrame.getAttribute("src") !== target) {
+        if (bar) bar.style.display = "block";
+        traceFrame.setAttribute("src", target);
+      }
+    } else if (isCockpit) {
+      logFrame.classList.remove("is-visible");
+      sslFrame.classList.remove("is-visible");
+      traceFrame.classList.remove("is-visible");
       cockpitFrame.classList.add("is-visible");
       const targetTab = (href.match(/[?&]tab=([a-z]+)/) || [])[1] || "overview";
       let switched = false;
@@ -201,6 +251,7 @@
     } else if (isLog) {
       sslFrame.classList.remove("is-visible");
       cockpitFrame.classList.remove("is-visible");
+      traceFrame.classList.remove("is-visible");
       logFrame.classList.add("is-visible");
       let navigated = false;
       if (logFrame.dataset.loaded === "1") {
@@ -222,6 +273,7 @@
     } else {
       logFrame.classList.remove("is-visible");
       cockpitFrame.classList.remove("is-visible");
+      traceFrame.classList.remove("is-visible");
       sslFrame.classList.add("is-visible");
       const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
       if (!sslFrame.getAttribute("src")) {
@@ -232,7 +284,27 @@
 
     syncIframeTheme();
     activeHref = href;
-    document.querySelectorAll(".obshub-subitem").forEach((a) => a.classList.toggle("is-active", a.dataset.href === activeHref));
+    const baseHref = href.split("?")[0];
+    let activeEl = null;
+    document.querySelectorAll(".obshub-subitem").forEach((a) => {
+      const matched = a.dataset.href === activeHref || (href.includes("?") && a.dataset.href === baseHref);
+      a.classList.toggle("is-active", matched);
+      if (matched) activeEl = a;
+    });
+    // Ensure parent group is expanded and active menu item is scrolled into view
+    if (activeEl) {
+      const groupWrap = activeEl.closest(".obshub-group");
+      if (groupWrap && !groupWrap.classList.contains("is-open")) {
+        const gid = groupWrap.dataset.obshubGroup;
+        openState[gid] = true;
+        saveOpenState();
+        groupWrap.classList.add("is-open");
+        if (groupWrap.children[1]) groupWrap.children[1].style.height = "auto";
+      }
+      if (typeof activeEl.scrollIntoView === "function") {
+        activeEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    }
   }
 
   function hideEmbedded() {
@@ -289,11 +361,23 @@
   }
 
   const ANCHOR_LABELS = new Set(["数据查询", "Explorer", "Data Query", "告警通知", "Alerting"]);
+  const SCROLL_VIEWPORT_SELECTOR = "[data-radix-scroll-area-viewport]";
   let injectQueued = false;
   let bootPollTimer = null;
 
+  /**
+   * Locate the insertion anchor strictly inside Nightingale's Radix ScrollArea viewport.
+   * Searching the whole `#tailwind` container can match `.side-menu-logo-row` (which also has `w-full`)
+   * before native menus finish mounting, placing ObsHub groups inside an `overflow-hidden` parent
+   * where expanded submenus get clipped and cannot scroll.
+   */
   function findAnchor(side) {
-    const groups = Array.from(side.querySelectorAll("div.w-full"));
+    const viewport = side.querySelector(SCROLL_VIEWPORT_SELECTOR);
+    if (!viewport) return null;
+
+    // Prefer native menu groups inside `.side-menu-section-list` so ObsHub inherits spacing/padding
+    const sectionList = viewport.querySelector(".side-menu-section-list") || viewport;
+    const groups = Array.from(sectionList.querySelectorAll("div.w-full"));
     const primary = groups.find((g) => {
       if (!g.firstElementChild) return false;
       const txt = g.firstElementChild.textContent.trim();
@@ -304,13 +388,21 @@
   }
 
   function inject() {
+    syncAuthCookie();
     ensureStyles();
     const side = document.getElementById("#tailwind");
     if (!side) return false;
-    if (side.querySelector('[data-obshub-group="obshub-cockpit"]')) {
-      if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
-      return true;
+
+    const existing = side.querySelector('[data-obshub-group="obshub-cockpit"]');
+    if (existing) {
+      // Self-heal if an earlier injection landed outside the scrollable Radix viewport
+      if (existing.closest(SCROLL_VIEWPORT_SELECTOR)) {
+        if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+        return true;
+      }
+      side.querySelectorAll(".obshub-group").forEach((el) => el.remove());
     }
+
     const anchor = findAnchor(side);
     if (!anchor) return false;
     let cursor = anchor;
@@ -383,4 +475,21 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scheduleInject);
   else scheduleInject();
+
+  window.addEventListener("message", (e) => {
+    if (e.origin !== window.location.origin) return;
+    if (!e.data) return;
+    if (e.data.type === "obshub-open-trace" && e.data.traceId) {
+      showEmbedded("/trace-console?traceId=" + encodeURIComponent(String(e.data.traceId)));
+    } else if (e.data.type === "obshub-open-logs" && e.data.href && String(e.data.href).startsWith("/view/")) {
+      showEmbedded(String(e.data.href));
+    }
+  });
+
+  window.addEventListener("hashchange", () => {
+    const h = window.location.hash ? window.location.hash.slice(1) : "";
+    if (h.startsWith("/view/") || h.startsWith("/ssl-console") || h.startsWith("/trace-console")) {
+      showEmbedded(h);
+    }
+  });
 })();

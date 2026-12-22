@@ -1,17 +1,22 @@
 """YXL Vector（日志面）与 Categraf（指标面）统一可视化采集控制面模块。
 
-功能概述（yxl-0.017-ha-rc.1）：
+功能概述（yxl-0.017-ha-rc.1 -> obshub-log-engine v0.3.14）：
   1. 节点心跳与自动发现：目标服务器运行轻量同步器（tools/yxl_collector_sync.py）并携带
      接入 Token 上报心跳后，自动出现在 YXL 节点列表与「目标主机」下拉框中。
   2. Vector 可视化采集任务管理：按主机（或 * 全部节点）+ 目标日志库配置宿主机文件 Glob
      与 Docker 容器前缀；后端自动渲染低 CPU 最佳实践 vector.toml（device_and_inode、
-     10s 目录扫描冷却、contains() 轻量级别提取、批量 gzip 与磁盘缓冲）。
+     10s 目录扫描冷却、低开销多行合并、空白行短路、首行级别判定、批量 gzip 与磁盘缓冲）。
   3. Categraf 指标插件可视化配置：按主机（或 *）勾选 cpu/mem/disk/net/docker/mysql/redis
      等插件及采集间隔、VictoriaMetrics 上报地址，自动渲染标准 TOML 配置包。
   4. 安全边界：
      - 节点同步接口（/rd/collectors/heartbeat、/rd/collectors/sync）使用独立接入 Token
        （SHA-256 哈希存储）鉴权；
      - 页面预览接口始终对 X-YXL-Key 脱敏为 "••••••••"，仅向已认证节点下发真实密钥。
+
+变更记录：
+  - v0.3.14 (2026-12-22): 正式合入 File/Docker(限256事件)/K8s CRI 多行合并、空白行短路、
+    48KB 截断与首行级别判定（替代此前宿主机热补丁），并新增对 `[otel.javaagent YYYY-MM-DD HH:MM:SS:SSS +0800]`
+    等“方括号组件名+日期”日志头的多行合并与毫秒冒号时间戳解析，防止异常堆栈拆行与误标 INFO。
 """
 
 import hashlib
@@ -379,6 +384,131 @@ def _node_env_for_host(db, host):
     return "test"
 
 
+def _vrl_timestamp_lines(msg_var):
+    """生成 VRL 时间提取片段：优先解析日志自带时间戳（兼容 CST/UTC、斜杠日期、方括号组件前缀与冒号毫秒），异常或超窗回退采集时刻。"""
+    return [
+        "ingest_ts = timestamp!(.timestamp)",
+        "ts_parsed = ingest_ts",
+        f"ts_src = truncate({msg_var}, 256)",
+        # v0.3.14: 兼容 [otel.javaagent 2026-12-22 10:55:27:566 +0800] 与 YYYY/MM/DD 格式
+        "m_iso, err_iso = parse_regex(ts_src, r'^(?:\\[[A-Za-z0-9._-]+\\s+|\\[?)(?P<ts>\\d{4}[-/]\\d{2}[-/]\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:[.,:]\\d{1,9})?(?:\\s?(?:Z|[+-]\\d{2}:?\\d{2}))?)')",
+        "if err_iso == null && exists(m_iso.ts) {",
+        '  raw_ts = replace(replace(string!(m_iso.ts), ",", "."), "/", "-")',
+        "  raw_ts = replace(raw_ts, r'(\\d{2}:\\d{2}:\\d{2}):(\\d{1,9})', \"$$1.$$2\")",
+        "  if match(raw_ts, r'(Z|[+-]\\d{2}:?\\d{2})$') {",
+        '    p, pe = parse_timestamp(raw_ts, "%+")',
+        "    if pe != null {",
+        '      p, pe = parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S%.f %z")',
+        "    }",
+        "    if pe != null {",
+        '      p, pe = parse_timestamp(raw_ts, "%Y-%m-%d %H:%M:%S %z")',
+        "    }",
+        "    if pe == null {",
+        "      ts_parsed = p",
+        "    }",
+        "  } else {",
+        '    norm_ts = replace(raw_ts, "T", " ")',
+        '    p_cn, pe_cn = parse_timestamp(norm_ts + " +0800", "%Y-%m-%d %H:%M:%S%.f %z")',
+        "    if pe_cn != null {",
+        '      p_cn, pe_cn = parse_timestamp(norm_ts + " +0800", "%Y-%m-%d %H:%M:%S %z")',
+        "    }",
+        "    if pe_cn == null {",
+        '      diff_cn = to_unix_timestamp(p_cn, unit: "seconds") - to_unix_timestamp(ingest_ts, unit: "seconds")',
+        "      if diff_cn >= -3600 && diff_cn <= 300 {",
+        "        ts_parsed = p_cn",
+        "      } else {",
+        '        p_utc, pe_utc = parse_timestamp(norm_ts + " +0000", "%Y-%m-%d %H:%M:%S%.f %z")',
+        "        if pe_utc != null {",
+        '          p_utc, pe_utc = parse_timestamp(norm_ts + " +0000", "%Y-%m-%d %H:%M:%S %z")',
+        "        }",
+        "        if pe_utc == null {",
+        '          diff_utc = to_unix_timestamp(p_utc, unit: "seconds") - to_unix_timestamp(ingest_ts, unit: "seconds")',
+        "          if diff_utc >= -3600 && diff_utc <= 300 {",
+        "            ts_parsed = p_utc",
+        "          }",
+        "        }",
+        "      }",
+        "    }",
+        "  }",
+        "} else {",
+        "  m_hms, err_hms = parse_regex(ts_src, r'^\\[?(?P<hms>\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d{1,6})?)')",
+        "  if err_hms == null && exists(m_hms.hms) {",
+        '    day_cn = format_timestamp!(ingest_ts, "%Y-%m-%d", "Asia/Shanghai")',
+        '    hms_norm = replace(string!(m_hms.hms), ",", ".")',
+        '    p_hms, pe_hms = parse_timestamp(day_cn + " " + hms_norm + " +0800", "%Y-%m-%d %H:%M:%S%.f %z")',
+        "    if pe_hms != null {",
+        '      p_hms, pe_hms = parse_timestamp(day_cn + " " + hms_norm + " +0800", "%Y-%m-%d %H:%M:%S %z")',
+        "    }",
+        "    if pe_hms == null {",
+        '      diff_hms = to_unix_timestamp(p_hms, unit: "seconds") - to_unix_timestamp(ingest_ts, unit: "seconds")',
+        "      if diff_hms >= -3600 && diff_hms <= 300 {",
+        "        ts_parsed = p_hms",
+        "      }",
+        "    }",
+        '  } else if starts_with(ts_src, "{") {',
+        "    m_json, err_json = parse_regex(ts_src, r'\"(?:ts|time|timestamp|@timestamp)\"\\s*:\\s*\"(?P<ts>\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d{1,9})?(?:Z|[+-]\\d{2}:?\\d{2})?)\"')",
+        "    if err_json == null && exists(m_json.ts) {",
+        '      j_ts = replace(string!(m_json.ts), ",", ".")',
+        '      pj, pej = parse_timestamp(j_ts, "%+")',
+        "      if pej == null {",
+        '        diff_j = to_unix_timestamp(pj, unit: "seconds") - to_unix_timestamp(ingest_ts, unit: "seconds")',
+        "        if diff_j >= -3600 && diff_j <= 300 {",
+        "          ts_parsed = pj",
+        "        }",
+        "      }",
+        "    }",
+        "  }",
+        "}",
+        'ts_val = format_timestamp!(ts_parsed, "%+")',
+    ]
+
+
+def _vrl_level_lines(msg_var):
+    """基于首行头部优先判定日志级别，避免 INFO/WARN 业务字段串中含 Exception 等词导致误报 ERROR（v0.3.14 固化）。"""
+    return [
+        f"lvl_hdr = truncate({msg_var}, 180)",
+        'lvl = if contains(lvl_hdr, "FATAL") || contains(lvl_hdr, "PANIC") || contains(lvl_hdr, "CRITICAL") {',
+        '  "FATAL"',
+        '} else if contains(lvl_hdr, "ERROR") {',
+        '  "ERROR"',
+        '} else if contains(lvl_hdr, "WARN") {',
+        f'  if contains({msg_var}, "\\n\\tat ") || contains({msg_var}, "Traceback (most recent call last)") {{ "ERROR" }} else {{ "WARN" }}',
+        '} else if contains(lvl_hdr, "INFO") || contains(lvl_hdr, "DEBUG") || contains(lvl_hdr, "TRACE") {',
+        f'  if contains({msg_var}, "\\n\\tat ") || contains({msg_var}, "Traceback (most recent call last)") {{ "ERROR" }} else {{ "INFO" }}',
+        f'}} else if contains({msg_var}, "ERROR") || contains({msg_var}, "Exception") || contains({msg_var}, "Traceback") {{',
+        '  "ERROR"',
+        '} else {',
+        '  "INFO"',
+        '}',
+    ]
+
+
+def _vrl_trace_lines(msg_var):
+    """生成 VRL 链路 ID 提取片段：前 512 字节关键字短路 + 无效占位符过滤，兼容 JSON/KV 与 OTel 括号格式。"""
+    return [
+        'trace_val = ""',
+        f"tr_src = truncate({msg_var}, 512)",
+        'if contains(tr_src, "trace") || contains(tr_src, "Trace") {',
+        "  m_tr, err_tr = parse_regex(tr_src, r'(?:\"(?:trace_id|traceId|TraceId|rtcTraceId|rtc_trace_id|x_trace_id|xTraceId)\"\\s*:\\s*\"|(?:trace_id|traceId|TraceId|rtcTraceId|rtc_trace_id|x_trace_id|xTraceId)=)(?P<tid>[A-Za-z0-9_-]{8,128})')",
+        "  if err_tr == null && exists(m_tr.tid) {",
+        "    cand = string!(m_tr.tid)",
+        '    if cand != "null" && cand != "None" && cand != "undefined" && cand != "00000000000000000000000000000000" {',
+        "      trace_val = cand",
+        "    }",
+        "  }",
+        "}",
+        'if trace_val == "" && contains(tr_src, "[") {',
+        "  m_hex, err_hex = parse_regex(tr_src, r'\\[(?:[^,\\[\\]\\s]+,)?(?P<tid>[0-9a-f]{32})(?:[,-][0-9a-f]{16})?\\]')",
+        "  if err_hex == null && exists(m_hex.tid) {",
+        "    cand = string!(m_hex.tid)",
+        '    if cand != "00000000000000000000000000000000" {',
+        "      trace_val = cand",
+        "    }",
+        "  }",
+        "}",
+    ]
+
+
 def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=None, mask_secrets=True):
     """为指定主机渲染生产级低 CPU vector.toml 及确定性配置版本号。"""
     host = _clean_host(host, allow_wildcard=False)
@@ -411,6 +541,11 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
         "",
     ]
 
+    # v0.3.14: 覆盖常规日期、斜杠日期、ANSI 彩色前缀、JSON/IP/Uvicorn 及 [component YYYY-MM-DD ...] 头（如 otel.javaagent）
+    head_pat_inner = r'(?:\x1b\[[0-9;]*m)*(?:\[[A-Za-z0-9._-]+\s+\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}:\d{2}|\[?\d{4}[-/]\d{2}[-/]\d{2}[ T]\d{2}:\d{2}:\d{2}|\[?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}|\[?\d{2}:\d{2}:\d{2}(?:[,.]\d{3,6})?|\{|(?:\d{1,3}\.){3}\d{1,3}\s|(?:INFO|WARN|WARNING|ERROR|DEBUG|CRITICAL):\s)'
+    head_pat = "^" + head_pat_inner
+    cri_head_pat = r'^\d{4}-\d{2}-\d{2}T[^ ]+\s+(?:stdout|stderr)\s+[FP]\s+' + head_pat_inner
+
     sink_inputs_by_store = {}
     for t in tasks:
         tid = t["id"]
@@ -420,6 +555,8 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
         if t["source_kind"] in ("file", "both") and t["include"]:
             src_id = f"task_{tid}_files"
             prep_id = f"prep_{tid}_files"
+            is_k8s_pod = any("/var/log/pods/" in str(p) for p in t["include"])
+            ml_pat = cri_head_pat if is_k8s_pod else head_pat
             lines.extend([
                 f"# 任务 #{tid}: {t['name']}（文件采集 -> store_id={sid} {t['store_name']}）",
                 f"[sources.{src_id}]",
@@ -434,37 +571,40 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 "max_read_bytes = 524288",
                 'fingerprint.strategy = "device_and_inode"',
                 'data_dir = "/data/software/yxl/vector-data"',
-                "multiline.start_pattern = '^(\\[?\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}|\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}|\\{)'",
+                f"multiline.start_pattern = '{ml_pat}'",
                 'multiline.mode = "halt_before"',
-                "multiline.condition_pattern = '^(\\[?\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}|\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}|\\{)'",
+                f"multiline.condition_pattern = '{ml_pat}'",
                 "multiline.timeout_ms = 1000",
                 "",
                 f"[transforms.{prep_id}]",
                 'type = "remap"',
                 f'inputs = ["{src_id}"]',
                 "source = '''",
+                'msg_in = to_string(.message) ?? ""',
+                'if msg_in == "" || strip_whitespace(msg_in) == "" { abort }',
                 'src = string!(.file)',
                 'parts = split(src, "/")',
-                "pod_m, _ = parse_regex(src, r'^/var/log/pods/(?P<ns>[^_]+)_(?P<pod>.+)-[a-z0-9]{5,}-[a-z0-9]{5,}_[a-f0-9-]+/(?P<cname>[^/]+)/')",
-                'svc = if exists(pod_m.cname) { string!(pod_m.cname) } else if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
-                'msg_in = string!(.message)',
-                "cri_m, _ = parse_regex(msg_in, r'(?s)^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})\\s+(?:stdout|stderr)\\s+[FP]\\s+(?P<body>.*)$')",
-                'body_msg = if exists(cri_m.body) { string!(cri_m.body) } else { msg_in }',
-                'raw = truncate(body_msg, 16000)',
-                'lvl = if contains(raw, "ERROR") || contains(raw, "Exception") || contains(raw, "Traceback") {',
-                '  "ERROR"',
-                '} else if contains(raw, "WARN") {',
-                '  "WARN"',
-                '} else if contains(raw, "FATAL") || contains(raw, "PANIC") {',
-                '  "FATAL"',
-                '} else {',
-                '  "INFO"',
+                'svc = if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
+                'body_msg = msg_in',
+                'if starts_with(src, "/var/log/pods/") {',
+                "  pod_m, _ = parse_regex(src, r'^/var/log/pods/(?P<ns>[^_]+)_(?P<pod>.+)-[a-z0-9]{5,}-[a-z0-9]{5,}_[a-f0-9-]+/(?P<cname>[^/]+)/')",
+                '  if exists(pod_m.cname) { svc = string!(pod_m.cname) }',
+                "  cri_m, _ = parse_regex(msg_in, r'(?s)^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})\\s+(?:stdout|stderr)\\s+[FP]\\s+(?P<body>.*)$')",
+                '  if exists(cri_m.body) {',
+                '    body_msg = replace(string!(cri_m.body), r\'\\n\\d{4}-\\d{2}-\\d{2}T[^\\n]+?\\s+(?:stdout|stderr)\\s+[FP]\\s+\', "\\n")',
+                '    if strip_whitespace(body_msg) == "" { abort }',
+                '  }',
                 '}',
-                'ts_val = format_timestamp!(.timestamp, "%+")',
+                'if match(truncate(body_msg, 64), r\'^\\x1b\\[\') { body_msg = strip_ansi_escape_codes(body_msg) }',
+                'raw = truncate(body_msg, 48000)',
+                *_vrl_level_lines("raw"),
+                *_vrl_timestamp_lines("body_msg"),
+                *_vrl_trace_lines("body_msg"),
                 '. = {',
                 '  "message": raw,',
                 '  "ts": ts_val,',
                 '  "level": lvl,',
+                '  "trace_id": trace_val,',
                 '  "fields": {',
                 f'    "env": {_toml_str(node_env)},',
                 '    "service": svc,',
@@ -482,6 +622,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
 
         if t["source_kind"] in ("docker", "both") and t["containers"]:
             src_id = f"task_{tid}_docker"
+            merge_id = f"merge_{tid}_docker"
             prep_id = f"prep_{tid}_docker"
             lines.extend([
                 f"# 任务 #{tid}: {t['name']}（Docker 容器采集 -> store_id={sid} {t['store_name']}）",
@@ -489,26 +630,33 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 'type = "docker_logs"',
                 f"include_containers = {_toml_list(t['containers'])}",
                 "",
+                f"[transforms.{merge_id}]",
+                'type = "reduce"',
+                f'inputs = ["{src_id}"]',
+                'group_by = ["container_name", "stream"]',
+                "expire_after_ms = 1000",
+                "max_events = 256",
+                'merge_strategies.message = "concat_newline"',
+                'starts_when.type = "vrl"',
+                f"starts_when.source = '''match(to_string(.message) ?? \"\", r'{head_pat}')'''",
+                "",
                 f"[transforms.{prep_id}]",
                 'type = "remap"',
-                f'inputs = ["{src_id}"]',
+                f'inputs = ["{merge_id}"]',
                 "source = '''",
+                'msg_in = to_string(.message) ?? ""',
+                'if msg_in == "" || strip_whitespace(msg_in) == "" { abort }',
                 'cname = to_string(.container_name) ?? "docker-app"',
-                'raw = truncate(string!(.message), 16000)',
-                'lvl = if contains(raw, "ERROR") || contains(raw, "Exception") || contains(raw, "Traceback") {',
-                '  "ERROR"',
-                '} else if contains(raw, "WARN") {',
-                '  "WARN"',
-                '} else if contains(raw, "FATAL") || contains(raw, "PANIC") {',
-                '  "FATAL"',
-                '} else {',
-                '  "INFO"',
-                '}',
-                'ts_val = format_timestamp!(.timestamp, "%+")',
+                'if match(truncate(msg_in, 64), r\'^\\x1b\\[\') { msg_in = strip_ansi_escape_codes(msg_in) }',
+                'raw = truncate(msg_in, 48000)',
+                *_vrl_level_lines("raw"),
+                *_vrl_timestamp_lines("raw"),
+                *_vrl_trace_lines("raw"),
                 '. = {',
                 '  "message": raw,',
                 '  "ts": ts_val,',
                 '  "level": lvl,',
+                '  "trace_id": trace_val,',
                 '  "fields": {',
                 f'    "env": {_toml_str(node_env)},',
                 '    "service": cname,',
@@ -818,6 +966,10 @@ def render_categraf_bundle(db, host):
             body.append("collect_per_cpu = false")
         elif plugin == "disk":
             body.append('ignore_fs = ["tmpfs", "devtmpfs", "devfs", "iso9660", "overlay", "aufs", "squashfs"]')
+        elif plugin == "net":
+            # v0.3.12: 仅采集物理/业务网卡，避免容器启停产生大量 veth*/br-* 导致 VictoriaMetrics 时序基数爆炸
+            body.append("[[instances]]")
+            body.append('interfaces = ["eth*", "ens*", "enp*", "eno*", "em*", "bond*"]')
         elif plugin == "docker":
             body.append('[[instances]]')
             body.append('endpoint = "unix:///var/run/docker.sock"')

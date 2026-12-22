@@ -69,6 +69,13 @@
     align-items: center;
     margin-bottom: 16px;
     gap: 12px;
+    flex-wrap: wrap;
+  }
+  .head-title {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   .head h2 {
     font-size: 17px;
@@ -77,10 +84,15 @@
     align-items: center;
     gap: 8px;
   }
+  .sync-meta {
+    font-size: 12px;
+    color: var(--muted);
+  }
   .head-actions {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
   .kpis {
     display: grid;
@@ -96,6 +108,7 @@
   }
   .kpi .lbl { color: var(--muted); font-size: 12px; }
   .kpi .val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .kpi .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -121,6 +134,7 @@
     color: var(--text);
     outline: none;
   }
+  input[type="checkbox"] { width: auto; padding: 0; accent-color: var(--primary); }
   input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   button {
     padding: 7px 14px;
@@ -133,21 +147,42 @@
     font-size: 12.5px;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     transition: all 0.15s;
   }
-  button:hover { border-color: var(--primary); color: var(--primary); }
+  .ico {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: middle;
+  }
+  .ico-lg {
+    width: 17px;
+    height: 17px;
+    color: var(--primary);
+  }
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .is-spinning {
+    animation: spin 0.9s linear infinite;
+  }
+  button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
   button.primary {
     background: var(--primary);
     color: #ffffff;
     border-color: var(--primary);
   }
-  button.primary:hover {
+  button.primary:hover:not(:disabled) {
     background: var(--primary-hover);
     border-color: var(--primary-hover);
     color: #ffffff;
   }
-  button.btn-sm { padding: 4px 10px; font-size: 12px; }
+  button.btn-sm { padding: 4px 9px; font-size: 12px; }
+  button.btn-danger:hover:not(:disabled) { border-color: var(--err); color: var(--err); }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th {
     text-align: left;
@@ -156,6 +191,7 @@
     color: var(--muted);
     border-bottom: 1px solid var(--border);
     font-weight: 600;
+    white-space: nowrap;
   }
   td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
   tr:hover td { background: var(--hover-bg); }
@@ -165,11 +201,16 @@
     border-radius: 999px;
     font-size: 11.5px;
     font-weight: 600;
+    white-space: nowrap;
   }
   .tag-ok { background: var(--ok-bg); color: var(--ok); }
   .tag-warn { background: var(--warn-bg); color: var(--warn); }
   .tag-err { background: var(--err-bg); color: var(--err); }
   .tag-src { background: var(--primary-soft); color: var(--primary); }
+  .sub-line { font-size: 11.5px; color: var(--muted); }
+  .ops { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .stale-warn { color: var(--warn); font-weight: 600; }
+  .stale-err { color: var(--err); font-weight: 600; }
   code {
     background: var(--sub-bg);
     padding: 2px 6px;
@@ -177,8 +218,6 @@
     font-family: ui-monospace, monospace;
     font-size: 12px;
   }
-
-  /* Unified Add Modal */
   .modal-mask {
     position: fixed;
     inset: 0;
@@ -191,7 +230,7 @@
   }
   .modal-mask.open { display: flex; }
   .modal {
-    width: 520px;
+    width: 540px;
     max-width: 96vw;
     background: var(--card);
     border: 1px solid var(--border);
@@ -207,7 +246,7 @@
     align-items: center;
   }
   .modal-head h3 { font-size: 15px; font-weight: 700; }
-  .modal-body { padding: 16px 18px; }
+  .modal-body { padding: 16px 18px; max-height: 75vh; overflow-y: auto; }
   .mode-tabs {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -234,17 +273,50 @@
     color: var(--primary);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   }
-  .field { margin-bottom: 12px; }
+  .field { margin-bottom: 14px; }
   .field label {
     display: block;
     font-size: 12.5px;
     color: var(--muted);
-    margin-bottom: 5px;
+    margin-bottom: 6px;
     font-weight: 500;
   }
-  .field input, .field textarea { width: 100%; }
+  .field input:not([type="checkbox"]), .field textarea { width: 100%; }
   .field textarea { min-height: 110px; font-family: ui-monospace, monospace; font-size: 12px; }
   .row-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .seg-group {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .seg-btn {
+    justify-content: center;
+    padding: 8px 10px;
+    background: var(--sub-bg);
+  }
+  .seg-btn.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .sched-summary-box {
+    background: var(--sub-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    display: grid;
+    gap: 4px;
+  }
   .modal-foot {
     padding: 12px 18px;
     border-top: 1px solid var(--border);
@@ -253,6 +325,14 @@
     gap: 8px;
     background: var(--sub-bg);
   }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 8px 12px;
+    font-size: 12.5px;
+  }
+  .detail-k { color: var(--muted); font-weight: 500; }
+  .detail-v { word-break: break-all; }
   .toast {
     position: fixed;
     bottom: 18px;
@@ -264,20 +344,51 @@
     display: none;
     z-index: 200;
     font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2);
   }
 </style>
 </head>
 <body>
   <div class="head">
-    <h2>🔒 证书管理</h2>
+    <div class="head-title">
+      <h2>
+        <svg class="ico ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <span>证书管理</span>
+      </h2>
+      <span class="sync-meta" id="syncMeta">加载中...</span>
+    </div>
     <div class="head-actions">
-      <button id="refreshBtn" onclick="loadCerts(true)">刷新列表</button>
-      <button class="primary" onclick="openAddModal()">+ 添加</button>
+      <button id="refreshBtn" onclick="refreshAndProbe()">
+        <svg id="refreshIcon" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+          <path d="M3 3v5h5"></path>
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+          <path d="M16 16h5v5"></path>
+        </svg>
+        <span id="refreshText">刷新</span>
+      </button>
+      <button id="autoCheckBtn" onclick="openScheduleModal()">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polyline points="12 7 12 12 15 14"></polyline>
+        </svg>
+        <span id="autoCheckText">自动检查</span>
+      </button>
+      <button class="primary" onclick="openAddModal()">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>添加</span>
+      </button>
     </div>
   </div>
 
   <div class="kpis">
-    <div class="kpi"><div class="lbl">受管证书总数</div><div class="val" id="kTotal">-</div></div>
+    <div class="kpi"><div class="lbl">受管证书总数</div><div class="val" id="kTotal">-</div><div class="sub" id="kHealthSub"></div></div>
     <div class="kpi"><div class="lbl">正常（&gt;30天）</div><div class="val" style="color:var(--ok)" id="kNormal">-</div></div>
     <div class="kpi"><div class="lbl">即将到期（≤30天）</div><div class="val" style="color:var(--warn)" id="kWarn">-</div></div>
     <div class="kpi"><div class="lbl">已过期</div><div class="val" style="color:var(--err)" id="kExpired">-</div></div>
@@ -285,14 +396,16 @@
 
   <div class="card">
     <div class="card-head">
-      <h3>受管 SSL 证书清单 <span style="font-weight:400;color:var(--muted);font-size:12px">（已暴露指标 <code>obshub_ssl_cert_days_left</code> 供夜莺告警）</span></h3>
+      <h3>受管 SSL 证书清单 <span style="font-weight:400;color:var(--muted);font-size:12px">（已暴露指标 <code>obshub_ssl_cert_days_left</code> 等供夜莺告警）</span></h3>
       <div class="filter-bar">
-        <input id="filterQ" placeholder="搜索域名 / 名称 / 签发机构..." style="width:220px" oninput="renderTable()" />
-        <select id="filterStatus" onchange="renderTable()">
+        <input id="filterQ" name="filterQ" aria-label="搜索域名、名称或签发机构" placeholder="搜索域名 / 名称 / 签发机构..." style="width:220px" oninput="renderTable()" />
+        <select id="filterStatus" name="filterStatus" aria-label="按状态筛选" onchange="renderTable()">
           <option value="">全部状态</option>
           <option value="expired">已过期</option>
           <option value="expiring_soon">即将到期</option>
           <option value="normal">正常</option>
+          <option value="san_mismatch">SAN 不匹配</option>
+          <option value="probe_error">探测异常</option>
         </select>
       </div>
     </div>
@@ -302,8 +415,9 @@
           <th>名称 / 域名</th>
           <th>来源</th>
           <th>签发机构</th>
-          <th>到期时间 (UTC)</th>
-          <th>剩余天数</th>
+          <th>到期时间（本地 / UTC）</th>
+          <th>剩余时间</th>
+          <th>最后检测</th>
           <th>状态</th>
           <th>操作</th>
         </tr>
@@ -321,43 +435,49 @@
       </div>
       <div class="modal-body">
         <div class="mode-tabs">
-          <button class="mode-tab active" id="tabProbe" onclick="setMode('probe')">🌐 添加域名（远程 TLS 探测）</button>
-          <button class="mode-tab" id="tabImport" onclick="setMode('import')">📥 导入证书（.pem / .crt）</button>
+          <button class="mode-tab active" id="tabProbe" onclick="setMode('probe')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="3.6" y1="9" x2="20.4" y2="9"></line><line x1="3.6" y1="15" x2="20.4" y2="15"></line><path d="M12 3a14 14 0 0 0 0 18"></path><path d="M12 3a14 14 0 0 1 0 18"></path></svg>
+            <span>添加域名（远程 TLS 探测）</span>
+          </button>
+          <button class="mode-tab" id="tabImport" onclick="setMode('import')">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>导入证书（.pem / .crt）</span>
+          </button>
         </div>
 
         <div id="formProbe">
           <div class="row-2">
             <div class="field">
-              <label>域名或 IP *</label>
-              <input id="probeHost" placeholder="例如 www.baidu.com 或 im-meeting.eysscm.com" />
+              <label for="probeHost">域名或 IP *</label>
+              <input id="probeHost" name="probeHost" placeholder="例如 www.baidu.com 或 im-meeting.eysscm.com" />
             </div>
             <div class="field">
-              <label>端口</label>
-              <input id="probePort" type="number" value="443" />
+              <label for="probePort">端口</label>
+              <input id="probePort" name="probePort" type="number" value="443" />
             </div>
           </div>
           <div class="field">
-            <label>备注名称（可选）</label>
-            <input id="probeName" placeholder="留空默认使用 域名:端口" />
+            <label for="probeName">备注名称（可选）</label>
+            <input id="probeName" name="probeName" placeholder="留空默认使用 域名:端口" />
           </div>
           <div class="field">
-            <label>负责人 / 归属业务组（可选）</label>
-            <input id="probeOwner" placeholder="例如 金融研发 / 张三" />
+            <label for="probeOwner">负责人 / 归属业务组（可选）</label>
+            <input id="probeOwner" name="probeOwner" placeholder="例如 金融研发 / 张三" />
           </div>
         </div>
 
         <div id="formImport" style="display:none">
           <div class="field">
-            <label>选择证书文件（.pem / .crt / .cer）</label>
-            <input type="file" id="pemFile" accept=".pem,.crt,.cer,.txt" onchange="readFile(this)" />
+            <label for="pemFile">选择证书文件（.pem / .crt / .cer）</label>
+            <input type="file" id="pemFile" name="pemFile" accept=".pem,.crt,.cer,.txt" onchange="readFile(this)" />
           </div>
           <div class="field">
-            <label>备注名称（可选，默认取证书域名 CN）</label>
-            <input id="impName" placeholder="例如 生产网关证书" />
+            <label for="impName">备注名称（可选，默认取证书域名 CN）</label>
+            <input id="impName" name="impName" placeholder="例如 生产网关证书" />
           </div>
           <div class="field">
-            <label>或直接粘贴 PEM 内容 *</label>
-            <textarea id="impPem" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
+            <label for="impPem">或直接粘贴 PEM 内容 *</label>
+            <textarea id="impPem" name="impPem" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
           </div>
         </div>
       </div>
@@ -368,12 +488,94 @@
     </div>
   </div>
 
+  <!-- Auto-Check Schedule Modal -->
+  <div class="modal-mask" id="scheduleModal" onclick="if(event.target===this) closeScheduleModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 style="display:flex;align-items:center;gap:7px">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+          <span>自动检查配置</span>
+        </h3>
+        <button class="btn-sm" onclick="closeScheduleModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="check-row" for="schedEnabled">
+            <input type="checkbox" id="schedEnabled" name="schedEnabled" />
+            <span>启用定时自动刷新检查证书</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label>检查周期</label>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" data-days="1" onclick="selectIntervalDays(1)">每天</button>
+            <button type="button" class="seg-btn active" data-days="3" onclick="selectIntervalDays(3)">每 3 天</button>
+            <button type="button" class="seg-btn" data-days="5" onclick="selectIntervalDays(5)">每 5 天</button>
+            <button type="button" class="seg-btn" data-days="7" onclick="selectIntervalDays(7)">每 7 天</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="schedTime">执行时间（默认凌晨 01:00）</label>
+          <input type="time" id="schedTime" name="schedTime" value="01:00" />
+        </div>
+
+        <div class="field">
+          <label class="check-row" for="schedUrgent">
+            <input type="checkbox" id="schedUrgent" name="schedUrgent" checked />
+            <span>临期（≤7天）或异常证书每天凌晨 1 点额外复检</span>
+          </label>
+        </div>
+
+        <div class="sched-summary-box">
+          <div>上次自动检查：<strong id="schedLastRun">-</strong></div>
+          <div>下次计划执行：<strong id="schedNextRun">-</strong></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button onclick="closeScheduleModal()">取消</button>
+        <button class="primary" id="saveSchedBtn" onclick="saveSchedule()">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail Modal -->
+  <div class="modal-mask" id="detailModal" onclick="if(event.target===this) closeDetailModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="detailTitle">证书详情</h3>
+        <button class="btn-sm" onclick="closeDetailModal()">✕</button>
+      </div>
+      <div class="modal-body" id="detailBody"></div>
+      <div class="modal-foot">
+        <button onclick="closeDetailModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
 const API = "/api/n9e/ssl";
 let allItems = [];
 let addMode = "probe";
+let currentSchedule = {
+  auto_check_enabled: true,
+  check_hour: 1,
+  check_minute: 0,
+  interval_days: 3,
+  urgent_daily_fallback: true,
+  last_auto_check_at: null,
+  next_auto_check_at: null
+};
+let selectedIntervalDays = 3;
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, s => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[s]));
+}
 
 function authHeaders(extra = {}) {
   const h = { ...extra };
@@ -387,7 +589,36 @@ function toast(m) {
   el.textContent = m;
   el.style.display = "block";
   clearTimeout(window._t);
-  window._t = setTimeout(() => el.style.display = "none", 3200);
+  window._t = setTimeout(() => el.style.display = "none", 3600);
+}
+
+function fmtLocal(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  const pad = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function fmtUtc(iso) {
+  return (iso || "").slice(0, 19).replace("T", " ");
+}
+
+function fmtRelative(iso) {
+  if (!iso) return { text: "-", cls: "" };
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return { text: "-", cls: "" };
+  const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (sec < 60) return { text: "刚刚", cls: "" };
+  if (sec < 3600) return { text: `${Math.floor(sec / 60)} 分钟前`, cls: "" };
+  const hrs = Math.floor(sec / 3600);
+  if (hrs < 24) return { text: `${hrs} 小时前`, cls: "" };
+  const days = Math.floor(hrs / 24);
+  return { text: `${days} 天前`, cls: days >= 2 ? "stale-err" : "stale-warn" };
+}
+
+function fmtHm(h, m) {
+  return `${String(h ?? 1).padStart(2, "0")}:${String(m ?? 0).padStart(2, "0")}`;
 }
 
 function openAddModal() {
@@ -399,6 +630,115 @@ function closeAddModal() {
   document.getElementById("addModal").classList.remove("open");
 }
 
+function closeDetailModal() {
+  document.getElementById("detailModal").classList.remove("open");
+}
+
+function selectIntervalDays(days) {
+  selectedIntervalDays = Number(days) || 3;
+  document.querySelectorAll(".seg-btn").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.dataset.days) === selectedIntervalDays);
+  });
+}
+
+function openScheduleModal() {
+  const s = currentSchedule || {};
+  document.getElementById("schedEnabled").checked = s.auto_check_enabled !== false;
+  document.getElementById("schedUrgent").checked = s.urgent_daily_fallback !== false;
+  document.getElementById("schedTime").value = fmtHm(s.check_hour ?? 1, s.check_minute ?? 0);
+  selectIntervalDays(s.interval_days || 3);
+  document.getElementById("schedLastRun").textContent = s.last_auto_check_at ? fmtLocal(s.last_auto_check_at) : "尚未执行";
+  document.getElementById("schedNextRun").textContent = s.auto_check_enabled !== false && s.next_auto_check_at
+    ? fmtLocal(s.next_auto_check_at)
+    : "未开启";
+  document.getElementById("scheduleModal").classList.add("open");
+}
+
+function closeScheduleModal() {
+  document.getElementById("scheduleModal").classList.remove("open");
+}
+
+async function saveSchedule() {
+  const btn = document.getElementById("saveSchedBtn");
+  btn.disabled = true;
+  try {
+    const enabled = document.getElementById("schedEnabled").checked;
+    const urgent = document.getElementById("schedUrgent").checked;
+    const timeVal = document.getElementById("schedTime").value || "01:00";
+    const [hh, mm] = timeVal.split(":").map(n => Number(n));
+    const res = await fetch(API + "/api/v1/ssl/schedule", {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        auto_check_enabled: enabled,
+        check_hour: isNaN(hh) ? 1 : hh,
+        check_minute: isNaN(mm) ? 0 : mm,
+        interval_days: selectedIntervalDays,
+        urgent_daily_fallback: urgent
+      })
+    });
+    const d = await res.json();
+    if (!res.ok) return toast(d.error || "保存自动检查配置失败");
+    currentSchedule = d;
+    renderScheduleStatus();
+    closeScheduleModal();
+    toast(enabled
+      ? `已保存：每 ${d.interval_days} 天 ${fmtHm(d.check_hour, d.check_minute)} 自动检查`
+      : "已关闭定时自动检查");
+  } catch (e) {
+    toast("保存失败：" + (e.message || "网络异常"));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderScheduleStatus() {
+  const s = currentSchedule || {};
+  const autoText = document.getElementById("autoCheckText");
+  if (s.auto_check_enabled) {
+    const dayTxt = s.interval_days === 1 ? "每天" : `每${s.interval_days}天`;
+    autoText.textContent = `自动检查 · ${dayTxt} ${fmtHm(s.check_hour, s.check_minute)}`;
+  } else {
+    autoText.textContent = "自动检查 · 已关闭";
+  }
+
+  const nowStr = fmtLocal(new Date().toISOString()).slice(11);
+  const nextTxt = s.auto_check_enabled && s.next_auto_check_at
+    ? `下次自动检查: ${fmtLocal(s.next_auto_check_at).slice(5, 16)}`
+    : "自动检查已关闭";
+  document.getElementById("syncMeta").textContent = `${nextTxt} · 列表刷新于 ${nowStr}`;
+}
+
+function openDetail(id) {
+  const c = allItems.find(x => x.id === id);
+  if (!c) return;
+  document.getElementById("detailTitle").textContent = `证书详情 · ${c.name}`;
+  const sans = (c.san_list || []).map(x => `<code>${esc(x)}</code>`).join(" ") || "-";
+  const errHtml = c.last_probe_status === "error"
+    ? `<span class="tag tag-err">异常</span> ${esc(c.last_probe_error)}`
+    : `<span class="tag tag-ok">正常</span>`;
+  const sanHtml = c.source === "probe"
+    ? (c.san_match ? `<span class="tag tag-ok">匹配</span>` : `<span class="tag tag-err">域名未命中 SAN</span>`)
+    : "-";
+  document.getElementById("detailBody").innerHTML = `
+    <div class="detail-grid">
+      <div class="detail-k">名称</div><div class="detail-v">${esc(c.name)}</div>
+      <div class="detail-k">域名 / 端口</div><div class="detail-v">${esc(c.domain)}${c.source === "probe" ? ":" + esc(c.port) : ""}</div>
+      <div class="detail-k">SNI</div><div class="detail-v">${esc(c.sni_name || "-")}</div>
+      <div class="detail-k">签发机构</div><div class="detail-v">${esc(c.issuer)}</div>
+      <div class="detail-k">序列号</div><div class="detail-v"><code>${esc(c.serial_number || "-")}</code></div>
+      <div class="detail-k">SHA-256 指纹</div><div class="detail-v"><code>${esc(c.fingerprint_sha256 || "-")}</code></div>
+      <div class="detail-k">生效时间</div><div class="detail-v">${esc(fmtLocal(c.valid_from))} <span class="sub-line">(UTC: ${esc(fmtUtc(c.valid_from))})</span></div>
+      <div class="detail-k">到期时间</div><div class="detail-v">${esc(fmtLocal(c.valid_to))} <span class="sub-line">(UTC: ${esc(fmtUtc(c.valid_to))})</span></div>
+      <div class="detail-k">SAN 列表</div><div class="detail-v">${sans}</div>
+      <div class="detail-k">SAN 校验</div><div class="detail-v">${sanHtml}</div>
+      <div class="detail-k">探测状态</div><div class="detail-v">${errHtml}</div>
+      <div class="detail-k">最后检测</div><div class="detail-v">${esc(fmtLocal(c.last_checked_at))}</div>
+      <div class="detail-k">负责人 / 备注</div><div class="detail-v">${esc(c.owner || "-")} ${c.note ? "· " + esc(c.note) : ""}</div>
+    </div>`;
+  document.getElementById("detailModal").classList.add("open");
+}
+
 function setMode(mode) {
   addMode = mode;
   document.getElementById("tabProbe").classList.toggle("active", mode === "probe");
@@ -408,7 +748,7 @@ function setMode(mode) {
 }
 
 function readFile(input) {
-  const f = input.files?.[0];
+  const f = input.files && input.files[0];
   if (!f) return;
   const r = new FileReader();
   r.onload = () => {
@@ -418,78 +758,145 @@ function readFile(input) {
   r.readAsText(f);
 }
 
-async function loadCerts(showFeedback = false) {
-  const btn = document.getElementById("refreshBtn");
-  if (showFeedback && btn) { btn.disabled = true; btn.textContent = "刷新中..."; }
+function applyData(d) {
+  const s = d.summary || {};
+  const meta = d.meta || {};
+  if (meta.schedule) currentSchedule = meta.schedule;
+  allItems = d.items || [];
+  document.getElementById("kTotal").textContent = s.total ?? 0;
+  document.getElementById("kNormal").textContent = s.normal ?? 0;
+  document.getElementById("kWarn").textContent = s.expiring_soon ?? 0;
+  document.getElementById("kExpired").textContent = s.expired ?? 0;
+
+  const extra = [];
+  if (s.san_mismatch > 0) extra.push(`SAN不匹配 ${s.san_mismatch}`);
+  if (s.probe_error > 0) extra.push(`探测异常 ${s.probe_error}`);
+  document.getElementById("kHealthSub").textContent = extra.length ? extra.join(" · ") : "状态正常";
+
+  renderScheduleStatus();
+  renderTable();
+}
+
+async function loadCerts() {
   try {
-    const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders(), cache: "no-store" });
+    const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders() });
     const d = await res.json();
     if (!res.ok) return toast(d.error || "请先登录夜莺");
-    const s = d.summary || {};
-    allItems = d.items || [];
-    document.getElementById("kTotal").textContent = s.total ?? 0;
-    document.getElementById("kNormal").textContent = s.normal ?? 0;
-    document.getElementById("kWarn").textContent = s.expiring_soon ?? 0;
-    document.getElementById("kExpired").textContent = s.expired ?? 0;
-    renderTable();
-    if (showFeedback) toast(`列表已刷新（共 ${allItems.length} 条证书）`);
-  } finally {
-    if (showFeedback && btn) { btn.disabled = false; btn.textContent = "刷新列表"; }
+    applyData(d);
+  } catch (e) {
+    toast("加载失败：" + (e.message || "网络异常"));
   }
 }
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+async function refreshAndProbe() {
+  const btn = document.getElementById("refreshBtn");
+  const txt = document.getElementById("refreshText");
+  const ico = document.getElementById("refreshIcon");
+  btn.disabled = true;
+  txt.textContent = "刷新检测中...";
+  ico.classList.add("is-spinning");
+  try {
+    const res = await fetch(API + "/api/v1/ssl/probe-all", {
+      method: "POST",
+      headers: authHeaders()
+    });
+    const d = await res.json();
+    if (!res.ok) return toast(d.error || "刷新检测失败");
+    applyData(d);
+    const pr = d.probe_result || {};
+    toast(`刷新完成：已检测 ${pr.probed ?? 0} 个域名，更新 ${pr.updated ?? 0} 个，失败 ${pr.failed ?? 0} 个（${pr.duration_ms ?? 0}ms）`);
+  } catch (e) {
+    toast("刷新检测异常：" + (e.message || "网络异常"));
+  } finally {
+    btn.disabled = false;
+    txt.textContent = "刷新";
+    ico.classList.remove("is-spinning");
+  }
+}
+
+async function probeOne(id, btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "检测中...";
+  }
+  try {
+    const res = await fetch(`${API}/api/v1/ssl/certs/${id}/probe`, {
+      method: "POST",
+      headers: authHeaders()
+    });
+    const d = await res.json();
+    if (!res.ok) return toast(d.error || "检测失败");
+    const pr = d.probe_result || {};
+    if (d.last_probe_status === "error") {
+      toast(`检测异常：${d.last_probe_error || "连接失败"}`);
+    } else if (pr.updated > 0) {
+      toast(`证书已更新：${d.domain}，剩余 ${d.days_left} 天`);
+    } else {
+      toast(`检测完成：${d.domain}（无变化，剩余 ${d.days_left} 天）`);
+    }
+    await loadCerts();
+  } catch (e) {
+    toast("检测失败：" + (e.message || "网络异常"));
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "检测";
+    }
+  }
 }
 
 function renderTable() {
   const q = document.getElementById("filterQ").value.trim().toLowerCase();
   const st = document.getElementById("filterStatus").value;
   const list = allItems.filter(c => {
-    if (st && c.status !== st) return false;
+    if (st === "san_mismatch") {
+      if (!(c.source === "probe" && !c.san_match)) return false;
+    } else if (st === "probe_error") {
+      if (c.last_probe_status !== "error") return false;
+    } else if (st && c.status !== st) {
+      return false;
+    }
     if (q && ![c.name, c.domain, c.issuer, c.owner].join(" ").toLowerCase().includes(q)) return false;
     return true;
   });
+
   document.getElementById("tbody").innerHTML = list.map(c => {
     const cls = c.status === "expired" ? "tag-err" : c.status === "expiring_soon" ? "tag-warn" : "tag-ok";
     const lbl = c.status === "expired" ? "已过期" : c.status === "expiring_soon" ? "即将到期" : "正常";
-    const addr = c.source === "probe" ? `${c.domain}:${c.port}` : c.domain;
-    const showSub = (c.name && c.name.toLowerCase() !== addr.toLowerCase()) || Boolean(c.owner);
-    const subParts = [];
-    if (c.name && c.name.toLowerCase() !== addr.toLowerCase()) subParts.push(addr);
-    if (c.owner) subParts.push(c.owner);
-    const checkBtn = c.source === "probe"
-      ? `<button class="btn-sm" onclick="checkCert(${c.id}, this)">检测</button> `
-      : "";
+    const leftText = (c.days_left === 0 && typeof c.hours_left === "number" && c.hours_left >= 0)
+      ? `${c.hours_left} 小时`
+      : `${c.days_left} 天`;
+    const rel = fmtRelative(c.last_checked_at);
+    const sanTag = (c.source === "probe" && c.san_match === false)
+      ? ` <span class="tag tag-err" title="证书 SAN 未包含当前域名">SAN不匹配</span>` : "";
+    const errTag = (c.last_probe_status === "error")
+      ? ` <span class="tag tag-err" title="${esc(c.last_probe_error)}">探测异常</span>` : "";
+    const probeBtn = c.source === "probe"
+      ? `<button class="btn-sm" onclick="probeOne(${c.id}, this)">检测</button>` : "";
+
     return `<tr>
       <td>
-        <strong>${esc(c.name || addr)}</strong>
-        ${showSub ? `<div style="font-size:11.5px;color:var(--muted)">${esc(subParts.join(" · "))}</div>` : ""}
+        <strong>${esc(c.name)}</strong>${sanTag}${errTag}
+        <div class="sub-line">${esc(c.domain)}${c.source === "probe" ? ":" + esc(c.port) : ""}${c.owner ? " · " + esc(c.owner) : ""}</div>
       </td>
       <td><span class="tag tag-src">${c.source === "import" ? "证书导入" : "域名探测"}</span></td>
       <td>${esc(c.issuer)}</td>
-      <td>${esc((c.valid_to || "").slice(0, 19).replace("T", " "))}</td>
-      <td><strong>${c.days_left} 天</strong></td>
+      <td>
+        <div>${esc(fmtLocal(c.valid_to))}</div>
+        <div class="sub-line">UTC: ${esc(fmtUtc(c.valid_to))}</div>
+      </td>
+      <td><strong>${esc(leftText)}</strong></td>
+      <td><span class="${c.source === 'probe' ? rel.cls : ''}" title="${esc(fmtLocal(c.last_checked_at))}">${esc(rel.text)}</span></td>
       <td><span class="tag ${cls}">${lbl}</span></td>
-      <td style="white-space:nowrap">${checkBtn}<button class="btn-sm" onclick="delCert(${c.id})">删除</button></td>
+      <td>
+        <div class="ops">
+          ${probeBtn}
+          <button class="btn-sm" onclick="openDetail(${c.id})">详情</button>
+          <button class="btn-sm btn-danger" onclick="delCert(${c.id}, '${esc(c.name)}')">删除</button>
+        </div>
+      </td>
     </tr>`;
-  }).join("") || '<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:24px">暂无证书，请点击右上角「+ 添加」录入域名或导入证书文件</td></tr>';
-}
-
-async function checkCert(id, btnEl) {
-  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "检测中..."; }
-  try {
-    const res = await fetch(API + "/api/v1/ssl/certs/" + id + "/check", {
-      method: "POST",
-      headers: authHeaders()
-    });
-    const d = await res.json();
-    if (!res.ok) return toast(d.error || "检测失败");
-    toast(`检测完成：${d.domain}，剩余 ${d.days_left} 天`);
-    loadCerts();
-  } finally {
-    if (btnEl) { btnEl.disabled = false; btnEl.textContent = "检测"; }
-  }
+  }).join("") || '<tr><td colspan="8" style="color:var(--muted);text-align:center;padding:24px">暂无匹配证书</td></tr>';
 }
 
 async function submitAdd() {
@@ -526,22 +933,33 @@ async function submitAdd() {
       });
       const d = await res.json();
       if (!res.ok) return toast(d.error || "导入失败");
-      toast(d.updated ? `已更新为新证书：${d.domain}，剩余 ${d.days_left} 天` : `导入成功：${d.domain}，剩余 ${d.days_left} 天`);
+      toast(`导入成功：${d.domain}，剩余 ${d.days_left} 天`);
       document.getElementById("impPem").value = "";
       document.getElementById("impName").value = "";
       document.getElementById("pemFile").value = "";
       closeAddModal();
       loadCerts();
     }
+  } catch (e) {
+    toast("操作失败：" + (e.message || "网络异常"));
   } finally {
     btn.disabled = false;
   }
 }
 
-async function delCert(id) {
-  await fetch(API + "/api/v1/ssl/certs/" + id, { method: "DELETE", headers: authHeaders() });
-  toast("已删除证书记录");
-  loadCerts();
+async function delCert(id, name) {
+  if (!confirm(`确定要删除证书监控「${name || id}」吗？`)) return;
+  try {
+    const res = await fetch(API + "/api/v1/ssl/certs/" + id, { method: "DELETE", headers: authHeaders() });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      return toast(d.error || "删除失败");
+    }
+    toast("已删除证书记录");
+    loadCerts();
+  } catch (e) {
+    toast("删除失败：" + (e.message || "网络异常"));
+  }
 }
 
 loadCerts();

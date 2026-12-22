@@ -23,7 +23,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ENGINE_DIR = ROOT / "engine"
@@ -236,6 +236,22 @@ class SlimHandler(BaseHTTPRequestHandler):
         if path == "/version":
             self._send_json(200, {"version": VERSION, "mode": "slim-fused-nightingale"})
             return
+        if method == "GET" and path == "/_auth/n9e":
+            hdrs = dict(self.headers)
+            if not hdrs.get("Authorization") and not hdrs.get("authorization"):
+                raw_cookie = self.headers.get("Cookie", "")
+                if "obshub_n9e_token=" in raw_cookie:
+                    from http.cookies import SimpleCookie
+                    ck = SimpleCookie()
+                    ck.load(raw_cookie)
+                    if "obshub_n9e_token" in ck and ck["obshub_n9e_token"].value:
+                        hdrs["Authorization"] = "Bearer " + unquote(ck["obshub_n9e_token"].value)
+            try:
+                authenticate_request(hdrs)
+                self._send_json(200, {"ok": True})
+            except AuthError as exc:
+                self._send_json(exc.status, {"error": exc.message})
+            return
         if method == "GET" and path == "/n9e-yxl-menu.js":
             self._send_static_file(ROOT / "n9e_yxl_menu.js", "application/javascript")
             return
@@ -281,7 +297,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                     template_id = body.get("template_id")
                 if events is None:
                     raise logdata.Problem("缺少 event 或 events 字段", 400)
-                with DB_LOCK:
+                # v0.3.12: 使用 _db_guard()，在外部 MySQL+Kafka 模式下避免全局 SQLite 锁串行阻塞多节点日志上报
+                with _db_guard():
                     conn = open_db()
                     try:
                         if store_id is None and api_key:

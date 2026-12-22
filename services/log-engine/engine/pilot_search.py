@@ -253,9 +253,9 @@ def kafka_read(db, actor, data, max_limit, oldest):
     selection = dataflow.allowed(db, actor, data)
     if not selection:
         return {"total": 0, "items": [], "limit": limit, "offset": offset, "query_backend": "elasticsearch"}
-    # 优化：纯 ts 单字段排序（BKD 树提前剪枝）+ track_total_hits=10000，避免千万级双字段排序扫描
+    # 使用 ts + id 双字段排序，避免同一毫秒内大量并发日志在分页时出现顺序抖动或跨页重复
     result = scoped_documents(db, actor, data, {
-        "track_total_hits": 10000, "sort": [{"ts": direction}],
+        "track_total_hits": 10000, "sort": [{"ts": direction}, {"id": direction}],
         "size": limit, "from": offset,
     }, selection)["hits"]
     definitions = logdata.derived_defs(db, actor)

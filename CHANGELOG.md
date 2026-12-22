@@ -2,6 +2,75 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.15] - 2026-12-22
+
+### 日志采集多行合并固化与 `[otel.javaagent]` 拆行修复（`services/log-engine` `v0.3.14`）
+- **正式合入多行合并与日志清洗流水线（`services/log-engine/engine/collector_hub.py`）**：
+  - 将此前仅通过宿主机 `:ro` 挂载生效的多行合并优化正式合入 `obshub-log-engine` 源码并构建 `v0.3.14-amd64` 镜像，彻底消除容器升级后配置回退的风险；
+  - 包含 File/K8s CRI `multiline.mode = "halt_before"`、Docker `reduce`（`max_events = 256`）多行合并、空白行短路丢弃（`strip_whitespace`）、`48KB` 截断上限与 `_vrl_level_lines` 首行级别判定（避免 `INFO`/`WARN` 业务字段含 `Exception` 字样误标 `ERROR`）。
+- **修复 `[otel.javaagent ...]` 前缀异常堆栈拆行与时间提取失败**：
+  - 扩展 `head_pat_inner` 与 `_vrl_timestamp_lines()`，支持 `[组件名 YYYY-MM-DD HH:MM:SS[:.,]SSS +0800]`（如 `[otel.javaagent 2026-12-22 10:55:27:566 +0800]`）格式，确保 `easybiz-dealer-academy-test` 等 Java 应用的 OTel Agent 报错堆栈合并为单条 `ERROR` 并准确还原日志时间；
+  - 新增 `services/log-engine/tests/test_collector_hub.py` 回归单测，固化 Spring Boot、`[otel.javaagent]`、MyBatis SQL、K8s CRI、Docker 多行与空白行校验。
+
+## [v0.3.14] - 2026-12-22
+
+### 证书管理自动巡检、交互体验升级与持久化固化（`services/ssl-monitor` `v0.2.1`）
+- **定时自动检查与手动触发（`services/ssl-monitor/app.py`, `console.html`）**：
+  - 修复点击「刷新」仅重载列表缓存的问题，支持触发实时 TLS 探测刷新全部受管证书到期时间；
+  - 新增「自动检查」调度器与配置弹窗，默认每 `3` 天凌晨 `01:00` 自动全量复检（可选 `3`/`5`/`7` 天），并保留「临期（≤7 天）或异常证书每天凌晨 1 点额外复检」兜底开关；
+  - 表格新增单行「检测」「详情」操作、本地时间/UTC 双显及 SAN 匹配状态，并将标题与按钮图标统一升级为线性 SVG（含刷新旋转态）。
+- **容器镜像与挂载固化（`deploy/docker-compose.dev02.yaml`）**：
+  - 升级 `obshub-ssl-monitor` 镜像至 `v0.2.1-amd64`，同时以只读方式挂载 `app.py`、`cert_parser.py`、`console.html`，避免容器重建后回退到旧版镜像代码。
+
+### 链路采集扩容、存储收敛与控制台查询加速
+- **OTel Collector 内存与尾采样扩容（`deploy/docker-compose.dev02.yaml`, `deploy/otel-collector-dev02.yaml`）**：
+  - 将 `obshub-otel-collector` 容器内存限额由 `256m` 提升至 `512m`（`memory_limiter.limit_mib: 384`, `spike_limit_mib: 96`），`tail_sampling.num_traces` 由 `5000` 扩容至 `20000`（`expected_new_traces_per_sec: 500`），避免高峰期提前驱逐未完成 Trace 导致断链；
+  - `filter/drop-noise` 补充过滤短耗时（`< 5ms`）非错误事务/连接池噪声 Span（`Set transaction isolation`、`Set transaction access mode 'read-only'`、`Rollback`）。
+- **Jaeger 存储保留期收敛（`deploy/docker-compose.dev02.yaml`）**：
+  - 将 `obshub-jaeger` 的 `ES_MAX_SPAN_AGE` 从 `72h0m0s` 收敛为 `48h0m0s`，降低单节点 ES 分片与文档膨胀压力。
+- **Nginx 网关吞吐与长连接优化（`deploy/nginx-dev02.conf`）**：
+  - `location /rd/` 增加 `client_body_buffer_size 512k;` 与 `proxy_request_buffering off;`，消除 Vector 批量上报日志写 `/var/cache/nginx/client_temp` 临时文件的磁盘 I/O 阻塞；
+  - 为 `n9e_backend`、`log_engine_backend`、`jaeger_backend` 启用 `keepalive 32` 长连接复用（覆盖 `/jaeger/api/` 与 `/_auth/n9e`）。
+- **链路控制台首屏加速与 TraceID 透传（`services/n9e-extension/trace-console.html` `v0.3.4`, `obshub-menu.js` `v0.3.17`）**：
+  - `init()` 在存在 `traceId` 或缓存 `prefs.service` 时并行发起 `/services` 与 `/traces` 请求，消除首屏串行等待；
+  - 为服务/时间/条数下拉切换增加 `150ms` 防抖，减少频繁切换引起的 `broken pipe` 无效查询；
+  - `obshub-menu.js` 与 `trace-console.html` 自动识别外层 URL hash 中的 32 位十六进制 TraceID 并直查，绕过默认时间窗限制。
+
+## [v0.3.13] - 2026-12-21
+
+### 调用链「关联日志」跨 iframe 导航 Bug 修复与两级降级关联优化
+- **修复 Keep-Alive 同路径导航丢失参数 Bug（`services/log-engine/static/app.js`）**：
+  - `window.obshubNavigate()` 此前仅比对 `location.pathname !== basePath`，当日志查询页已处于 Keep-Alive 缓存态（`/view/search`）时，再次从调用链点击「关联日志」会跳过 `history.pushState` 与 `showPage()`，导致关联参数未生效；现改为同时比对 `location.pathname !== basePath || location.search !== nextSearch`，确保每次携带新参数或重置视图均触发重新检索。
+  - `logSearchWorkbench()` 新增 `correlate_mode` 关联状态横幅（`lq-correlate-banner`），明确提示当前是「按 TraceID 精确关联」还是「未采集到 TraceID 降级为 服务+环境+时间窗 检索」。
+- **调用链关联探测与降级增强（`services/n9e-extension/trace-console.html` `v0.3.3`）**：
+  - `openRelatedLogs()` 新增并发防抖锁（`relatedLogsLoading`）与 `credentials: "same-origin"` Cookie 鉴权兼容，避免 `access_token` 失效时静默跨库；
+  - 第一阶段优先按 `trace_id:"<id>" OR "<id>"` 精确探测（`±30s`）；第二阶段降级检索时区分环境时间窗（测试环境 `±60s`、生产环境 `±30s` 保护 ES），若携带 `level=ERROR` 未命中则自动放宽级别再探测，避免遗漏 `WARN`/`INFO` 异常日志。
+
+## [v0.3.12] - 2026-12-21
+
+### 全链路性能与基数治理（OTel 采样 · Categraf 网卡收敛 · 摄取并发解锁）
+- **链路追踪噪声过滤与采样收敛（`deploy/otel-collector-dev02.yaml`）**：
+  - `tail_sampling` 移除无条件放行全部 HTTP 请求的策略，改为保留全部 `ERROR`、HTTP `5xx`、慢请求（`>= 500ms`），其余正常请求按 `10%` 概率采样（`probabilistic`）；
+  - `filter/drop-noise` 新增短耗时（`< 5ms`）非错误 JDBC/连接池噪声子 Span 过滤（`Set variable 'autocommit'`、`Get variable '@@session.transaction_read_only'`、`Commit`、`Prepare statement`、`Ping`），大幅压降 ES 链路日增体量与 Jaeger 查询超时。
+- **指标采集高基数治理（`services/log-engine/engine/collector_hub.py`）**：
+  - `render_categraf_bundle()` 为 `net` 插件注入 `[[instances]]` 物理网卡白名单（`eth*`/`ens*`/`enp*`/`eno*`/`em*`/`bond*`），避免容器频繁启停产生的大量 `veth*`/`br-*` 虚拟网卡造成 VictoriaMetrics 时序基数膨胀。
+- **日志摄取并发解锁（`services/log-engine/app.py`）**：
+  - `POST /api/v1/log/push` 与 `/rd/ingest` 改用 `_db_guard()`，在外部 MySQL + Kafka 模式下消除全局 `DB_LOCK` 导致的跨节点上报串行阻塞。
+
+## [v0.3.11] - 2026-12-19
+
+### 采集时间戳精准还原、多行/排重治理与毫秒级检索展示
+- **Vector VRL 业务时间戳提取（`services/log-engine/engine/collector_hub.py`）**：
+  - 新增 `_vrl_timestamp_lines()` 共享转换片段，`file` 与 `docker_logs` 采集流水线优先提取日志正文首部的业务时间戳（支持 `YYYY-MM-DD HH:MM:SS.SSS` / 逗号毫秒、带时区 ISO-8601、无日期 `HH:MM:SS.SSS` 以及 JSON 日志 `ts`/`time`/`timestamp`/`@timestamp` 字段）；
+  - 自动在 `Asia/Shanghai (+08:00)` 与 `UTC` 之间按采集时刻合理窗口（`-3600s ~ +300s`）校准无时区日志时间，异常或超窗回退至 Vector 采集时刻 `.timestamp`，彻底解决突发批量读取导致跨秒日志被压成同一秒的问题；
+  - `multiline.start_pattern` / `condition_pattern` 兼容 `[HH:MM:SS` 与 IPv4 访问日志行首，防止非堆栈行误合并。
+- **ES 检索排序稳定性修复（`services/log-engine/engine/pilot_search.py`）**：
+  - `kafka_read()` 恢复 `[{"ts": direction}, {"id": direction}]` 双字段稳定排序，避免同一毫秒内大量并发日志在分页加载时出现排序抖动或跨页重复。
+- **日志查询前端毫秒展示（`services/log-engine/static/app.js`）**：
+  - `timestamp(v, withMs)` 支持毫秒格式化（`.SSS`），在日志卡片与表格行时间列直观展示毫秒精度，消除同秒不同毫秒日志时间显示完全一致的困惑。
+- **测试环境采集去重与同步切换（`dev01-hz`）**：
+  - 将 `dev01-hz` 的 `yxl-collector-sync` 切换接入 ObsHub 控制面（`:17000`）以启用 `multiline` 多行合并与 VRL 业务时间戳提取，并在任务 `#1` 中排除同一应用重复落盘的 logback 副本文件，大幅压降冗余写入。
+
 ## [v0.3.10] - 2026-12-19
 
 ### 生产环境日志隔离接入与 Vector 多行/CRI 解析增强

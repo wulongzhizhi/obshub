@@ -23,7 +23,7 @@ services:
     command: ["/app/n9e"]
 
   obshub-log-engine:
-    image: obshub-log-engine:v0.3.10-amd64
+    image: obshub-log-engine:v0.3.14-amd64
     container_name: obshub-log-engine
     restart: always
     mem_limit: 512m
@@ -70,10 +70,10 @@ services:
       - obshub-n9e
 
   obshub-ssl-monitor:
-    image: obshub-ssl-monitor:v0.2.0-amd64
+    image: obshub-ssl-monitor:v0.2.1-amd64
     container_name: obshub-ssl-monitor
     restart: always
-    mem_limit: 256m
+    mem_limit: 512m
     environment:
       TZ: Asia/Shanghai
       SSL_MONITOR_HOST: "0.0.0.0"
@@ -82,10 +82,49 @@ services:
       N9E_BASE_URL: "http://obshub-n9e:17000"
     volumes:
       - /data/software/obshub/ssl-state:/state
+      - /data/software/obshub/services/ssl-monitor/app.py:/app/app.py:ro
+      - /data/software/obshub/services/ssl-monitor/cert_parser.py:/app/cert_parser.py:ro
+      - /data/software/obshub/services/ssl-monitor/console.html:/app/console.html:ro
     networks:
       - compose-rds_nightingale
     depends_on:
       - obshub-n9e
+
+  obshub-jaeger:
+    image: docker.m.daocloud.io/jaegertracing/all-in-one:1.62.0
+    container_name: obshub-jaeger
+    restart: always
+    mem_limit: 512m
+    environment:
+      TZ: Asia/Shanghai
+      SPAN_STORAGE_TYPE: elasticsearch
+      ES_SERVER_URLS: "http://172.17.124.147:9200"
+      ES_INDEX_PREFIX: "obshub-test"
+      ES_NUM_SHARDS: "1"
+      ES_NUM_REPLICAS: "0"
+      ES_MAX_SPAN_AGE: "48h0m0s"
+      QUERY_BASE_PATH: "/jaeger"
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks:
+      - compose-rds_nightingale
+
+  obshub-otel-collector:
+    image: docker.m.daocloud.io/otel/opentelemetry-collector-contrib:0.114.0
+    container_name: obshub-otel-collector
+    restart: always
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "172.17.124.147:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "172.17.124.147:4318:4318"
+    volumes:
+      - /data/software/obshub/deploy/otel-collector-dev02.yaml:/etc/otelcol/config.yaml:ro
+    command: ["--config=/etc/otelcol/config.yaml"]
+    networks:
+      - compose-rds_nightingale
+    depends_on:
+      - obshub-jaeger
 
   obshub-gateway:
     image: docker.m.daocloud.io/library/nginx:1.27-alpine

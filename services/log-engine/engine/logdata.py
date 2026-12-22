@@ -1822,7 +1822,7 @@ def run(db, method, route, tail, query, body, actor):
             fail("此条日志的关联字段无标量值")
         opts={k:v for k,v in query.items() if k in ("start","end","limit","offset")}
         opts["filters"]=[{"field":field,"op":"eq","value":value}]
-        return 200, search(db,actor,opts,oldest=True)
+        return 200, search(db,actor,opts,oldest=False)
     if not tail and method == "GET":
         if route == "query":
             return 200, aggregate(db,actor,{"group_by":"level", **query})
@@ -1845,8 +1845,9 @@ def run(db, method, route, tail, query, body, actor):
         if route == "search":
             return 200, search(db, actor, query)
         if route == "correlate":
-            if not query.get("trace_id"):
-                fail("跨库关联需要 trace_id")
+            tid = str(query.get("trace_id") or "").strip()
+            if len(tid) < 4 or tid in ("-", "null", "None", "nil", "N/A", "undefined"):
+                fail("跨库关联需要有效的 trace_id")
             return 200, search(db, actor, query, oldest=True)
         if route in CATALOG:
             return 200, catalog_list(db, actor, route, query)

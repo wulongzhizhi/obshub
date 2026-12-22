@@ -1322,3 +1322,96 @@ html[data-n9e-theme="dark"] body:has(.shell) #toast {
   color: #f4f4f6 !important;
   border: 1px solid #3a3a44 !important;
 }
+
+/* v0.3.17: Nightingale 浅/深色主题下环境分段切换栏高优先级适配，防止全局 button 样式覆盖选中态与圆角 */
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-seg {
+  background: #f1f5f9 !important;
+  border: 1px solid var(--rd-line) !important;
+  border-radius: 8px !important;
+  padding: 2px !important;
+  gap: 2px !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  color: var(--rd-muted) !important;
+  box-shadow: none !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn:hover {
+  background: rgba(255, 255, 255, 0.65) !important;
+  color: var(--rd-ink) !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active {
+  background: #ffffff !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08) !important;
+  font-weight: 600 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="blue"] {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="red"] {
+  background: #fef2f2 !important;
+  color: #dc2626 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="orange"] {
+  background: #fffbeb !important;
+  color: #d97706 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="green"] {
+  background: #ecfdf5 !important;
+  color: #059669 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="purple"] {
+  background: #f5f3ff !important;
+  color: #6d28d9 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-btn.active[data-color="slate"] {
+  background: #ffffff !important;
+  color: #334155 !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-manage-btn {
+  background: #ffffff !important;
+  border: 1px solid var(--rd-line) !important;
+  color: var(--rd-muted) !important;
+}
+html[data-n9e-theme="light"] body:has(.shell) .lq-env-manage-btn:hover {
+  border-color: var(--rd-accent) !important;
+  color: var(--rd-accent) !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-seg {
+  background: #141417 !important;
+  border: 1px solid var(--rd-line) !important;
+  border-radius: 8px !important;
+  padding: 2px !important;
+  gap: 2px !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  color: var(--rd-muted) !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="blue"] {
+  background: rgba(59, 130, 246, 0.22) !important;
+  color: #93c5fd !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="red"] {
+  background: rgba(239, 68, 68, 0.22) !important;
+  color: #fca5a5 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="orange"] {
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #fcd34d !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="green"] {
+  background: rgba(16, 185, 129, 0.22) !important;
+  color: #6ee7b7 !important;
+}
+html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="purple"] {
+  background: rgba(139, 92, 246, 0.22) !important;
+  color: #c4b5fd !important;
+}

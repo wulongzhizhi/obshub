@@ -2,6 +2,30 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.17] - 2026-12-22
+
+### 日志查询环境切换栏浅色主题视觉修复与交互打磨（`services/log-engine` `v0.3.16`）
+- **修复 Nightingale 浅色主题下分段按钮“黑角缝隙”与选中态对比度丢失（`services/log-engine/static/style.css`, `yxl_embed.css`）**：
+  - `.lq-env-seg` 此前引用未在 `yxl_embed.css` 定义的 `--rd-field` 导致容器回退为深色底，配合全局 `button` 圆角样式在按钮交界处透出黑色三角缝隙；现改为 `var(--rd-surface)` + `padding: 2px; gap: 2px;` 内嵌胶囊布局，彻底消除缝隙；
+  - 在 `yxl_embed.css` 增加 `html[data-n9e-theme="light/dark"] .lq-env-btn.active` 高优先级样式，使 `test`（蓝底高亮）、`prod`（红底警示高亮）在浅色/深色模式下均清晰可辨，且状态圆点 `●` 始终按环境语义色渲染；
+  - 统一 `⚙ 自定义` 按钮为实线边框，与左侧采集域胶囊风格一致。
+- **全部环境混合检索卡片标识与非管理员防呆（`services/log-engine/static/app.js`）**：
+  - `logResultCards()` 在选择「全部」环境时自动展示 `env=<环境>` 标签（`prod` 红色高亮、`test` 蓝色高亮），避免混合日志难以区分；
+  - `openEnvManageModal()` 对非管理员账号展示只读提示并隐藏编辑/删除/保存表单，防止提交时触发 403。
+
+## [v0.3.16] - 2026-12-22
+
+### 日志查询支持自定义运行环境与默认测试环境隔离（`services/log-engine` `v0.3.15`）
+- **后端环境字典与自动发现接口（`services/log-engine/engine/logdata.py`, `app.py`）**：
+  - 新增 `rdlog_envs` 配置表（兼容 SQLite 与外部 MySQL 自动建表），首次查询自动初始化 `test`（测试环境，默认启用）与 `prod`（生产环境，红色警示）；
+  - 新增 `GET /rd/search/envs`、`POST /rd/search/envs`、`DELETE /rd/search/envs/<code>` 接口，支持管理员自定义环境编码、中文名称、标识颜色、排序权重与默认环境，并自动从 `collector_nodes.host_group` 与近期日志 `fields.env` 发现未录入环境。
+- **日志查询顶部环境切换栏与联动（`services/log-engine/static/app.js`, `style.css`）**：
+  - 参考统一监控驾驶舱在「采集域」同排右侧新增「环境」切换栏：环境数量 `≤4` 时展示分段按钮、`>4` 时自动切换下拉选择器，并附带 `⚙ 自定义` 管理弹窗（支持一键录入自动发现的环境）；
+  - 默认选中测试环境（`test`），支持 URL `env` 参数与 `query_string` 中 `fields.env` 条件双向回显；
+  - 切换环境自动联动过滤日志库下拉候选、`service_name` / `server_name` 标签联想候选与结果区范围徽标；针对「平台与审计库（YXL）」「指标告警事件（Categraf）」等跨环境共享库自动跳过 `fields.env` 强过滤，避免无 `env` 字段日志被误过滤。
+- **回归单测（`services/log-engine/tests/test_search_envs.py`）**：
+  - 覆盖默认 `test` 环境初始化、自定义环境增删改、非管理员权限拦截、最后环境删除保护及节点/日志自动发现校验。
+
 ## [v0.3.15] - 2026-12-22
 
 ### 日志采集多行合并固化与 `[otel.javaagent]` 拆行修复（`services/log-engine` `v0.3.14`）

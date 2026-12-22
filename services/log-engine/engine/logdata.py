@@ -152,6 +152,17 @@ OPS = {"eq": "=", "ne": "!=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 LEVELS = {"TRACE", "DEBUG", "INFO", "NOTICE", "WARN", "ERROR", "CRITICAL", "FATAL"}
 
 
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS rdlog_envs(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ code TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL,
+ color TEXT NOT NULL DEFAULT 'blue',
+ sort_order INTEGER NOT NULL DEFAULT 10,
+ is_default INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL
+);
+"""
 SCHEMA += flow_redaction.SCHEMA
 
 
@@ -1578,6 +1589,171 @@ def ingest_ndjson(db, raw):
     return {"accepted": accepted, "sampled": sampled, "rejected": rejected}
 
 
+ENV_COLORS = {"blue", "red", "orange", "green", "purple", "slate"}
+ENV_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
+
+
+def ensure_default_envs(db):
+    """v0.3.16: 初始化默认运行环境字典（默认选中测试环境 test，并内置生产环境 prod）。"""
+    rows = [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, code, name, color, sort_order, is_default, created_at "
+            "FROM rdlog_envs ORDER BY sort_order ASC, id ASC"
+        ).fetchall()
+    ]
+    if not rows:
+        ts = now()
+        db.execute(
+            "INSERT INTO rdlog_envs(code, name, color, sort_order, is_default, created_at) VALUES(?,?,?,?,?,?)",
+            ("test", "测试环境", "blue", 1, 1, ts),
+        )
+        db.execute(
+            "INSERT INTO rdlog_envs(code, name, color, sort_order, is_default, created_at) VALUES(?,?,?,?,?,?)",
+            ("prod", "生产环境", "red", 2, 0, ts),
+        )
+        rows = [
+            dict(r)
+            for r in db.execute(
+                "SELECT id, code, name, color, sort_order, is_default, created_at "
+                "FROM rdlog_envs ORDER BY sort_order ASC, id ASC"
+            ).fetchall()
+        ]
+    for r in rows:
+        r["is_default"] = bool(r.get("is_default"))
+        r["configured"] = True
+    return rows
+
+
+def discover_envs(db, actor, configured_codes):
+    """v0.3.16: 自动发现采集节点与最近日志中未录入环境字典的 fields.env 值。"""
+    found = []
+    seen = set(configured_codes)
+    # 1) 从采集节点 host_group 发现环境（如 uat / staging / gray）
+    try:
+        node_rows = db.execute("SELECT DISTINCT host_group FROM collector_nodes").fetchall()
+        for nr in node_rows:
+            grp = str((nr[0] if not isinstance(nr, dict) else nr.get("host_group")) or "").strip().lower()
+            if not grp or grp in ("default", "all"):
+                continue
+            code = "prod" if grp in ("prod", "production") else grp
+            if code not in seen and ENV_CODE_RE.match(code):
+                seen.add(code)
+                found.append(code)
+    except Exception:
+        pass
+    # 2) 从最近日志字段（fields.env）发现环境
+    if os.environ.get("RD_INGEST_MODE") == "kafka":
+        try:
+            import pilot_search
+            res = pilot_search.indexed_aggregate(
+                db, actor, {"group_by": ["fields.env"], "metric": "count", "limit": 50}
+            )
+            for item in res.get("items") or []:
+                val = (item.get("dimensions") or {}).get("fields.env")
+                code = str(val or "").strip().lower()
+                if code and code != "all" and code not in seen and ENV_CODE_RE.match(code):
+                    seen.add(code)
+                    found.append(code)
+        except Exception:
+            pass
+    else:
+        try:
+            clause, args = scope_clause(actor)
+            ev_rows = db.execute(
+                "SELECT e.fields_json FROM rdlog_events e JOIN rdlog_stores s ON s.id=e.store_id "
+                "WHERE " + clause + " ORDER BY e.id DESC LIMIT 200",
+                args,
+            ).fetchall()
+            for er in ev_rows:
+                raw_json = er[0] if not isinstance(er, dict) else er.get("fields_json")
+                if not raw_json:
+                    continue
+                fobj = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+                code = str((fobj or {}).get("env") or "").strip().lower()
+                if code and code != "all" and code not in seen and ENV_CODE_RE.match(code):
+                    seen.add(code)
+                    found.append(code)
+        except Exception:
+            pass
+    return [
+        {"code": c, "name": c, "color": "slate", "sort_order": 999, "is_default": False, "configured": False}
+        for c in sorted(found)
+    ]
+
+
+def list_envs(db, actor, *, include_discovered=True):
+    """v0.3.16: 返回环境配置列表、自动发现环境及默认环境编码。"""
+    items = ensure_default_envs(db)
+    default_env = next((r["code"] for r in items if r["is_default"]), None) or (items[0]["code"] if items else "test")
+    discovered = discover_envs(db, actor, {r["code"] for r in items}) if include_discovered else []
+    return {"items": items, "discovered": discovered, "default_env": default_env}
+
+
+def upsert_env(db, actor, body):
+    """v0.3.16: 新增或更新自定义环境配置。"""
+    require_admin(actor)
+    ensure_default_envs(db)
+    code = str(body.get("code") or "").strip().lower()
+    if not code or code == "all" or not ENV_CODE_RE.match(code):
+        fail("环境编码需为 1-32 位小写字母、数字、下划线或连字符，且不能为 all")
+    name = text_field(body.get("name"), "环境名称", 64).strip()
+    color = str(body.get("color") or "blue").strip().lower()
+    if color not in ENV_COLORS:
+        color = "blue"
+    try:
+        sort_order = int(body.get("sort_order") if body.get("sort_order") is not None else 10)
+    except (TypeError, ValueError):
+        fail("排序值需为整数")
+    is_default = 1 if body.get("is_default") else 0
+    if is_default:
+        db.execute("UPDATE rdlog_envs SET is_default=0")
+    existing = db.execute("SELECT id FROM rdlog_envs WHERE code=?", (code,)).fetchone()
+    if existing:
+        db.execute(
+            "UPDATE rdlog_envs SET name=?, color=?, sort_order=?, is_default=? WHERE code=?",
+            (name, color, sort_order, is_default, code),
+        )
+    else:
+        db.execute(
+            "INSERT INTO rdlog_envs(code, name, color, sort_order, is_default, created_at) VALUES(?,?,?,?,?,?)",
+            (code, name, color, sort_order, is_default, now()),
+        )
+    # 确保始终存在至少一个默认环境
+    if not db.execute("SELECT id FROM rdlog_envs WHERE is_default=1").fetchone():
+        fallback = db.execute("SELECT id FROM rdlog_envs WHERE code='test'").fetchone() or db.execute(
+            "SELECT id FROM rdlog_envs ORDER BY sort_order ASC, id ASC LIMIT 1"
+        ).fetchone()
+        if fallback:
+            fid = fallback[0] if not isinstance(fallback, dict) else fallback["id"]
+            db.execute("UPDATE rdlog_envs SET is_default=1 WHERE id=?", (fid,))
+    return list_envs(db, actor, include_discovered=False)
+
+
+def delete_env(db, actor, code):
+    """v0.3.16: 删除自定义环境配置（至少保留 1 个环境）。"""
+    require_admin(actor)
+    ensure_default_envs(db)
+    target_code = str(code or "").strip().lower()
+    row = db.execute("SELECT id, is_default FROM rdlog_envs WHERE code=?", (target_code,)).fetchone()
+    if not row:
+        fail("环境配置不存在", 404)
+    total_row = db.execute("SELECT COUNT(*) FROM rdlog_envs").fetchone()
+    total = total_row[0] if not isinstance(total_row, dict) else next(iter(total_row.values()))
+    if int(total) <= 1:
+        fail("至少需保留一个运行环境")
+    was_default = bool(row[1] if not isinstance(row, dict) else row["is_default"])
+    db.execute("DELETE FROM rdlog_envs WHERE code=?", (target_code,))
+    if was_default:
+        fallback = db.execute("SELECT id FROM rdlog_envs WHERE code='test'").fetchone() or db.execute(
+            "SELECT id FROM rdlog_envs ORDER BY sort_order ASC, id ASC LIMIT 1"
+        ).fetchone()
+        if fallback:
+            fid = fallback[0] if not isinstance(fallback, dict) else fallback["id"]
+            db.execute("UPDATE rdlog_envs SET is_default=1 WHERE id=?", (fid,))
+    return list_envs(db, actor, include_discovered=False)
+
+
 def run(db, method, route, tail, query, body, actor):
     if route == "ingest" and not tail:
         if method != "POST":
@@ -1607,6 +1783,13 @@ def run(db, method, route, tail, query, body, actor):
         options = db.execute("SELECT s.id, s.name FROM rdlog_stores s WHERE " + clause +
                              " ORDER BY s.name, s.id", args)
         return 200, {"items": [dict(row) for row in options]}
+    # v0.3.16: 运行环境配置字典与自动发现接口
+    if route == "search" and tail == ["envs"] and method == "GET":
+        return 200, list_envs(db, actor)
+    if route == "search" and tail == ["envs"] and method == "POST":
+        return 200, upsert_env(db, actor, body)
+    if route == "search" and len(tail) == 2 and tail[0] == "envs" and method == "DELETE":
+        return 200, delete_env(db, actor, tail[1])
     if route == "search" and tail in (["facets"],["histogram"]) and method in ("GET","POST"):
         opts=query if method=="GET" else body
         if tail[0]=="facets": return 200, field_inventory(db,actor,opts)

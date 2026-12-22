@@ -1695,7 +1695,7 @@ function logRows(items, needle) {
   return append(el("div", "log-scroll"), table);
 }
 
-function logResultCards(items, needle, list = el("div", "lq-result-list")) {
+function logResultCards(items, needle, list = el("div", "lq-result-list"), opts = {}) {
   if (!items.length) {
     if (!list.childElementCount) list.append(el("div", "empty", "没有匹配的日志"));
     return list;
@@ -1713,6 +1713,12 @@ function logResultCards(items, needle, list = el("div", "lq-result-list")) {
     const service = fields.service_name || fields.service;
     const server = fields.server_name || fields.host;
     top.append(time, el("span", "lq-level lq-level-" + level.toLowerCase(), level));
+    // v0.3.17: 全部环境混合检索时在日志卡片展示 env 标签，便于区分测试与生产日志
+    if (opts.showEnv && fields.env) {
+      const envTag = el("span", "lq-tag lq-tag-env", "env=" + fields.env);
+      envTag.dataset.env = String(fields.env).toLowerCase();
+      top.append(envTag);
+    }
     if (item.store_name || item.store_id != null)
       top.append(el("span", "lq-tag lq-tag-store", item.store_name || ("store_id=" + item.store_id)));
     if (service)
@@ -1861,9 +1867,36 @@ async function logSearchWorkbench(area, p) {
     ["7d", 10080],
     ["30d", 43200],
   ];
-  const stores = await request("/rd/search/stores");
+  const [stores, envResp] = await Promise.all([
+    request("/rd/search/stores"),
+    request("/rd/search/envs").catch(() => ({
+      items: [
+        { code: "test", name: "测试环境", color: "blue", sort_order: 1, is_default: true, configured: true },
+        { code: "prod", name: "生产环境", color: "red", sort_order: 2, is_default: false, configured: true },
+      ],
+      discovered: [],
+      default_env: "test",
+    })),
+  ]);
   if (pageTicket !== ticket) return;
   const storeItems = stores.items || [];
+  let configuredEnvs = Array.isArray(envResp?.items) ? envResp.items : [];
+  let discoveredEnvs = Array.isArray(envResp?.discovered) ? envResp.discovered : [];
+  let defaultEnv = envResp?.default_env || "test";
+  let activeEnv = defaultEnv;
+  function allEnvOptions() {
+    const seen = new Set(configuredEnvs.map((e) => e.code));
+    return [...configuredEnvs, ...discoveredEnvs.filter((d) => !seen.has(d.code))];
+  }
+  function envMeta(code) {
+    if (code === "all") return { code: "all", name: "全部", color: "slate" };
+    return allEnvOptions().find((e) => e.code === code) || { code, name: code, color: "slate" };
+  }
+  function envLabelText(code) {
+    if (code === "all") return "全部";
+    const m = envMeta(code);
+    return m.name && m.name !== m.code ? `${m.name} (${m.code})` : m.code;
+  }
   const STORE_CATS = [
     { id: "all", label: "全部日志库", tag: "" },
     { id: "business", label: "业务日志库", tag: "Vector" },
@@ -1878,6 +1911,28 @@ async function logSearchWorkbench(area, p) {
     if (/(middleware|mysql|redis|kafka|nginx|sys|journal|docker)/i.test(text)) return "middleware";
     return "business";
   }
+  // v0.3.16: 识别日志库名称中的显式环境标识（无显式标识视为跨环境共享库）
+  function storeExplicitEnv(name) {
+    const tokens = String(name || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const known = new Set(allEnvOptions().map((e) => e.code));
+    known.add("prod");
+    known.add("production");
+    known.add("test");
+    known.add("testing");
+    for (const t of tokens) {
+      if (t === "production") return "prod";
+      if (t === "testing") return "test";
+      if (known.has(t)) return t;
+    }
+    return "";
+  }
+  function storeMatchesEnv(s) {
+    if (!activeEnv || activeEnv === "all") return true;
+    const cat = storeCategory(s.name);
+    if (cat === "platform" || cat === "metrics") return true;
+    const exp = storeExplicitEnv(s.name);
+    return !exp || exp === activeEnv;
+  }
   const store = el("select");
   let activeCategory = "all";
   function renderStoreOptions(keepValue) {
@@ -1888,7 +1943,7 @@ async function logSearchWorkbench(area, p) {
     store.append(blank);
     for (const cat of STORE_CATS.slice(1)) {
       if (activeCategory !== "all" && activeCategory !== cat.id) continue;
-      const items = storeItems.filter((s) => storeCategory(s.name) === cat.id);
+      const items = storeItems.filter((s) => storeCategory(s.name) === cat.id && storeMatchesEnv(s));
       if (!items.length) continue;
       const group = el("optgroup");
       group.label = cat.label + "（" + cat.tag + "）";
@@ -2000,14 +2055,19 @@ async function logSearchWorkbench(area, p) {
   // 采集域分类隔离辅助（yxl-0.016-ha-rc.1）：按分类获取可见日志库 ID 列表，防止多库或空分类误查全库
   function categoryStoreIds(catId) {
     return storeItems
-      .filter((s) => catId === "all" || storeCategory(s.name) === catId)
+      .filter((s) => (catId === "all" || storeCategory(s.name) === catId) && storeMatchesEnv(s))
       .map((s) => s.id);
   }
   const catBar = el("div", "lq-cats");
   catBar.append(el("span", "lq-cats-title", "采集域："));
   function renderCatBar() {
     for (const pill of catBar.querySelectorAll(".lq-cat")) {
-      pill.classList.toggle("active", pill.dataset.cat === activeCategory);
+      const catId = pill.dataset.cat;
+      const cnt = categoryStoreIds(catId).length;
+      pill.classList.toggle("active", catId === activeCategory);
+      pill.classList.toggle("lq-cat-empty", catId !== "all" && !cnt);
+      const cntEl = pill.querySelector(".lq-cat-cnt");
+      if (cntEl) cntEl.textContent = String(cnt);
     }
   }
   for (const cat of STORE_CATS) {
@@ -2030,6 +2090,198 @@ async function logSearchWorkbench(area, p) {
     catBar.append(pill);
   }
   renderCatBar();
+
+  // v0.3.16: 运行环境顶部切换栏（<=4 个用分段按钮，>4 个自动切换下拉框 + 自定义管理弹窗）
+  const envBar = el("div", "lq-env-bar");
+  function selectEnv(nextCode, shouldRun = true) {
+    activeEnv = nextCode || "all";
+    labelCache.clear();
+    renderCatBar();
+    renderStoreOptions();
+    renderEnvBar();
+    if (shouldRun) run();
+  }
+  function openEnvManageModal() {
+    // v0.3.17: 非管理员用户展示只读提示，避免填写后提交报 403
+    const isAdmin = user?.role === "admin";
+    const bodyWrap = el("div", "stack");
+    const listBox = el("div", "lq-env-modal-list");
+    const codeIn = el("input");
+    codeIn.placeholder = "小写编码，如 uat / staging / gray";
+    const nameIn = el("input");
+    nameIn.placeholder = "显示名称，如 预发环境";
+    const colorSel = select([
+      { value: "blue", name: "蓝色（测试/常规）" },
+      { value: "red", name: "红色（生产警示）" },
+      { value: "orange", name: "橙色（预发/灰度）" },
+      { value: "green", name: "绿色（开发/本地）" },
+      { value: "purple", name: "紫色（压测/专项）" },
+      { value: "slate", name: "灰蓝（其他）" },
+    ]);
+    colorSel.value = "blue";
+    const sortIn = el("input");
+    sortIn.type = "number";
+    sortIn.value = "10";
+    const defChk = el("input");
+    defChk.type = "checkbox";
+
+    function drawModalList() {
+      listBox.replaceChildren();
+      for (const item of configuredEnvs) {
+        const row = el("div", "lq-env-modal-row");
+        const badge = el("span", "lq-env-badge", item.name + " (" + item.code + ")");
+        badge.dataset.color = item.color || "blue";
+        const info = append(el("div", "lq-env-modal-info"), badge);
+        if (item.is_default) info.append(el("span", "", "默认"));
+        const acts = el("div", "lq-env-modal-actions");
+        if (isAdmin) {
+          if (!item.is_default) {
+            const setDef = btn("设为默认", async () => {
+              const res = await request("/rd/search/envs", "POST", { ...item, is_default: true });
+              configuredEnvs = res.items || [];
+              defaultEnv = res.default_env || defaultEnv;
+              drawModalList();
+              renderEnvBar();
+            });
+            acts.append(setDef);
+          }
+          const editBtn = btn("编辑", () => {
+            codeIn.value = item.code;
+            nameIn.value = item.name;
+            colorSel.value = item.color || "blue";
+            sortIn.value = String(item.sort_order ?? 10);
+            defChk.checked = Boolean(item.is_default);
+          });
+          acts.append(editBtn);
+          if (configuredEnvs.length > 1) {
+            const delBtn = btn("删除", async () => {
+              try {
+                const res = await request("/rd/search/envs/" + encodeURIComponent(item.code), "DELETE");
+                configuredEnvs = res.items || [];
+                defaultEnv = res.default_env || "test";
+                if (activeEnv === item.code) activeEnv = defaultEnv;
+                drawModalList();
+                renderEnvBar();
+              } catch (e) {
+                showError(e);
+              }
+            });
+            acts.append(delBtn);
+          }
+        }
+        append(row, info, acts);
+        listBox.append(row);
+      }
+      const unconfigured = discoveredEnvs.filter((d) => !configuredEnvs.some((c) => c.code === d.code));
+      for (const d of unconfigured) {
+        const row = el("div", "lq-env-modal-row");
+        const badge = el("span", "lq-env-badge", d.code + "（自动发现）");
+        badge.dataset.color = "slate";
+        const acts = el("div", "lq-env-modal-actions");
+        if (isAdmin) {
+          const adopt = btn("录入配置", () => {
+            codeIn.value = d.code;
+            nameIn.value = d.code;
+            colorSel.value = "orange";
+            sortIn.value = "20";
+            defChk.checked = false;
+          });
+          acts.append(adopt);
+        }
+        append(row, append(el("div", "lq-env-modal-info"), badge), acts);
+        listBox.append(row);
+      }
+    }
+    drawModalList();
+
+    if (!isAdmin) {
+      append(bodyWrap, note("当前账号为只读权限，仅管理员可新增、编辑或删除运行环境。"), listBox);
+      modal("运行环境列表", bodyWrap);
+      return;
+    }
+
+    const saveBtn = el("button", "primary", "保存环境配置");
+    saveBtn.type = "submit";
+    const addForm = append(
+      el("form", "stack"),
+      labeled("环境编码 (fields.env)", codeIn),
+      labeled("显示名称", nameIn),
+      labeled("标识颜色", colorSel),
+      labeled("排序权重", sortIn),
+      append(el("label", "field"), el("span", "", "设为默认进入环境"), defChk),
+      saveBtn,
+    );
+    addForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      saveBtn.disabled = true;
+      try {
+        const res = await request("/rd/search/envs", "POST", {
+          code: codeIn.value.trim().toLowerCase(),
+          name: nameIn.value.trim(),
+          color: colorSel.value,
+          sort_order: Number(sortIn.value) || 10,
+          is_default: defChk.checked,
+        });
+        configuredEnvs = res.items || [];
+        defaultEnv = res.default_env || defaultEnv;
+        codeIn.value = "";
+        nameIn.value = "";
+        defChk.checked = false;
+        drawModalList();
+        renderEnvBar();
+        toast("环境配置已保存");
+      } catch (e) {
+        showError(e);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+    append(bodyWrap, listBox, addForm);
+    modal("自定义运行环境", bodyWrap);
+  }
+  function renderEnvBar() {
+    envBar.replaceChildren();
+    envBar.append(el("span", "lq-cats-title", "环境："));
+    const envs = allEnvOptions();
+    if (envs.length <= 4) {
+      const seg = el("div", "lq-env-seg");
+      for (const item of envs) {
+        const b = el("button", "lq-env-btn" + (activeEnv === item.code ? " active" : ""));
+        b.type = "button";
+        b.dataset.env = item.code;
+        b.dataset.color = item.color || "blue";
+        b.append(el("span", "lq-env-dot"), document.createTextNode(envLabelText(item.code)));
+        b.onclick = () => selectEnv(item.code);
+        seg.append(b);
+      }
+      const allBtn = el("button", "lq-env-btn" + (activeEnv === "all" ? " active" : ""));
+      allBtn.type = "button";
+      allBtn.dataset.env = "all";
+      allBtn.dataset.color = "slate";
+      allBtn.textContent = "全部";
+      allBtn.onclick = () => selectEnv("all");
+      seg.append(allBtn);
+      envBar.append(seg);
+    } else {
+      const sel = el("select", "lq-env-select");
+      for (const item of envs) {
+        const opt = el("option", "", envLabelText(item.code));
+        opt.value = item.code;
+        sel.append(opt);
+      }
+      const allOpt = el("option", "", "全部环境");
+      allOpt.value = "all";
+      sel.append(allOpt);
+      sel.value = [...sel.options].some((o) => o.value === activeEnv) ? activeEnv : "all";
+      sel.onchange = () => selectEnv(sel.value);
+      envBar.append(sel);
+    }
+    const manageBtn = el("button", "lq-env-manage-btn", "⚙ 自定义");
+    manageBtn.type = "button";
+    manageBtn.title = "新增或管理自定义运行环境";
+    manageBtn.onclick = openEnvManageModal;
+    envBar.append(manageBtn);
+  }
 
   const LABEL_DEFS = [
     { key: "service_name", label: "服务名称", fields: ["fields.service_name", "fields.service"] },
@@ -2122,6 +2374,44 @@ async function logSearchWorkbench(area, p) {
     return remaining.join(" AND ");
   }
   manualKql = hydrateLabelsFromKql(manualKql);
+  // v0.3.16: 优先使用 URL env 参数，其次兼容从 query_string 的 fields.env 条件自动回显，默认选中测试环境
+  const urlEnv = (initial.get("env") || "").trim().toLowerCase();
+  if (urlEnv) {
+    activeEnv = urlEnv;
+  } else {
+    const envChip = labelChips.find((c) => c.key === "env" && c.op === "=" && c.value.trim());
+    if (envChip) {
+      activeEnv = envChip.value.trim().toLowerCase();
+      labelChips = labelChips.filter((c) => c.id !== envChip.id);
+    }
+  }
+  renderCatBar();
+  renderStoreOptions();
+  renderEnvBar();
+
+  function isSharedPlatformScope() {
+    if (store.value) {
+      const sObj = storeItems.find((s) => String(s.id) === String(store.value));
+      if (sObj) {
+        const cat = storeCategory(sObj.name);
+        return cat === "platform" || cat === "metrics";
+      }
+    }
+    return activeCategory === "platform" || activeCategory === "metrics";
+  }
+  function hasExplicitEnvFilter() {
+    return (
+      labelChips.some((c) => c.key === "env" && c.value.trim()) ||
+      /\bfields\.env\b/.test(manualKql)
+    );
+  }
+  function envKqlClause() {
+    if (!activeEnv || activeEnv === "all" || isSharedPlatformScope() || hasExplicitEnvFilter()) {
+      return "";
+    }
+    const esc = activeEnv.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `fields.env:"${esc}"`;
+  }
 
   const labelBar = el("div", "lq-bar");
   const labelChipsWrap = el("div", "lq-chips");
@@ -2180,15 +2470,17 @@ async function logSearchWorkbench(area, p) {
     const startDate = since.value ? new Date(since.value) : fallbackStart;
     const startIso = (Number.isFinite(startDate.getTime()) ? startDate : fallbackStart).toISOString();
     // 体验优化（yxl-0.015-ha-rc.1）：拉取顶层维度 server_name 时不受 service_name 反向过滤锁死，确保随时可切换所有节点
-    const otherKql = labelChips
+    const baseOtherKql = labelChips
       .filter((c) => c.id !== chip.id && !(chip.key === "server_name" && c.key === "service_name"))
       .map(chipToKql)
       .filter(Boolean)
       .join(" AND ");
+    const envClause = chip.key === "env" ? "" : envKqlClause();
+    const otherKql = [envClause, baseOtherKql].filter(Boolean).join(" AND ");
     // 采集域范围同步到标签候选查询（yxl-0.016-ha-rc.1）：空分类直接返回空列表，多库分类精确传 store_ids
     const scopedIds = !store.value && activeCategory !== "all" ? categoryStoreIds(activeCategory) : null;
     if (scopedIds && !scopedIds.length) return { items: [], degraded: false };
-    const cacheKey = JSON.stringify([activeCategory, store.value, scopedIds, fields, otherKql, startIso.slice(0, 13), endIso.slice(0, 13)]);
+    const cacheKey = JSON.stringify([activeEnv, activeCategory, store.value, scopedIds, fields, otherKql, startIso.slice(0, 13), endIso.slice(0, 13)]);
     const hit = labelCache.get(cacheKey);
     if (hit && Date.now() - hit.at < 300000) return { items: hit.items, degraded: false };
     const merged = new Map();
@@ -2451,17 +2743,19 @@ async function logSearchWorkbench(area, p) {
     const q = {
       store_id: store.value,
       level: levels.value,
+      env: activeEnv,
     };
     // 采集域分类隔离（yxl-0.016-ha-rc.1）：选中非「全部」分类且未指定单库时，透传该分类下全部 store_ids，杜绝串库
     if (!store.value && activeCategory !== "all") {
       const ids = categoryStoreIds(activeCategory);
       if (ids.length) q.store_ids = ids.join(",");
     }
+    const envClause = envKqlClause();
     if (mode.value === "query_string") {
-      const kql = input.value.trim();
+      const kql = [envClause, input.value.trim()].filter(Boolean).join(" AND ");
       if (kql) q.query_string = kql;
     } else {
-      const labels = labelKql().trim();
+      const labels = [envClause, labelKql().trim()].filter(Boolean).join(" AND ");
       if (labels) q.query_string = labels;
     }
     if (lineText.trim()) q.q = lineText.trim();
@@ -2470,7 +2764,9 @@ async function logSearchWorkbench(area, p) {
     return q;
   }
   function resetFilters() {
+    activeEnv = defaultEnv;
     activeCategory = "all";
+    renderEnvBar();
     renderCatBar();
     renderStoreOptions("");
     store.value = "";
@@ -2783,7 +3079,7 @@ async function logSearchWorkbench(area, p) {
     labelBar,
     resetBtn,
   );
-  const categoryPanel = append(el("section", "lq-category-panel"), catBar);
+  const categoryPanel = append(el("section", "lq-category-panel"), catBar, envBar);
   lineInput.className = "lq-line-input";
   lineInput.placeholder = "输入日志关键词或追踪 ID...";
   input.className = "lq-kql-input";
@@ -2895,7 +3191,7 @@ async function logSearchWorkbench(area, p) {
       );
       if (id !== seq || pageTicket !== ticket || !resultList) return;
       const items = d.items || [];
-      if (items.length) logResultCards(items, resultText, resultList);
+      if (items.length) logResultCards(items, resultText, resultList, { showEnv: resultQuery?.env === "all" });
       loadedItems.push(...items);
       const nextTotal = Number(d.total);
       totalCount = Number.isFinite(nextTotal)
@@ -2992,11 +3288,14 @@ async function logSearchWorkbench(area, p) {
         (manualKql && /^[\p{L}\p{N}_./-]+$/u.test(manualKql)
           ? manualKql
           : "");
-      const scopeLabel = store.value
+      const envBadgeText = isSharedPlatformScope()
+        ? "跨环境共享库"
+        : envLabelText(activeEnv);
+      const scopeLabel = (store.value
         ? store.options[store.selectedIndex]?.text || "当前日志库"
         : activeCategory === "all"
           ? "全部可见日志库"
-          : STORE_CATS.find((cat) => cat.id === activeCategory)?.label || "全部可见日志库";
+          : STORE_CATS.find((cat) => cat.id === activeCategory)?.label || "全部可见日志库") + " · " + envBadgeText;
       const activeLabels = labelChips.filter((chip) => chip.value.trim()).length;
       resultQuery = { ...q };
       resultBackend = backendName;
@@ -3004,7 +3303,7 @@ async function logSearchWorkbench(area, p) {
       loadedItems = [...(d.items || [])];
       totalCount = Number(d.total) || 0;
       resultList = el("div", "lq-result-list");
-      logResultCards(loadedItems, resultText, resultList);
+      logResultCards(loadedItems, resultText, resultList, { showEnv: activeEnv === "all" });
       // 优化（yxl-0.020-ha-rc.1）：空结果时提供一键扩大时间范围按钮，减少因默认短窗口无数据误判为采集异常
       if (!loadedItems.length) {
         const curMinutes = range

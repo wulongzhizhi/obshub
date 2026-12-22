@@ -129,6 +129,22 @@ def init_db() -> None:
                     conn.execute_native(ddl)
                 else:
                     conn.execute(ddl)
+                # v0.3.16: 自定义运行环境配置表（MySQL 模式自动建表）
+                env_ddl = """
+                CREATE TABLE IF NOT EXISTS rdlog_envs (
+                  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                  code VARCHAR(32) NOT NULL UNIQUE,
+                  name VARCHAR(64) NOT NULL,
+                  color VARCHAR(24) NOT NULL DEFAULT 'blue',
+                  sort_order INT NOT NULL DEFAULT 10,
+                  is_default TINYINT NOT NULL DEFAULT 0,
+                  created_at VARCHAR(48) NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+                if hasattr(conn, "execute_native"):
+                    conn.execute_native(env_ddl)
+                else:
+                    conn.execute(env_ddl)
                 try:
                     conn.execute("SELECT busi_group_id FROM rdlog_stores LIMIT 1").fetchone()
                 except Exception:

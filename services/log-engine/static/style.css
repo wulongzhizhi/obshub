@@ -1348,9 +1348,184 @@ button.log-export:not(:disabled) {
 .lq-cat.lq-cat-empty {
   opacity: 0.55;
 }
+.lq-category-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
 .lq-category-panel .lq-cats {
   padding: 0;
   border: 0;
+}
+/* v0.3.17: 顶部运行环境切换栏优化（修复浅色主题黑角缝隙，强化选中态与语义色圆点） */
+.lq-env-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lq-env-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rd-line, #25364d);
+  border-radius: 8px;
+  background: var(--rd-surface, var(--rd-field, #0d1624));
+}
+.lq-env-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rd-muted, #9fb2c9);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.lq-env-btn:hover {
+  color: var(--rd-ink, #e6eef8);
+  background: rgba(148, 163, 184, 0.12);
+}
+.lq-env-btn.active {
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.16);
+  color: #0284c7;
+}
+.lq-env-btn[data-color="blue"] .lq-env-dot { background: #3b82f6; }
+.lq-env-btn[data-color="red"] .lq-env-dot { background: #ef4444; }
+.lq-env-btn[data-color="orange"] .lq-env-dot { background: #f59e0b; }
+.lq-env-btn[data-color="green"] .lq-env-dot { background: #10b981; }
+.lq-env-btn[data-color="purple"] .lq-env-dot { background: #8b5cf6; }
+.lq-env-btn[data-color="slate"] .lq-env-dot { background: #64748b; }
+.lq-env-btn.active[data-color="blue"] {
+  background: rgba(59, 130, 246, 0.16);
+  color: #2563eb;
+}
+.lq-env-btn.active[data-color="red"] {
+  background: rgba(239, 68, 68, 0.16);
+  color: #dc2626;
+}
+.lq-env-btn.active[data-color="orange"] {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+.lq-env-btn.active[data-color="green"] {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+.lq-env-btn.active[data-color="purple"] {
+  background: rgba(139, 92, 246, 0.16);
+  color: #7c3aed;
+}
+.lq-env-btn.active[data-color="slate"] {
+  background: rgba(100, 116, 139, 0.18);
+  color: #475569;
+}
+.lq-env-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.lq-env-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  border: 1px solid var(--rd-line, #25364d);
+  background: var(--rd-surface, var(--rd-field, #0d1624));
+  color: var(--rd-ink, #e6eef8);
+}
+.lq-env-manage-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  border: 1px solid var(--rd-line, #25364d);
+  background: var(--rd-surface, transparent);
+  color: var(--rd-muted, #9fb2c9);
+  cursor: pointer;
+}
+.lq-env-manage-btn:hover {
+  border-color: #38bdf8;
+  color: var(--rd-ink, #e6eef8);
+}
+.lq-tag-env {
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+.lq-tag-env[data-env="prod"],
+.lq-tag-env[data-env="production"] {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+.lq-env-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.lq-env-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--rd-line, #25364d);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.lq-env-modal-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lq-env-modal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lq-env-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+.lq-env-badge[data-color="red"] {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+}
+.lq-env-badge[data-color="orange"] {
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+}
+.lq-env-badge[data-color="green"] {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+}
+.lq-env-badge[data-color="purple"] {
+  background: rgba(139, 92, 246, 0.15);
+  color: #7c3aed;
+}
+.lq-env-badge[data-color="slate"] {
+  background: rgba(100, 116, 139, 0.16);
+  color: #475569;
 }
 .lq-query-panel {
   padding: 14px 16px;

@@ -144,6 +144,19 @@ server {
         proxy_read_timeout 180s;
     }
 
+    # 5b. Nightingale Entry JS Bundle (source-level brand text replacement — zero typewriter flicker)
+    location ~ ^/assets/index-.*\.js$ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding "";
+        sub_filter_types application/javascript text/javascript;
+        sub_filter_once off;
+        sub_filter 'brand:`NightingaleAI`' 'brand:`ObsHub AI`';
+        sub_filter '`Nightingale AI`' '`ObsHub AI`';
+        sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
+        add_header Cache-Control "no-cache";
+    }
+
     # 6. Nightingale Web UI (injects ObsHub sidebar menus into HTML)
     location / {
         proxy_pass http://$n9e_upstream;

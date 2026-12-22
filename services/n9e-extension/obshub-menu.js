@@ -1,4 +1,4 @@
-/* ObsHub Nightingale Sidebar Extension v0.3.20
+/* ObsHub Nightingale Sidebar Extension v0.3.22
  * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理, 链路追踪 (/trace-console) into Nightingale native sidebar
  * - Mounts inside Nightingale's [data-radix-scroll-area-viewport] so expanded menus scroll natively without clipping
  * - Supports cross-iframe Trace <-> Log navigation (obshub-open-trace / obshub-open-logs / hashchange) with active menu highlight
@@ -464,8 +464,17 @@
     if (!side.dataset.obshubBound) {
       side.dataset.obshubBound = "1";
       side.addEventListener("click", (e) => {
-        if (!e.target.closest(".obshub-group") && e.target.closest("a")) hideEmbedded();
-      });
+        if (e.target.closest(".obshub-group")) return;
+        const link = e.target.closest("a");
+        const txt = (e.target.closest("a, div, button")?.textContent || "").trim();
+        if ((link && (link.getAttribute("href") === "/landing" || link.getAttribute("href") === "/")) || txt === "首页" || txt === "Home") {
+          e.preventDefault();
+          e.stopPropagation();
+          showEmbedded("/view/cockpit?tab=overview");
+          return;
+        }
+        if (link) hideEmbedded();
+      }, true);
     }
     if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
     if (!prewarmed) {
@@ -473,8 +482,12 @@
       sched(prewarmLogIframe, { timeout: 2500 });
     }
     const initHash = window.location.hash ? window.location.hash.slice(1) : "";
-    if (!activeHref && (initHash.startsWith("/view/") || initHash.startsWith("/ssl-console") || initHash.startsWith("/trace-console"))) {
-      setTimeout(() => showEmbedded(initHash), 50);
+    if (!activeHref) {
+      if (initHash.startsWith("/view/") || initHash.startsWith("/ssl-console") || initHash.startsWith("/trace-console")) {
+        setTimeout(() => showEmbedded(initHash), 50);
+      } else if (window.location.pathname === "/landing" || window.location.pathname === "/") {
+        setTimeout(() => showEmbedded("/view/cockpit?tab=overview"), 50);
+      }
     }
     return true;
   }
@@ -487,15 +500,61 @@
     else setTimeout(run, 16);
   }
 
+  const OBSHUB_FAVICON_URL = "/image/obshub-favicon.svg?v=0.3.22";
+  const OBSHUB_LOGO_VER = "v=0.3.22";
   function syncBrandTitle() {
     const title = (document.title || "").trim();
     if (!title || title === "Nightingale") {
       document.title = "ObsHub · 观澜";
     }
-    const icon = document.querySelector('link[rel="icon"]');
-    if (icon && (!icon.getAttribute("href") || icon.getAttribute("href").indexOf("favicon") === -1)) {
-      icon.setAttribute("type", "image/svg+xml");
-      icon.setAttribute("href", "/image/favicon.svg");
+    const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'));
+    let matched = false;
+    icons.forEach((el) => {
+      if (el.getAttribute("href") === OBSHUB_FAVICON_URL) {
+        matched = true;
+      } else {
+        el.parentNode && el.parentNode.removeChild(el);
+      }
+    });
+    if (!matched && document.head) {
+      const link = document.createElement("link");
+      link.rel = "icon";
+      link.type = "image/svg+xml";
+      link.href = OBSHUB_FAVICON_URL;
+      document.head.appendChild(link);
+    }
+    document.querySelectorAll('img[src*="/image/logo"]').forEach((img) => {
+      const src = img.getAttribute("src") || "";
+      if (src.indexOf(OBSHUB_LOGO_VER) === -1) {
+        img.setAttribute("src", src.split("?")[0] + "?" + OBSHUB_LOGO_VER);
+      }
+    });
+    // Safe display-only text branding (touches only text nodes, preserves React handlers)
+    if (document.body) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const v = node.nodeValue;
+        if (!v || (v.indexOf("Nightingale") === -1 && v.indexOf("预约交流") === -1)) continue;
+        if (/Nightingale\s*AI/.test(v)) {
+          node.nodeValue = v.replace(/Nightingale\s*AI/g, "ObsHub AI");
+        } else if (v.indexOf("欢迎使用 Nightingale") !== -1) {
+          node.nodeValue = v.replace(/欢迎使用 Nightingale/g, "欢迎使用 ObsHub（观澜）");
+        } else if (v.indexOf("Welcome to Nightingale") !== -1) {
+          node.nodeValue = v.replace(/Welcome to Nightingale/g, "Welcome to ObsHub");
+        } else if (v.trim() === "预约交流") {
+          const btn = node.parentElement && node.parentElement.closest("a, button");
+          if (btn) btn.style.display = "none";
+        }
+      }
+      document.querySelectorAll('a[href*="flashcat.cloud"], a[href*="ccfos/nightingale"]').forEach((a) => {
+        const txt = (a.textContent || "").trim();
+        if (txt.indexOf("问题") !== -1 || txt.indexOf("Issue") !== -1) {
+          a.setAttribute("href", "https://github.com/wulongzhizhi/obshub/issues");
+        } else if (txt.indexOf("文档") !== -1 || txt.indexOf("Doc") !== -1 || txt === "GitHub") {
+          a.setAttribute("href", "https://github.com/wulongzhizhi/obshub");
+        }
+      });
     }
   }
   syncBrandTitle();
@@ -521,8 +580,13 @@
         const ret = orig.apply(this, arguments);
         if (window.location.pathname !== lastN9ePath) {
           lastN9ePath = window.location.pathname;
-          if (activeHref) hideEmbedded();
+          if (lastN9ePath === "/landing" && !window.location.hash) {
+            setTimeout(() => showEmbedded("/view/cockpit?tab=overview"), 80);
+          } else if (activeHref) {
+            hideEmbedded();
+          }
         }
+        setTimeout(syncBrandTitle, 80);
         setTimeout(scheduleInject, 60);
         setTimeout(scheduleInject, 300);
         return ret;

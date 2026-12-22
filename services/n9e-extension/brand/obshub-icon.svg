@@ -1,20 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="obshubGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="obshubBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#4f46e5"/>
-      <stop offset="50%" stop-color="#6c53b1"/>
-      <stop offset="100%" stop-color="#9470ff"/>
+      <stop offset="52%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#9333ea"/>
     </linearGradient>
     <linearGradient id="obshubPulse" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#a78bfa"/>
+      <stop offset="50%" stop-color="#7dd3fc"/>
+      <stop offset="100%" stop-color="#ffffff"/>
     </linearGradient>
   </defs>
-  <rect x="12" y="12" width="104" height="104" rx="28" fill="none" stroke="url(#obshubGrad)" stroke-width="12"/>
-  <rect x="37" y="34" width="12" height="60" rx="6" fill="url(#obshubGrad)"/>
-  <rect x="79" y="34" width="12" height="60" rx="6" fill="url(#obshubGrad)"/>
-  <path d="M43 64 L54 64 L60 49 L68 79 L74 64 L85 64"
-        fill="none" stroke="url(#obshubPulse)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="106" cy="22" r="9" fill="#ffffff"/>
-  <circle cx="106" cy="22" r="5.5" fill="#38bdf8"/>
+  <!-- Vibrant solid electric-violet squircle (O) -->
+  <rect x="6" y="6" width="116" height="116" rx="30" fill="url(#obshubBg)"/>
+  <!-- Subtle glossy top highlight -->
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="2.5"/>
+  <!-- Bold pure-white H pillars -->
+  <rect x="28" y="29" width="16" height="70" rx="8" fill="#ffffff"/>
+  <rect x="84" y="29" width="16" height="70" rx="8" fill="#ffffff"/>
+  <!-- High-contrast cyan-white pulse crossbar -->
+  <path d="M36 64 L50 64 L58 43 L70 85 L78 64 L92 64"
+        fill="none" stroke="url(#obshubPulse)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Live telemetry beacon dot -->
+  <circle cx="101" cy="27" r="7.5" fill="#38bdf8"/>
+  <circle cx="101" cy="27" r="3.2" fill="#ffffff"/>
 </svg>

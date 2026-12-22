@@ -6,9 +6,10 @@ server {
 
     gzip on;
     gzip_min_length 1024;
-    gzip_comp_level 5;
+    gzip_comp_level 6;
+    gzip_proxied any;
     gzip_vary on;
-    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+    gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml;
 
     set $n9e_upstream "${OBSHUB_N9E_UPSTREAM}";
     set $log_engine_upstream "${OBSHUB_LOG_ENGINE_UPSTREAM}";
@@ -169,6 +170,20 @@ server {
         sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=__OBSHUB_VER__`';
         sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=__OBSHUB_VER__`';
         sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=__OBSHUB_VER__`';
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # 5c. Other hashed static assets (/assets/* except index-*.js, plus /js/*)
+    # v0.3.18-opt: Plain prefix (NOT ^~) so regex 5b still matches /assets/index-*.js first;
+    # skips sub_filter overhead and enables immutable strong browser caching + gzip.
+    location /assets/ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+    location /js/ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 

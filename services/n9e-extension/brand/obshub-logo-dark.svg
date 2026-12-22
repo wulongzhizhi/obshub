@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 56" width="220" height="56">
+  <defs>
+    <linearGradient id="obshubGradDk" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="50%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="obshubPulseDk" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#c4b5fd"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4, 4) scale(0.375)">
+    <rect x="12" y="12" width="104" height="104" rx="28" fill="none" stroke="url(#obshubGradDk)" stroke-width="12"/>
+    <rect x="37" y="34" width="12" height="60" rx="6" fill="url(#obshubGradDk)"/>
+    <rect x="79" y="34" width="12" height="60" rx="6" fill="url(#obshubGradDk)"/>
+    <path d="M43 64 L54 64 L60 49 L68 79 L74 64 L85 64"
+          fill="none" stroke="url(#obshubPulseDk)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="106" cy="22" r="9" fill="#181826"/>
+    <circle cx="106" cy="22" r="5.5" fill="#38bdf8"/>
+  </g>
+  <text x="64" y="37" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.5" fill="#f8fafc">Obs<tspan fill="#a78bfa">Hub</tspan></text>
+</svg>

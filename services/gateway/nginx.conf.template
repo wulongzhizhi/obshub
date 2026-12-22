@@ -16,7 +16,31 @@ server {
     set $jaeger_upstream "${OBSHUB_JAEGER_UPSTREAM}";
     set $otel_http_upstream "${OBSHUB_OTEL_HTTP_UPSTREAM}";
 
-    # 1. ObsHub Nightingale Menu Extension & Embed CSS
+    # 1. ObsHub Brand Assets, Nightingale Menu Extension & Embed CSS
+    location ~ ^/image/(favicon\.svg|favicon\.ico|logo-light\.png|logo\.svg)$ {
+        alias /etc/nginx/obshub/brand/obshub-icon.svg;
+        types {}
+        default_type image/svg+xml;
+        add_header Cache-Control "public, max-age=3600";
+    }
+    location = /image/logo.png {
+        alias /etc/nginx/obshub/brand/obshub-icon-dark.svg;
+        types {}
+        default_type image/svg+xml;
+        add_header Cache-Control "public, max-age=3600";
+    }
+    location ~ ^/image/(logo-light-l\.png|login-logo\.png|logo-l\.svg)$ {
+        alias /etc/nginx/obshub/brand/obshub-logo-light.svg;
+        types {}
+        default_type image/svg+xml;
+        add_header Cache-Control "public, max-age=3600";
+    }
+    location = /image/logo-l.png {
+        alias /etc/nginx/obshub/brand/obshub-logo-dark.svg;
+        types {}
+        default_type image/svg+xml;
+        add_header Cache-Control "public, max-age=3600";
+    }
     location = /obshub-menu.js {
         alias /etc/nginx/obshub/obshub-menu.js;
         default_type application/javascript;
@@ -131,7 +155,8 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 180s;
-        sub_filter '</body>' '<script src="/obshub-menu.js?v=0.3.19"></script></body>';
+        sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/favicon.svg" /><title>ObsHub · 观澜</title>';
+        sub_filter '</body>' '<script src="/obshub-menu.js?v=0.3.20"></script></body>';
         sub_filter_once on;
     }
 }

@@ -1,4 +1,4 @@
-/* ObsHub Nightingale Sidebar Extension v0.3.17
+/* ObsHub Nightingale Sidebar Extension v0.3.20
  * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理, 链路追踪 (/trace-console) into Nightingale native sidebar
  * - Mounts inside Nightingale's [data-radix-scroll-area-viewport] so expanded menus scroll natively without clipping
  * - Supports cross-iframe Trace <-> Log navigation (obshub-open-trace / obshub-open-logs / hashchange) with active menu highlight
@@ -486,6 +486,24 @@
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
     else setTimeout(run, 16);
   }
+
+  function syncBrandTitle() {
+    const title = (document.title || "").trim();
+    if (!title || title === "Nightingale") {
+      document.title = "ObsHub · 观澜";
+    }
+    const icon = document.querySelector('link[rel="icon"]');
+    if (icon && (!icon.getAttribute("href") || icon.getAttribute("href").indexOf("favicon") === -1)) {
+      icon.setAttribute("type", "image/svg+xml");
+      icon.setAttribute("href", "/image/favicon.svg");
+    }
+  }
+  syncBrandTitle();
+  const titleEl = document.querySelector("title");
+  if (titleEl) {
+    new MutationObserver(syncBrandTitle).observe(titleEl, { childList: true, characterData: true, subtree: true });
+  }
+  setInterval(syncBrandTitle, 1500);
 
   // 1) Observe DOM additions AND async i18n text updates
   new MutationObserver(scheduleInject).observe(document.documentElement, {

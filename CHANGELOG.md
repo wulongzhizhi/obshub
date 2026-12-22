@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.3.18] - 2026-12-22
+
+### ObsHub 原创品牌图标与界面门面升级（`services/gateway`, `services/n9e-extension` `v0.3.20`）
+- **新增 100% 原创纯代码 SVG 品牌视觉资产（`services/n9e-extension/brand/`）**：
+  - 设计并纳入 **OH 脉冲合体（OH Monogram）** 原创矢量徽标，提供浅色/深色展开版（`obshub-logo-light.svg` / `obshub-logo-dark.svg`）与折叠/Favicon 图标版（`obshub-icon.svg` / `obshub-icon-dark.svg`），零版权风险且高分屏清晰无锯齿。
+- **网关层无侵入品牌替换（`services/gateway/nginx.conf.template`, `obshub-menu.js` `v0.3.20`）**：
+  - 在 `obshub-gateway` 拦截 `/image/favicon.*`、`/image/logo*.png|svg`、`/image/login-logo.png` 并以 `image/svg+xml` 返回 ObsHub 原创图标，保持 `obshub-n9e` 上游内核 100% 纯净，未来升级夜莺版本不丢品牌；
+  - 通过 `sub_filter` 与 `syncBrandTitle()` 统一浏览器标签页标题为 `ObsHub · 观澜` 与自定义 Favicon。
+- **文档与预览图更新**：
+  - 重新截取 `docs/images/01-cockpit-overview.png` ~ `05-ssl-monitor.png` 全部 5 张 1440×900 高清界面预览图，并在 `README.md` 展示新品牌标识与 Apache-2.0 上游致谢（Powered by Nightingale）。
+
 ## [v0.3.17] - 2026-12-22
 
 ### 日志查询环境切换栏浅色主题视觉修复与交互打磨（`services/log-engine` `v0.3.16`）

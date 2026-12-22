@@ -1,4 +1,6 @@
-# ObsHub（观澜 · 统一可观测与运维治理平台）
+# <img src="services/n9e-extension/brand/obshub-icon.svg" width="34" align="absmiddle" alt="ObsHub" /> ObsHub（观澜 · 统一可观测与运维治理平台）
+
+> Powered by [Nightingale](https://github.com/ccfos/nightingale) (Apache-2.0) · 融合统一监控驾驶舱、日志管理、分布式链路追踪与 SSL 证书监控。
 
 **ObsHub** 是融合 **Nightingale（指标/告警/AI）**、**4 层统一监控驾驶舱**、**Log Engine（日志管理与采集控制）**、**OTel + Jaeger（分布式链路追踪）** 与 **SSL 证书到期监控** 的一体化可观测平台。通过 Nginx 网关统一注入导航与鉴权，实现「指标 × 告警 × 日志 × 链路 × 证书」一站式联动排障。
 

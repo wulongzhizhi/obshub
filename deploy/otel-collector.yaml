@@ -12,15 +12,15 @@ processors:
     limit_mib: 384
     spike_limit_mib: 96
 
-  # v0.3.14: 过滤高频无价值的健康检查与短耗时 JDBC/事务/连接池噪声 Span（含子 Span），压降 ES 链路写入量
+  # 过滤高频无价值的健康检查与短耗时 (<5ms) JDBC/事务/连接池噪声 Span
   filter/drop-noise:
     error_mode: ignore
     traces:
       span:
-        - 'parent_span_id == SpanID(0x0000000000000000) and status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 50000000 and (name == "PING" or name == "Commit" or name == "QwenLiveTranslateService.flushTextDeltas" or name == "QwenLiveTranslateService.publishCapacityNotices" or name == "LocalRtcCaptureRuntime.publishAudioProbeDiagnostics" or name == "MeetingListeningAudioConsumer.flush" or name == "MeetingListeningEventHub.tick")'
+        - 'parent_span_id == SpanID(0x0000000000000000) and status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 50000000 and (name == "PING" or name == "Commit")'
         - 'status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 5000000 and (name == "Set variable ''autocommit''" or name == "Get variable ''@@session.transaction_read_only''" or name == "Set transaction isolation" or name == "Set transaction access mode ''read-only''" or name == "Commit" or name == "Rollback" or name == "Prepare statement" or name == "Ping")'
 
-  # v0.3.14: 保留全部错误/5xx/慢请求(>=500ms)，正常请求按 10% 概率采样；扩容尾采样缓存防高峰驱逐断链
+  # 保留全部错误/5xx/慢请求(>=500ms)，正常请求按 10% 概率采样
   tail_sampling:
     decision_wait: 5s
     num_traces: 20000

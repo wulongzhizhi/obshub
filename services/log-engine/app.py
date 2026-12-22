@@ -508,14 +508,49 @@ class SlimHandler(BaseHTTPRequestHandler):
         self._handle("DELETE")
 
 
+def _start_kafka_flow_if_needed(role: str) -> threading.Event | None:
+    """Provision Kafka intake topics if needed and start transfer/flow worker when enabled."""
+    ingest_mode = os.environ.get("RD_INGEST_MODE", "local").strip().lower()
+    flow_enabled = role in ("flow", "transfer") or os.environ.get("RD_FLOW_ENABLED", "0") == "1"
+
+    if ingest_mode == "kafka":
+        def _provision_loop() -> None:
+            import time
+            import kafka_ingest
+
+            partitions = int(os.environ.get("RD_KAFKA_INTAKE_PARTITIONS", "6"))
+            brokers = [b for b in os.environ.get("RD_KAFKA_BROKERS", "").split(",") if b.strip()]
+            replicas = int(os.environ.get("RD_KAFKA_INTAKE_REPLICAS", str(min(3, max(1, len(brokers))) if brokers else 1)))
+            for _ in range(30):
+                try:
+                    conn = open_db()
+                    try:
+                        ns = dataflow.namespace(conn)
+                    finally:
+                        conn.close()
+                    kafka_ingest.provision(ns, partitions, replicas)
+                    print(f"[yxl-slim] Kafka intake topic provisioned for namespace={ns}")
+                    break
+                except Exception as exc:
+                    print(f"[yxl-slim] waiting for Kafka topic provision: {type(exc).__name__}: {exc}")
+                    time.sleep(3)
+
+        threading.Thread(target=_provision_loop, name="rd-kafka-provision", daemon=True).start()
+
+    if flow_enabled:
+        return dataflow.start(open_db, lambda: (200, {"status": "ok", "mode": os.environ.get("RD_LICENSE_MODE", "local")}))
+    return None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="yxl-slim fused log engine for Nightingale")
-    parser.add_argument("--role", choices=["admin", "ingest", "flow", "syslog"], default="admin")
+    parser = argparse.ArgumentParser(description="ObsHub log-engine (yxl-slim) for Nightingale")
+    parser.add_argument("--role", choices=["admin", "ingest", "flow", "transfer", "syslog"], default="admin")
     parser.add_argument("--host", default=os.environ.get("YXL_SLIM_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("YXL_SLIM_PORT", "19680")))
     args = parser.parse_args()
 
     init_db()
+    stop_flow = _start_kafka_flow_if_needed(args.role)
     httpd = ThreadingHTTPServer((args.host, args.port), SlimHandler)
     httpd.role = args.role
     print(f"[yxl-slim {VERSION}] role={args.role} listening on http://{args.host}:{args.port} (state={STATE_DIR})")
@@ -524,6 +559,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if stop_flow is not None:
+            stop_flow.set()
         httpd.server_close()
 
 

@@ -1,0 +1,60 @@
+stages:
+  - build
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  PLATFORMS: "linux/amd64"
+
+.build_template: &build_template
+  stage: build
+  image: docker:24-cli
+  services:
+    - docker:24-dind
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - export APP_VERSION="${CI_COMMIT_TAG:-v$(tr -d '[:space:]' < VERSION)}"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v.*/'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes:
+        - services/**/*
+        - VERSION
+        - .gitlab-ci.yml
+
+build:log-engine:
+  <<: *build_template
+  script:
+    - |
+      docker build \
+        ${PIP_INDEX_URL:+--build-arg PIP_INDEX_URL=$PIP_INDEX_URL} \
+        -t "$CI_REGISTRY_IMAGE/obshub-log-engine:$APP_VERSION" \
+        -t "$CI_REGISTRY_IMAGE/obshub-log-engine:latest" \
+        -f services/log-engine/Dockerfile \
+        services/log-engine
+    - docker push "$CI_REGISTRY_IMAGE/obshub-log-engine:$APP_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-log-engine:latest"
+
+build:ssl-monitor:
+  <<: *build_template
+  script:
+    - |
+      docker build \
+        ${PIP_INDEX_URL:+--build-arg PIP_INDEX_URL=$PIP_INDEX_URL} \
+        -t "$CI_REGISTRY_IMAGE/obshub-ssl-monitor:$APP_VERSION" \
+        -t "$CI_REGISTRY_IMAGE/obshub-ssl-monitor:latest" \
+        -f services/ssl-monitor/Dockerfile \
+        services/ssl-monitor
+    - docker push "$CI_REGISTRY_IMAGE/obshub-ssl-monitor:$APP_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-ssl-monitor:latest"
+
+build:gateway:
+  <<: *build_template
+  script:
+    - |
+      docker build \
+        -t "$CI_REGISTRY_IMAGE/obshub-gateway:$APP_VERSION" \
+        -t "$CI_REGISTRY_IMAGE/obshub-gateway:latest" \
+        -f services/gateway/Dockerfile \
+        .
+    - docker push "$CI_REGISTRY_IMAGE/obshub-gateway:$APP_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/obshub-gateway:latest"

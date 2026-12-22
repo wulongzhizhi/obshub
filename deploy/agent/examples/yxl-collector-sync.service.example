@@ -1,0 +1,25 @@
+[Unit]
+Description=ObsHub Collector Heartbeat and Hot-Config Sync (Vector + Categraf)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/yxl_collector_sync.py \
+  --server http://<OBSHUB_HOST>:18090 \
+  --token <YOUR_COLLECTOR_TOKEN> \
+  --host <NODE_HOSTNAME> \
+  --ingest-uri http://<OBSHUB_HOST>:18090/rd/ingest \
+  --vector-api-addr 127.0.0.1:8687 \
+  --vector-container obshub-vector \
+  --vector-config /opt/obshub/vector.toml \
+  --categraf-service categraf \
+  --categraf-conf-dir /opt/categraf/conf \
+  --interval 15
+Restart=always
+RestartSec=10
+MemoryLimit=64M
+CPUQuota=10%
+
+[Install]
+WantedBy=multi-user.target

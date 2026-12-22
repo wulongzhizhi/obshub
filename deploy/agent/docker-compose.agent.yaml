@@ -1,0 +1,59 @@
+services:
+  obshub-agent-vector:
+    image: timberio/vector:0.43.1-alpine
+    container_name: obshub-agent-vector
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./vector-state:/var/lib/vector
+      - ./vector.toml:/etc/vector/vector.toml:ro
+      - "${OBSHUB_LOG_DIR:-/data/application}:${OBSHUB_LOG_DIR:-/data/application}:ro"
+    command: ["--config", "/etc/vector/vector.toml", "--watch-config"]
+
+  obshub-agent-sync:
+    image: python:3.11-slim
+    container_name: obshub-agent-sync
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ../../services/log-engine/engine/tools/yxl_collector_sync.py:/opt/obshub_agent_sync.py:ro
+      - ./vector.toml:/etc/obshub/vector.toml
+      - /var/run/docker.sock:/var/run/docker.sock
+    command:
+      - python3
+      - /opt/obshub_agent_sync.py
+      - --server
+      - "${OBSHUB_SERVER_URL}"
+      - --token
+      - "${OBSHUB_COLLECTOR_TOKEN}"
+      - --host
+      - "${OBSHUB_NODE_HOST:-app-node-01}"
+      - --ingest-uri
+      - "${OBSHUB_SERVER_URL}/rd/ingest"
+      - --vector-api-addr
+      - "127.0.0.1:8686"
+      - --vector-config
+      - "/etc/obshub/vector.toml"
+      - --interval
+      - "15"
+
+  obshub-agent-categraf:
+    image: flashcatcloud/categraf:latest
+    container_name: obshub-agent-categraf
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    environment:
+      TZ: Asia/Shanghai
+      HOST_PROC: /rootfs/proc
+      HOST_SYS: /rootfs/sys
+      HOST_MOUNT_PREFIX: /rootfs
+    volumes:
+      - /:/rootfs:ro
+      - ./categraf.toml:/etc/categraf/conf/config.toml:ro
+      - ../self-monitor/categraf/input.cpu:/etc/categraf/conf/input.cpu:ro
+      - ../self-monitor/categraf/input.mem:/etc/categraf/conf/input.mem:ro
+      - ../self-monitor/categraf/input.disk:/etc/categraf/conf/input.disk:ro
+      - ../self-monitor/categraf/input.system:/etc/categraf/conf/input.system:ro
+      - ../self-monitor/categraf/input.net:/etc/categraf/conf/input.net:ro
+    command: ["-configs", "/etc/categraf/conf"]

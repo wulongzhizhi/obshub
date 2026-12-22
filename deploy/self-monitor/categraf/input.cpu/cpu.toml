@@ -1,0 +1,2 @@
+interval = 15
+collect_per_cpu = false

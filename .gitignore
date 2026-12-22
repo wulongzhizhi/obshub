@@ -1,8 +1,11 @@
 __pycache__/
-*.py[cod]
-.venv/
-state/
-.env
+*.pyc
 .DS_Store
-node_modules/
-dist/
+deploy/.env
+deploy/private/
+deploy/agent/.env
+deploy/agent/categraf.toml
+deploy/agent/vector.toml
+deploy/agent/vector-state/
+*.db
+state/

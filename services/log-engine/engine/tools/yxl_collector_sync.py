@@ -151,7 +151,7 @@ def _apply_categraf(bundle, conf_dir, service, only_plugins=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--server", required=True, help="YXL 管理端地址，如 http://172.17.124.147:19880")
+    p.add_argument("--server", required=True, help="ObsHub / YXL 管理端地址，如 http://<OBSHUB_HOST>:18090")
     p.add_argument("--token", required=True, help="YXL 节点接入 Token")
     p.add_argument("--host", default=socket.gethostname(), help="上报给 YXL 的节点名称")
     p.add_argument("--group", default="default", help="节点分组名称")

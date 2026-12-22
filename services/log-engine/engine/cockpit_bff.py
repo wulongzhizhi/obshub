@@ -108,7 +108,7 @@ def _vm_base_url() -> str:
     explicit = os.environ.get("OBSHUB_VM_QUERY_URL", "").strip().rstrip("/")
     if explicit:
         return explicit
-    write_url = os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write").strip()
+    write_url = os.environ.get("YXL_VM_WRITE_URL", "http://victoriametrics:8428/api/v1/write").strip()
     if "/api/v1/write" in write_url:
         return write_url.split("/api/v1/write", 1)[0].rstrip("/")
     return write_url.rstrip("/")

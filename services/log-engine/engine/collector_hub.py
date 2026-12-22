@@ -719,7 +719,7 @@ def save_categraf_config(db, actor, body):
     if invalid:
         logdata.fail("不支持的 Categraf 插件：" + ", ".join(invalid))
     interval = logdata.integer(body.get("interval_sec", 15), "采集间隔（秒）", 5, 3600)
-    rw_url = str(body.get("remote_write_url") or os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write")).strip()[:512]
+    rw_url = str(body.get("remote_write_url") or os.environ.get("YXL_VM_WRITE_URL", "http://victoriametrics:8428/api/v1/write")).strip()[:512]
     extra_toml = str(body.get("extra_toml") or "")[:8192]
     enabled = 1 if body.get("enabled", True) else 0
     now_ts = _now()
@@ -953,7 +953,7 @@ def render_categraf_bundle(db, host):
     rw_url = (
         cfg["remote_write_url"]
         if cfg
-        else os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write")
+        else os.environ.get("YXL_VM_WRITE_URL", "http://victoriametrics:8428/api/v1/write")
     )
     plugins = list(cfg["plugins"]) if cfg else []
     files = {}
@@ -1016,7 +1016,7 @@ def overview(db, actor):
         "available_plugins": list(CATEGRAF_PLUGINS),
         "default_excludes": list(DEFAULT_VECTOR_EXCLUDES),
         "default_ingest_uri": os.environ.get("YXL_COLLECTOR_INGEST_URI", "http://127.0.0.1:19881/rd/ingest"),
-        "default_vm_url": os.environ.get("YXL_VM_WRITE_URL", "http://172.17.124.147:8428/api/v1/write"),
+        "default_vm_url": os.environ.get("YXL_VM_WRITE_URL", "http://victoriametrics:8428/api/v1/write"),
     }
 
 

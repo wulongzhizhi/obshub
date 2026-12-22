@@ -4,11 +4,36 @@ networks:
 
 volumes:
   obshub-mysql-data:
+  obshub-n9e-etc:
+  obshub-vm-data:
   obshub-log-state:
   obshub-ssl-state:
+  obshub-es-data:
+  obshub-kafka-data:
 
 services:
+  obshub-config-init:
+    image: python:3.11-slim
+    container_name: obshub-config-init
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-1234}"
+      N9E_DB_HOST: "${N9E_DB_HOST:-obshub-mysql}"
+      N9E_DB_PORT: "${N9E_DB_PORT:-3306}"
+      N9E_DB_USER: "${N9E_DB_USER:-root}"
+      N9E_DB_PASSWORD: "${N9E_DB_PASSWORD:-}"
+      N9E_DB_NAME: "${N9E_DB_NAME:-n9e_v6}"
+      N9E_REDIS_ADDR: "${N9E_REDIS_ADDR:-obshub-redis:6379}"
+      N9E_REDIS_PASSWORD: "${N9E_REDIS_PASSWORD:-}"
+      N9E_REDIS_DB: "${N9E_REDIS_DB:-0}"
+      YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
+    volumes:
+      - ./etc-nightingale:/n9e-etc-src:ro
+      - obshub-n9e-etc:/n9e-etc-dst
+      - ./scripts/bootstrap.py:/bootstrap.py:ro
+    command: ["python3", "/bootstrap.py", "--init-config"]
+
   obshub-mysql:
+    profiles: ["lite", "default", "full"]
     image: mysql:8.4
     container_name: obshub-mysql
     restart: unless-stopped
@@ -27,7 +52,8 @@ services:
       retries: 20
 
   obshub-redis:
-    image: docker.m.daocloud.io/library/redis:7-alpine
+    profiles: ["lite", "default", "full"]
+    image: redis:7-alpine
     container_name: obshub-redis
     restart: unless-stopped
     environment:
@@ -40,29 +66,68 @@ services:
       timeout: 3s
       retries: 10
 
+  victoriametrics:
+    profiles: ["lite", "default", "full"]
+    image: victoriametrics/victoria-metrics:v1.79.12
+    container_name: obshub-victoriametrics
+    restart: unless-stopped
+    ports:
+      - "${OBSHUB_VM_PORT:-8428}:8428"
+    volumes:
+      - obshub-vm-data:/victoria-metrics-data
+    command:
+      - "-storageDataPath=/victoria-metrics-data"
+      - "-retentionPeriod=7d"
+    networks:
+      - obshub-net
+
   obshub-n9e:
-    image: flashcatcloud/nightingale:latest
+    image: flashcatcloud/nightingale:v9.4.0
     container_name: obshub-n9e
     restart: unless-stopped
     environment:
       GIN_MODE: release
       TZ: Asia/Shanghai
     volumes:
-      - ./etc-nightingale:/app/etc:ro
+      - obshub-n9e-etc:/app/etc:ro
     networks:
       - obshub-net
     depends_on:
+      obshub-config-init:
+        condition: service_completed_successfully
       obshub-mysql:
         condition: service_healthy
+        required: false
       obshub-redis:
         condition: service_healthy
+        required: false
     command: ["/app/n9e"]
+
+  obshub-bootstrap:
+    image: python:3.11-slim
+    container_name: obshub-bootstrap
+    restart: "no"
+    environment:
+      N9E_BASE_URL: "http://obshub-n9e:17000"
+      N9E_ADMIN_USER: "${N9E_ADMIN_USER:-root}"
+      N9E_ADMIN_PASS: "${N9E_ADMIN_PASS:-root.2020}"
+      OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
+      RD_INGEST_MODE: "${RD_INGEST_MODE:-local}"
+      RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
+      RD_ES_PORT: "${RD_ES_PORT:-9200}"
+    volumes:
+      - ./scripts/bootstrap.py:/bootstrap.py:ro
+    networks:
+      - obshub-net
+    depends_on:
+      - obshub-n9e
+    command: ["python3", "/bootstrap.py", "--seed-n9e"]
 
   obshub-log-engine:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: obshub-log-engine:local
+    image: "${OBSHUB_REGISTRY:-obshub}/obshub-log-engine:${OBSHUB_TAG:-local}"
     container_name: obshub-log-engine
     restart: unless-stopped
     environment:
@@ -70,10 +135,15 @@ services:
       YXL_SLIM_HOST: "0.0.0.0"
       YXL_SLIM_PORT: "19680"
       RD_STATE_DIR: "/state"
-      RD_INGEST_MODE: "local"
+      RD_INGEST_MODE: "${RD_INGEST_MODE:-local}"
       RD_FLOW_ENABLED: "0"
+      RD_KAFKA_BROKERS: "${RD_KAFKA_BROKERS:-obshub-kafka:9092}"
+      RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
+      RD_ES_PORT: "${RD_ES_PORT:-9200}"
       N9E_BASE_URL: "http://obshub-n9e:17000"
       N9E_BRIDGE_SECRET: "${N9E_BRIDGE_SECRET:-obshub-local-secret}"
+      OBSHUB_VM_QUERY_URL: "${OBSHUB_VM_QUERY_URL:-http://victoriametrics:8428}"
+      YXL_VM_WRITE_URL: "${YXL_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}"
     volumes:
       - obshub-log-state:/state
     networks:
@@ -81,11 +151,41 @@ services:
     depends_on:
       - obshub-n9e
 
+  obshub-log-transfer:
+    profiles: ["full"]
+    build:
+      context: ../services/log-engine
+      dockerfile: Dockerfile
+    image: "${OBSHUB_REGISTRY:-obshub}/obshub-log-engine:${OBSHUB_TAG:-local}"
+    container_name: obshub-log-transfer
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      YXL_SLIM_HOST: "0.0.0.0"
+      YXL_SLIM_PORT: "19681"
+      RD_STATE_DIR: "/state"
+      RD_INGEST_MODE: "kafka"
+      RD_FLOW_ENABLED: "1"
+      RD_KAFKA_BROKERS: "${RD_KAFKA_BROKERS:-obshub-kafka:9092}"
+      RD_ES_HOST: "${RD_ES_HOST:-obshub-elasticsearch}"
+      RD_ES_PORT: "${RD_ES_PORT:-9200}"
+      RD_ES_REPLICAS: "${RD_ES_REPLICAS:-0}"
+      RD_LICENSE_MODE: "local"
+    volumes:
+      - obshub-log-state:/state
+    networks:
+      - obshub-net
+    depends_on:
+      - obshub-log-engine
+      - obshub-kafka
+      - obshub-elasticsearch
+    command: ["python", "-B", "app.py", "--role", "transfer", "--host", "0.0.0.0", "--port", "19681"]
+
   obshub-ssl-monitor:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: obshub-ssl-monitor:local
+    image: "${OBSHUB_REGISTRY:-obshub}/obshub-ssl-monitor:${OBSHUB_TAG:-local}"
     container_name: obshub-ssl-monitor
     restart: unless-stopped
     environment:
@@ -93,23 +193,126 @@ services:
       SSL_MONITOR_HOST: "0.0.0.0"
       SSL_MONITOR_PORT: "19690"
       SSL_STATE_DIR: "/state"
+      N9E_BASE_URL: "http://obshub-n9e:17000"
     volumes:
       - obshub-ssl-state:/state
     networks:
       - obshub-net
+    depends_on:
+      - obshub-n9e
+
+  obshub-self-categraf:
+    profiles: ["lite", "default", "full"]
+    image: flashcatcloud/categraf:latest
+    container_name: obshub-self-categraf
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      HOST_PROC: /rootfs/proc
+      HOST_SYS: /rootfs/sys
+      HOST_MOUNT_PREFIX: /rootfs
+    volumes:
+      - /:/rootfs:ro
+      - ./self-monitor/categraf:/etc/categraf/conf:ro
+    networks:
+      - obshub-net
+    depends_on:
+      - victoriametrics
+      - obshub-n9e
+      - obshub-ssl-monitor
+    command: ["-configs", "/etc/categraf/conf"]
+
+  obshub-jaeger:
+    profiles: ["default", "full", "external"]
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: obshub-jaeger
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      SPAN_STORAGE_TYPE: "${SPAN_STORAGE_TYPE:-memory}"
+      ES_SERVER_URLS: "${ES_SERVER_URLS:-http://obshub-elasticsearch:9200}"
+      ES_INDEX_PREFIX: "obshub"
+      ES_NUM_SHARDS: "1"
+      ES_NUM_REPLICAS: "0"
+      ES_MAX_SPAN_AGE: "48h0m0s"
+      QUERY_BASE_PATH: "/jaeger"
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks:
+      - obshub-net
+
+  obshub-otel-collector:
+    profiles: ["default", "full", "external"]
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: obshub-otel-collector
+    restart: unless-stopped
+    ports:
+      - "${OBSHUB_OTLP_GRPC_PORT:-4317}:4317"
+      - "${OBSHUB_OTLP_HTTP_PORT:-4318}:4318"
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    command: ["--config=/etc/otelcol/config.yaml"]
+    networks:
+      - obshub-net
+    depends_on:
+      - obshub-jaeger
 
   obshub-gateway:
-    image: nginx:1.27-alpine
+    build:
+      context: ..
+      dockerfile: services/gateway/Dockerfile
+    image: "${OBSHUB_REGISTRY:-obshub}/obshub-gateway:${OBSHUB_TAG:-local}"
     container_name: obshub-gateway
     restart: unless-stopped
     ports:
       - "${OBSHUB_PORT:-18090}:80"
-    volumes:
-      - ./nginx-obshub.conf:/etc/nginx/conf.d/default.conf:ro
-      - ../services/n9e-extension:/etc/nginx/obshub:ro
     networks:
       - obshub-net
     depends_on:
-      - obshub-n9e
-      - obshub-log-engine
-      - obshub-ssl-monitor
+      obshub-n9e:
+        condition: service_started
+      obshub-log-engine:
+        condition: service_started
+      obshub-ssl-monitor:
+        condition: service_started
+      obshub-jaeger:
+        condition: service_started
+        required: false
+
+  # === 全栈高吞吐可选组件 (make up-full) ===
+  obshub-zookeeper:
+    profiles: ["full"]
+    image: zookeeper:3.9
+    container_name: obshub-zookeeper
+    restart: unless-stopped
+    networks:
+      - obshub-net
+
+  obshub-kafka:
+    profiles: ["full"]
+    image: wurstmeister/kafka:2.13-2.8.1
+    container_name: obshub-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_ZOOKEEPER_CONNECT: obshub-zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://obshub-kafka:9092
+    volumes:
+      - obshub-kafka-data:/kafka
+    networks:
+      - obshub-net
+    depends_on:
+      - obshub-zookeeper
+
+  obshub-elasticsearch:
+    profiles: ["full"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.5.3
+    container_name: obshub-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - obshub-es-data:/usr/share/elasticsearch/data
+    networks:
+      - obshub-net

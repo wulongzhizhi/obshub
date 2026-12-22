@@ -1,0 +1,17 @@
+[global]
+hostname = "$hostname"
+omit_hostname = false
+interval = 15
+
+[writer_opt]
+batch = 2000
+chan_size = 10000
+
+[[writers]]
+url = "http://<OBSHUB_HOST>:8428/api/v1/write"
+ignore_hostname = false
+
+[heartbeat]
+enable = true
+url = "http://<OBSHUB_HOST>:18090/v1/n9e/heartbeat"
+interval = 10

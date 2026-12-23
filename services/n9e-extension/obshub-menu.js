@@ -209,6 +209,47 @@
       #obshub-global-toast { position: fixed; right: 22px; bottom: 22px; z-index: 1100; background: #181c25; color: #ffffff; padding: 10px 15px; border-radius: 9px; font-size: 13px; font-weight: 500; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); display: none; align-items: center; gap: 10px; max-width: min(460px, 90vw); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
       body.theme-dark #obshub-global-toast { background: #262630; border: 1px solid #3c3c48; }
       #obshub-global-toast a { color: #b89eff; text-decoration: underline; white-space: nowrap; font-weight: 600; cursor: pointer; }
+
+      /* AI Contextual Alert Diagnosis Bar & Drawer (v0.4.0 Phase 2) */
+      #obshub-ai-diag-bar { margin: 10px 16px 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid #e3e5ea; background: #ffffff; color: #181c25; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12.5px; display: none; position: relative; z-index: 2; }
+      body.theme-dark #obshub-ai-diag-bar { background: #1a1a20; border-color: #2e2e38; color: #f2f2f2; }
+      .oadb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      .oadb-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .oadb-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 7px; border: 1px solid #d5d8e0; background: #f6f7fa; color: #181c25; font-size: 12px; cursor: pointer; transition: border-color 120ms ease; max-width: 320px; }
+      .oadb-chip:hover { border-color: #6c53b1; }
+      body.theme-dark .oadb-chip { background: #23232b; border-color: #353542; color: #f2f2f2; }
+      body.theme-dark .oadb-chip:hover { border-color: #9470ff; }
+      .oadb-chip-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .oadb-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+      .oadb-pill.is-ai { background: rgba(108, 83, 177, 0.14); color: #6c53b1; }
+      .oadb-pill.is-deg { background: rgba(245, 158, 11, 0.15); color: #b45309; }
+      .oadb-pill.is-ok { background: rgba(34, 197, 94, 0.15); color: #15803d; }
+      .oadb-pill.is-err { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
+      body.theme-dark .oadb-pill.is-ai { background: rgba(148, 112, 255, 0.22); color: #c4b5fd; }
+      body.theme-dark .oadb-pill.is-deg { background: rgba(245, 194, 10, 0.2); color: #fbbf24; }
+      body.theme-dark .oadb-pill.is-ok { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+      body.theme-dark .oadb-pill.is-err { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+
+      #obshub-ai-diag-mask { position: fixed; inset: 0; z-index: 1060; background: rgba(15, 18, 28, 0.48); display: none; justify-content: flex-end; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-ai-diag-mask.is-open { display: flex; }
+      #obshub-ai-diag-drawer { width: min(620px, 95vw); height: 100%; background: #ffffff; color: #181c25; border-left: 1px solid #e3e5ea; display: flex; flex-direction: column; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.24); }
+      body.theme-dark #obshub-ai-diag-drawer { background: #161618; color: #f2f2f2; border-left-color: #2c2c32; }
+      .aid-sec { border: 1px solid #e3e5ea; border-radius: 9px; padding: 11px 13px; margin-bottom: 12px; background: #fafbfc; }
+      body.theme-dark .aid-sec { background: #1c1c22; border-color: #2c2c36; }
+      .aid-sec h4 { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+      .aid-cause { padding: 8px 10px; border-radius: 7px; border: 1px solid #e6e8ee; background: #ffffff; margin-bottom: 7px; }
+      body.theme-dark .aid-cause { background: #22222a; border-color: #32323e; }
+      .aid-cause:last-child { margin-bottom: 0; }
+      .aid-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+      .aid-kpi { padding: 8px 10px; border-radius: 7px; background: #ffffff; border: 1px solid #e6e8ee; }
+      body.theme-dark .aid-kpi { background: #22222a; border-color: #32323e; }
+      .aid-log-item { padding: 7px 9px; border-radius: 6px; background: #151822; color: #e5e7eb; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; margin-bottom: 6px; word-break: break-all; }
+      .aid-link-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(108, 83, 177, 0.38); background: rgba(108, 83, 177, 0.08); color: #6c53b1; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; }
+      body.theme-dark .aid-link-btn { background: rgba(148, 112, 255, 0.16); border-color: rgba(148, 112, 255, 0.42); color: #c4b5fd; }
+      .aid-list-item { padding: 9px 11px; border-radius: 8px; border: 1px solid #e3e5ea; background: #ffffff; margin-bottom: 8px; cursor: pointer; }
+      .aid-list-item:hover { border-color: #6c53b1; }
+      body.theme-dark .aid-list-item { background: #202028; border-color: #30303c; }
+      body.theme-dark .aid-list-item:hover { border-color: #9470ff; }
     `;
     document.head.appendChild(style);
   }
@@ -688,7 +729,7 @@
         setTimeout(syncBrandTitle, 80);
         setTimeout(scheduleInject, 60);
         setTimeout(scheduleInject, 300);
-        setTimeout(() => checkAlertSteward(false), 260);
+        setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 260);
         return ret;
       };
     }
@@ -732,6 +773,8 @@
       showEmbedded(String(e.data.href));
     } else if (e.data.type === "obshub-open-alert-wizard") {
       if (window.ObsHubAlertDrawer) window.ObsHubAlertDrawer.open(e.data.payload || {});
+    } else if (e.data.type === "obshub-open-ai-diagnose") {
+      if (window.ObsHubAiDiagDrawer) window.ObsHubAiDiagDrawer.openDiagnose(e.data.payload || {});
     }
   });
 
@@ -904,6 +947,12 @@
             <input id="oadName" type="text" placeholder="自动按业务与阈值生成规范名称" />
           </div>
           <div class="oad-field">
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:500;">
+              <input id="oadAiDiagnose" type="checkbox" checked style="width:15px;height:15px;margin:0;" />
+              <span>触发告警时自动回调 AI 多维根因诊断（聚合指标 × ERROR 日志 × 异常 Trace）</span>
+            </label>
+          </div>
+          <div class="oad-field">
             <details id="oadPromDetails">
               <summary style="cursor:pointer;font-size:12px;opacity:0.85;">展开查看自动编译的 PromQL（高级预览）</summary>
               <div class="oad-prom" id="oadPromPreview">等待填写监控对象…</div>
@@ -949,6 +998,7 @@
       severity: Number(document.getElementById("oadSeverity").value || 2),
       busi_group_id: Number(document.getElementById("oadBusiGroup").value || 1),
       name: document.getElementById("oadName").value.trim(),
+      ai_diagnose_enabled: Boolean(document.getElementById("oadAiDiagnose") && document.getElementById("oadAiDiagnose").checked),
     });
 
     const refreshPreview = () => {
@@ -1213,17 +1263,440 @@
     }).catch(() => { stewardFetching = false; });
   }
 
-  // Trigger smart steward check on alert routes & SPA transitions
+  /* ========================================================================
+   * Global AI Contextual Alert Diagnosis Drawer (window.ObsHubAiDiagDrawer)
+   * & Alert Page AI Diagnosis Strip — v0.4.0 Phase 2
+   * ======================================================================== */
+  const AI_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v1h1a3 3 0 0 1 3 3v2a3 3 0 0 1-3 3h-1v1a4 4 0 0 1-8 0v-1H7a3 3 0 0 1-3-3v-2a3 3 0 0 1 3-3h1V6a4 4 0 0 1 4-4z"/><circle cx="9.5" cy="11.5" r="1"/><circle cx="14.5" cy="11.5" r="1"/></svg>';
+  const SHIELD_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+  const LINK_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+
+  const aiDiagState = {
+    currentRecord: null,
+    lastRequest: null,
+    fetchingBar: false,
+  };
+
+  function fmtEpoch(sec) {
+    if (!sec) return "-";
+    try {
+      const d = new Date(Number(sec) * 1000);
+      const pad = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+        pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+    } catch (_) { return String(sec); }
+  }
+
+  function ensureAiDiagDrawer() {
+    let mask = document.getElementById("obshub-ai-diag-mask");
+    if (mask) return mask;
+    ensureStyles();
+    mask = document.createElement("div");
+    mask.id = "obshub-ai-diag-mask";
+    mask.innerHTML = `
+      <div id="obshub-ai-diag-drawer" role="dialog" aria-label="AI 告警多维根因诊断">
+        <div class="oad-head">
+          <h3 style="display:inline-flex;align-items:center;gap:7px;">${AI_ICON_SVG}<span id="aidTitle">AI 告警多维根因诊断</span></h3>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="oad-btn" id="aidListBtn" style="height:28px;padding:0 10px;font-size:12px;">历史记录</button>
+            <button type="button" class="oad-btn" id="aidNewBtn" style="height:28px;padding:0 10px;font-size:12px;">发起诊断</button>
+            <button type="button" class="oad-btn" id="aidCloseBtn" style="height:28px;padding:0 10px;">✕</button>
+          </div>
+        </div>
+        <div class="oad-body" id="aidBody"></div>
+        <div class="oad-foot" id="aidFoot">
+          <button type="button" class="oad-btn" id="aidFootClose">关闭</button>
+          <div style="display:flex;gap:8px;align-items:center;" id="aidFootActions"></div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(mask);
+    mask.addEventListener("click", (e) => { if (e.target === mask) window.ObsHubAiDiagDrawer.close(); });
+    document.getElementById("aidCloseBtn").onclick = () => window.ObsHubAiDiagDrawer.close();
+    document.getElementById("aidFootClose").onclick = () => window.ObsHubAiDiagDrawer.close();
+    document.getElementById("aidListBtn").onclick = () => window.ObsHubAiDiagDrawer.openList();
+    document.getElementById("aidNewBtn").onclick = () => renderAiDiagForm({});
+    return mask;
+  }
+
+  function openEmbeddedFromDrawer(path) {
+    window.ObsHubAiDiagDrawer.close();
+    if (path && (path.startsWith("/view/") || path.startsWith("/trace-console") || path.startsWith("/ssl-console"))) {
+      showEmbedded(path);
+    }
+  }
+
+  function renderAiDiagRecord(rec) {
+    aiDiagState.currentRecord = rec;
+    const body = document.getElementById("aidBody");
+    const footActions = document.getElementById("aidFootActions");
+    if (!body) return;
+    document.getElementById("aidTitle").textContent = "AI 根因诊断 · " + (rec.target_name || rec.rule_name || "");
+
+    const statusBadge = rec.cached
+      ? '<span class="oadb-pill is-ai">5m 防抖缓存命中 (' + (rec.cache_age_sec || 0) + 's前)</span>'
+      : rec.llm_used
+        ? '<span class="oadb-pill is-ok">LLM 根因分析 · ' + escHtml((rec.llm_provider || "AI") + (rec.llm_model ? " / " + rec.llm_model : "")) + "</span>"
+        : '<span class="oadb-pill is-deg">确定性三态证据卡（无损降级）</span>';
+
+    const sevBadge = '<span class="oadb-pill ' + (rec.severity === 1 ? "is-err" : rec.severity === 2 ? "is-deg" : "is-ai") + '">P' + (rec.severity || 2) + "</span>";
+    const redactBadge = '<span class="oadb-pill is-ai" title="敏感凭据已于出站前本地强制脱敏">' + SHIELD_ICON_SVG + " 本地脱敏 " + (rec.redaction_count || 0) + " 处</span>";
+
+    const ev = rec.evidence || {};
+    const links = rec.evidence_links || {};
+    const metricsItems = (ev.metrics && ev.metrics.items) || [];
+    const topErrors = (ev.logs && ev.logs.top_errors) || [];
+    const topTraces = (ev.traces && ev.traces.top_traces) || [];
+    const causes = rec.probable_causes || [];
+    const actions = rec.recommended_actions || [];
+    const deliveries = rec.webhook_delivery || [];
+
+    const confLabel = (c) => c === "high" ? "高置信" : (c === "low" ? "低置信" : "中置信");
+    const confCls = (c) => c === "high" ? "is-err" : (c === "low" ? "is-ai" : "is-deg");
+
+    body.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;">
+        ${sevBadge} ${statusBadge} ${redactBadge}
+        <span style="font-size:11.5px;opacity:0.72;margin-left:auto;">耗时 ${rec.latency_ms || 0} ms</span>
+      </div>
+      ${rec.degrade_reason ? '<div class="oad-msg is-warn" style="display:block;margin-bottom:10px;">' + escHtml(rec.degrade_reason) + "</div>" : ""}
+
+      <div class="aid-sec">
+        <h4>核心诊断结论</h4>
+        <div style="font-size:13px;line-height:1.55;font-weight:500;">${escHtml(rec.summary || "暂无摘要")}</div>
+        <div style="margin-top:8px;font-size:11.5px;opacity:0.78;display:flex;flex-wrap:wrap;gap:12px;">
+          <span>规则：<strong>${escHtml(rec.rule_name || "-")}</strong></span>
+          <span>对象：<strong>${escHtml(rec.target_name || "-")}</strong>${rec.env ? " (" + escHtml(rec.env) + ")" : ""}</span>
+          <span>时间窗：${escHtml(fmtEpoch(rec.window_start))} ~ ${escHtml(fmtEpoch(rec.window_end))}</span>
+        </div>
+        <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:7px;">
+          ${links.log_path ? '<button type="button" class="aid-link-btn" data-embed="' + escHtml(links.log_path) + '">' + LINK_ICON_SVG + "查看异常日志时间线</button>" : ""}
+          ${links.trace_path ? '<button type="button" class="aid-link-btn" data-embed="' + escHtml(links.trace_path) + '">' + LINK_ICON_SVG + "查看调用链瀑布图</button>" : ""}
+          ${links.cockpit_path ? '<button type="button" class="aid-link-btn" data-embed="' + escHtml(links.cockpit_path) + '">' + LINK_ICON_SVG + "打开监控驾驶舱</button>" : ""}
+        </div>
+      </div>
+
+      <div class="aid-sec">
+        <h4>可能根因定位（${causes.length}）</h4>
+        ${causes.length ? causes.map((c) => `
+          <div class="aid-cause">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:12.5px;">${escHtml(c.title || "疑似根因")}</strong>
+              <span class="oadb-pill ${confCls(c.confidence)}">${confLabel(c.confidence)}</span>
+            </div>
+            <div style="font-size:12px;line-height:1.5;opacity:0.9;">${escHtml(c.detail || "")}</div>
+            ${c.evidence ? '<div style="margin-top:4px;font-size:11.5px;opacity:0.72;">依据：' + escHtml(c.evidence) + "</div>" : ""}
+          </div>
+        `).join("") : '<div style="font-size:12px;opacity:0.7;">暂无明确根因条目</div>'}
+      </div>
+
+      <div class="aid-sec">
+        <h4>建议排查与处置步骤</h4>
+        <ol style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;">
+          ${actions.map((a) => "<li>" + escHtml(a) + "</li>").join("")}
+        </ol>
+      </div>
+
+      <div class="aid-sec">
+        <h4>三态关联证据（[T - 3m, T + 1m]）</h4>
+        <div style="font-size:12px;font-weight:600;margin:4px 0 6px;">1. 黄金指标波动（${metricsItems.length} 项）</div>
+        ${metricsItems.length ? '<div class="aid-kpi-grid">' + metricsItems.map((m) => `
+          <div class="aid-kpi">
+            <div style="font-size:11px;opacity:0.75;">${escHtml(m.label)}</div>
+            <div style="font-size:15px;font-weight:700;margin-top:2px;">峰值 ${escHtml(String(m.peak))}${escHtml(m.unit || "")}</div>
+            <div style="font-size:11px;opacity:0.7;">均值 ${escHtml(String(m.avg))} · 最新 ${escHtml(String(m.latest))}</div>
+          </div>
+        `).join("") + "</div>" : '<div style="font-size:12px;opacity:0.68;margin-bottom:6px;">窗口内暂无关联 VictoriaMetrics 指标样本</div>'}
+
+        <div style="font-size:12px;font-weight:600;margin:10px 0 6px;">2. Top ERROR/WARN 去重日志（${topErrors.length} 类 / 共 ${(ev.logs && ev.logs.total_matched) || 0} 条）</div>
+        ${topErrors.length ? topErrors.slice(0, 5).map((g) => `
+          <div class="aid-log-item">
+            <div style="display:flex;justify-content:space-between;gap:6px;margin-bottom:3px;color:#a5b4fc;">
+              <span>[${escHtml(g.level)}] ×${g.count || 1} ${g.store_name ? "· " + escHtml(g.store_name) : ""}</span>
+              <span>${escHtml((g.last_ts || "").slice(11, 19))}</span>
+            </div>
+            <div>${escHtml(String(g.sample_message || "").slice(0, 260))}</div>
+          </div>
+        `).join("") : '<div style="font-size:12px;opacity:0.68;margin-bottom:6px;">窗口内未检索到 ERROR / WARN 日志</div>'}
+
+        <div style="font-size:12px;font-weight:600;margin:10px 0 6px;">3. 异常 / 慢调用链 Trace（${topTraces.length} 条）</div>
+        ${topTraces.length ? topTraces.map((t) => `
+          <div class="aid-cause" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="min-width:0;">
+              <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                ${t.has_error ? '<span class="oadb-pill is-err" style="margin-right:5px;">ERROR</span>' : ""}
+                ${escHtml(t.root_operation || t.trace_id)}
+              </div>
+              <div style="font-size:11px;opacity:0.72;margin-top:2px;">TraceID: ${escHtml(t.trace_id)} · ${t.duration_ms}ms · ${t.span_count} spans</div>
+            </div>
+            <button type="button" class="aid-link-btn" data-embed="${escHtml(t.trace_url || ("/trace-console?traceId=" + encodeURIComponent(t.trace_id)))}">${LINK_ICON_SVG}瀑布图</button>
+          </div>
+        `).join("") : '<div style="font-size:12px;opacity:0.68;">窗口内暂无关联 Jaeger 异常调用链</div>'}
+      </div>
+
+      ${deliveries.length ? `
+        <div class="aid-sec">
+          <h4>通知卡片回推状态</h4>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${deliveries.map((d) => '<span class="oadb-pill ' + (d.ok ? "is-ok" : "is-err") + '">' + escHtml(d.kind) + ": " + (d.ok ? "已推送" : escHtml(d.detail || "失败")) + "</span>").join("")}
+          </div>
+        </div>
+      ` : ""}
+    `;
+
+    body.querySelectorAll("[data-embed]").forEach((btn) => {
+      btn.onclick = () => openEmbeddedFromDrawer(btn.getAttribute("data-embed"));
+    });
+
+    footActions.innerHTML =
+      '<button type="button" class="oad-btn" id="aidOpenAlertBtn">一键配告警</button>' +
+      '<button type="button" class="oad-btn oad-btn-primary" id="aidForceBtn">重新诊断（跳过缓存）</button>';
+    document.getElementById("aidOpenAlertBtn").onclick = () => {
+      window.ObsHubAiDiagDrawer.close();
+      if (window.ObsHubAlertDrawer) {
+        window.ObsHubAlertDrawer.open({
+          target_name: rec.target_name || "",
+          env: rec.env || "",
+          intent: rec.target_type === "host" ? "host_resource_high" : "trace_error_rate",
+        });
+      }
+    };
+    document.getElementById("aidForceBtn").onclick = () => {
+      runAiDiagnose({
+        rule_id: rec.rule_id,
+        rule_name: rec.rule_name,
+        severity: rec.severity,
+        target_type: rec.target_type,
+        target_name: rec.target_name,
+        env: rec.env,
+        trigger_time: rec.trigger_time || Math.floor(Date.now() / 1000),
+        trigger_value: rec.trigger_value,
+        force_refresh: true,
+      });
+    };
+  }
+
+  function renderAiDiagForm(ctx) {
+    const c = ctx || {};
+    const body = document.getElementById("aidBody");
+    const footActions = document.getElementById("aidFootActions");
+    document.getElementById("aidTitle").textContent = "发起 AI 多维根因诊断";
+    body.innerHTML = `
+      <div class="oad-msg" id="aidFormMsg"></div>
+      <div class="aid-sec">
+        <h4>输入待诊断对象与告警上下文</h4>
+        <div class="oad-row2">
+          <div class="oad-field">
+            <label for="aidTargetType">对象类型</label>
+            <select id="aidTargetType">
+              <option value="service" ${c.target_type === "host" ? "" : "selected"}>业务服务 (Service)</option>
+              <option value="host" ${c.target_type === "host" ? "selected" : ""}>服务器主机 (Host)</option>
+            </select>
+          </div>
+          <div class="oad-field">
+            <label for="aidTargetName">服务名 / 主机名 *</label>
+            <input id="aidTargetName" type="text" value="${escHtml(c.target_name || c.service_name || c.host || "")}" placeholder="例如 order-service" />
+          </div>
+        </div>
+        <div class="oad-row2">
+          <div class="oad-field">
+            <label for="aidEnv">运行环境（可选）</label>
+            <input id="aidEnv" type="text" value="${escHtml(c.env || "")}" placeholder="如 test / prod" />
+          </div>
+          <div class="oad-field">
+            <label for="aidRuleName">告警规则 / 现象描述</label>
+            <input id="aidRuleName" type="text" value="${escHtml(c.rule_name || "")}" placeholder="例如 接口 5xx 错误率过高" />
+          </div>
+        </div>
+        <div class="oad-field" style="margin-bottom:0;">
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:500;">
+            <input id="aidForceChk" type="checkbox" style="width:15px;height:15px;margin:0;" />
+            <span>跳过 5 分钟防抖缓存，强制拉取最新 [T-3m, T+1m] 指标/日志/链路重新分析</span>
+          </label>
+        </div>
+      </div>
+    `;
+    footActions.innerHTML = '<button type="button" class="oad-btn oad-btn-primary" id="aidRunFormBtn">开始多维根因诊断</button>';
+    document.getElementById("aidRunFormBtn").onclick = () => {
+      const targetName = document.getElementById("aidTargetName").value.trim();
+      const msgEl = document.getElementById("aidFormMsg");
+      if (!targetName) {
+        msgEl.className = "oad-msg is-err";
+        msgEl.textContent = "请先填写待诊断的服务名或主机名";
+        return;
+      }
+      runAiDiagnose({
+        target_type: document.getElementById("aidTargetType").value,
+        target_name: targetName,
+        env: document.getElementById("aidEnv").value.trim(),
+        rule_name: document.getElementById("aidRuleName").value.trim() || (targetName + " 实时根因诊断"),
+        trigger_time: Math.floor(Date.now() / 1000),
+        force_refresh: document.getElementById("aidForceChk").checked,
+      });
+    };
+  }
+
+  function runAiDiagnose(payload) {
+    aiDiagState.lastRequest = payload;
+    const body = document.getElementById("aidBody");
+    const footActions = document.getElementById("aidFootActions");
+    body.innerHTML = '<div class="aid-sec"><div style="font-weight:600;margin-bottom:6px;">正在并行聚合多维观测信号…</div><div style="font-size:12px;opacity:0.78;">1) 拉取 VictoriaMetrics 黄金指标波动<br/>2) 去重检索同时段 Top ERROR 日志并执行本地敏感脱敏<br/>3) 检索 Jaeger 异常 / 慢调用链 Span<br/>4) 调用 /obshub-ai 大模型（12 秒硬超时保护，未配置时自动降级三态证据卡）</div></div>';
+    footActions.innerHTML = "";
+    obshubApi("/rd/ai/diagnose", { method: "POST", body: JSON.stringify(payload) }).then(({ ok, data }) => {
+      if (!ok || !data || data.error) {
+        body.innerHTML = '<div class="oad-msg is-err" style="display:block;">诊断失败：' + escHtml((data && data.error) || "请求异常") + "</div>";
+        return;
+      }
+      renderAiDiagRecord(data);
+      checkAiDiagBar(true);
+    });
+  }
+
+  window.ObsHubAiDiagDrawer = {
+    openById(id) {
+      const mask = ensureAiDiagDrawer();
+      mask.classList.add("is-open");
+      const body = document.getElementById("aidBody");
+      body.innerHTML = '<div class="aid-sec">正在加载 AI 诊断记录 #' + escHtml(String(id)) + "…</div>";
+      obshubApi("/rd/ai/diagnoses/" + encodeURIComponent(String(id))).then(({ ok, data }) => {
+        if (!ok || !data || data.error) {
+          body.innerHTML = '<div class="oad-msg is-err" style="display:block;">加载诊断记录失败：' + escHtml((data && data.error) || "未找到记录") + "</div>";
+          return;
+        }
+        renderAiDiagRecord(data);
+      });
+    },
+    openDiagnose(ctx) {
+      const mask = ensureAiDiagDrawer();
+      mask.classList.add("is-open");
+      const c = ctx || {};
+      if (c.id) {
+        this.openById(c.id);
+        return;
+      }
+      if (c.auto_run && (c.target_name || c.service_name || c.host)) {
+        runAiDiagnose(c);
+        return;
+      }
+      renderAiDiagForm(c);
+    },
+    openList() {
+      const mask = ensureAiDiagDrawer();
+      mask.classList.add("is-open");
+      document.getElementById("aidTitle").textContent = "AI 告警诊断历史记录";
+      const body = document.getElementById("aidBody");
+      const footActions = document.getElementById("aidFootActions");
+      body.innerHTML = '<div class="aid-sec">正在加载近期诊断记录…</div>';
+      footActions.innerHTML = '<button type="button" class="oad-btn oad-btn-primary" id="aidListNewBtn">发起实时诊断</button>';
+      document.getElementById("aidListNewBtn").onclick = () => renderAiDiagForm({});
+      obshubApi("/rd/ai/diagnoses?limit=25").then(({ ok, data }) => {
+        const items = (ok && data && data.items) || [];
+        if (!items.length) {
+          body.innerHTML = '<div class="aid-sec"><div style="font-weight:600;margin-bottom:4px;">暂无 AI 诊断记录</div><div style="font-size:12px;opacity:0.75;">当告警规则触发回调（/rd/ai/alert-webhook）或点击右上角「发起诊断」后，多维根因分析与三态证据卡会沉淀在此处。</div></div>';
+          return;
+        }
+        body.innerHTML = items.map((it) => `
+          <div class="aid-list-item" data-diag-id="${it.id}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:12.5px;">${escHtml(it.rule_name || it.target_name)}</strong>
+              <span class="oadb-pill ${it.llm_used ? "is-ok" : "is-deg"}">${it.llm_used ? "LLM" : "证据降级"}</span>
+            </div>
+            <div style="font-size:12px;opacity:0.86;line-height:1.45;margin-bottom:4px;">${escHtml(String(it.summary || "").slice(0, 140))}</div>
+            <div style="font-size:11px;opacity:0.68;display:flex;gap:10px;flex-wrap:wrap;">
+              <span>对象：${escHtml(it.target_name || "-")}</span>
+              <span>时间：${escHtml(fmtEpoch(it.created_at))}</span>
+              <span>脱敏 ${it.redaction_count || 0} 处 · ${it.latency_ms || 0}ms</span>
+            </div>
+          </div>
+        `).join("");
+        body.querySelectorAll("[data-diag-id]").forEach((el) => {
+          el.onclick = () => window.ObsHubAiDiagDrawer.openById(el.getAttribute("data-diag-id"));
+        });
+      });
+    },
+    close() {
+      const mask = document.getElementById("obshub-ai-diag-mask");
+      if (mask) mask.classList.remove("is-open");
+    },
+  };
+
+  function hideAiDiagBar() {
+    const el = document.getElementById("obshub-ai-diag-bar");
+    if (el) el.style.display = "none";
+  }
+
+  function checkAiDiagBar(force) {
+    if (activeHref) { hideAiDiagBar(); return; }
+    if (!ALERT_ROUTES_RE.test(window.location.pathname || "")) { hideAiDiagBar(); return; }
+    if (!localStorage.getItem("access_token")) return;
+    if (aiDiagState.fetchingBar && !force) return;
+    aiDiagState.fetchingBar = true;
+    Promise.all([
+      obshubApi("/rd/ai/status"),
+      obshubApi("/rd/ai/diagnoses?limit=4"),
+    ]).then(([stRes, listRes]) => {
+      aiDiagState.fetchingBar = false;
+      if (activeHref || !ALERT_ROUTES_RE.test(window.location.pathname || "")) { hideAiDiagBar(); return; }
+      const content = document.querySelector("#root > div > div.content");
+      if (!content) return;
+      ensureStyles();
+      let bar = document.getElementById("obshub-ai-diag-bar");
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "obshub-ai-diag-bar";
+        const steward = document.getElementById("obshub-steward-banner");
+        if (steward && steward.parentNode === content) {
+          steward.insertAdjacentElement("afterend", bar);
+        } else {
+          content.insertBefore(bar, content.firstChild);
+        }
+      }
+      const st = (stRes.ok && stRes.data) || {};
+      const items = (listRes.ok && listRes.data && listRes.data.items) || [];
+      const modePill = st.llm_configured
+        ? '<span class="oadb-pill is-ok">AI 模型就绪 · ' + escHtml(st.llm_model || st.llm_provider || "LLM") + "</span>"
+        : '<span class="oadb-pill is-deg">三态证据降级模式（未配置 /obshub-ai 模型）</span>';
+
+      bar.innerHTML = `
+        <div class="oadb-row">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="display:inline-flex;align-items:center;gap:5px;">${AI_ICON_SVG}<span>AI 告警根因诊断</span></strong>
+            ${modePill}
+            <span style="font-size:11.5px;opacity:0.72;">5m 防抖 · 12s 硬超时 · 出站强制脱敏</span>
+          </div>
+          <div style="display:flex;gap:7px;align-items:center;">
+            <button type="button" class="oad-btn oad-btn-primary" id="oadbTriggerBtn" style="height:27px;padding:0 11px;font-size:12px;">发起实时诊断</button>
+            <button type="button" class="oad-btn" id="oadbHistoryBtn" style="height:27px;padding:0 10px;font-size:12px;">诊断记录 (${st.persisted_total || items.length})</button>
+          </div>
+        </div>
+        ${items.length ? '<div class="oadb-chips">' + items.map((it) => `
+          <button type="button" class="oadb-chip" data-diag-id="${it.id}" title="${escHtml(it.summary || "")}">
+            <span class="oadb-pill ${it.llm_used ? "is-ok" : "is-deg"}">${it.llm_used ? "AI" : "证据"}</span>
+            <span class="oadb-chip-txt">${escHtml(it.target_name || it.rule_name)} · ${escHtml(String(it.summary || "").slice(0, 36))}</span>
+          </button>
+        `).join("") + "</div>" : ""}
+      `;
+      bar.style.display = "block";
+      document.getElementById("oadbTriggerBtn").onclick = () => window.ObsHubAiDiagDrawer.openDiagnose({});
+      document.getElementById("oadbHistoryBtn").onclick = () => window.ObsHubAiDiagDrawer.openList();
+      bar.querySelectorAll("[data-diag-id]").forEach((btn) => {
+        btn.onclick = () => window.ObsHubAiDiagDrawer.openById(btn.getAttribute("data-diag-id"));
+      });
+    }).catch(() => { aiDiagState.fetchingBar = false; });
+  }
+
+  // Trigger smart steward & AI diagnosis bar on alert routes & SPA transitions
   const origHide = hideEmbedded;
   hideEmbedded = function () {
     origHide.apply(this, arguments);
-    setTimeout(() => checkAlertSteward(false), 180);
+    setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 180);
   };
   const origShow = showEmbedded;
   showEmbedded = function () {
     hideStewardBanner();
+    hideAiDiagBar();
     origShow.apply(this, arguments);
   };
-  window.addEventListener("popstate", () => setTimeout(() => checkAlertSteward(false), 220));
-  setTimeout(() => checkAlertSteward(false), 800);
+  window.addEventListener("popstate", () => setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 220));
+  setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 800);
 })();

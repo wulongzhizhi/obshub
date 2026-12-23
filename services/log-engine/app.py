@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gzip
+import hmac
+import ipaddress
 import json
 import mimetypes
 import os
@@ -32,6 +34,7 @@ if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 import agent_setup  # noqa: E402
+import ai_alert_diagnoser  # noqa: E402
 import alert_wizard  # noqa: E402
 import catalog  # noqa: E402
 import collector_hub  # noqa: E402
@@ -147,10 +150,12 @@ def init_db() -> None:
                     conn.execute_native(env_ddl)
                     conn.execute_native(onboarding.MYSQL_SCHEMA)
                     conn.execute_native(alert_wizard.MYSQL_SCHEMA)
+                    conn.execute_native(ai_alert_diagnoser.MYSQL_SCHEMA)
                 else:
                     conn.execute(env_ddl)
                     conn.execute(onboarding.MYSQL_SCHEMA)
                     conn.execute(alert_wizard.MYSQL_SCHEMA)
+                    conn.execute(ai_alert_diagnoser.MYSQL_SCHEMA)
                 try:
                     conn.execute("SELECT busi_group_id FROM rdlog_stores LIMIT 1").fetchone()
                 except Exception:
@@ -167,7 +172,7 @@ def init_db() -> None:
         conn = open_db()
         try:
             conn.executescript(MINIMAL_CORE_SCHEMA)
-            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard):
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser):
                 if hasattr(mod, "SCHEMA"):
                     conn.executescript(mod.SCHEMA)
             if hasattr(dataflow, "ensure_schema"):
@@ -206,6 +211,50 @@ def _read_json_body(handler: BaseHTTPRequestHandler, allow_list: bool = False):
     if not isinstance(data, dict):
         raise logdata.Problem("JSON 顶层必须是对象", 400)
     return data
+
+
+def _is_internal_ip(addr: str) -> bool:
+    raw = (addr or "").strip()
+    if not raw:
+        return False
+    try:
+        ip = ipaddress.ip_address(raw)
+        return bool(ip.is_loopback or ip.is_private)
+    except ValueError:
+        return False
+
+
+def _authorize_ai_webhook(handler: BaseHTTPRequestHandler, qs: dict) -> tuple[bool, dict | None]:
+    """Allow Nightingale JWT/HMAC, matching OBSHUB_AI_WEBHOOK_TOKEN, or trusted internal Docker/loopback callers."""
+    # 1. Standard user JWT or gateway HMAC takes precedence if headers present
+    if handler.headers.get("Authorization") or handler.headers.get("X-ObsHub-Sig") or handler.headers.get("X-N9E-Sig"):
+        try:
+            actor_obj = authenticate_request(handler.headers)
+            actor = actor_obj.to_legacy_actor()
+            actor.setdefault("nickname", actor["username"])
+            return True, actor
+        except AuthError:
+            pass
+
+    # 2. Explicit webhook shared token when configured
+    expected = os.environ.get("OBSHUB_AI_WEBHOOK_TOKEN", "").strip()
+    provided = (
+        handler.headers.get("X-ObsHub-Webhook-Token")
+        or handler.headers.get("X-Webhook-Token")
+        or qs.get("token")
+        or ""
+    ).strip()
+    if expected:
+        if provided and hmac.compare_digest(provided, expected):
+            return True, {"id": 1, "username": "n9e-webhook", "role": "admin", "scope": "all", "nickname": "N9E Webhook"}
+        return False, None
+
+    # 3. Default internal cluster call (Nightingale -> obshub-log-engine on Docker bridge / loopback)
+    peer_ip = (handler.client_address[0] if handler.client_address else "")
+    fwd_ip = (handler.headers.get("X-Real-IP") or "").strip()
+    if _is_internal_ip(peer_ip) and (not fwd_ip or _is_internal_ip(fwd_ip)):
+        return True, {"id": 1, "username": "n9e-webhook", "role": "admin", "scope": "all", "nickname": "N9E Webhook"}
+    return False, None
 
 
 def _extract_error(exc: Exception) -> tuple[int, str]:
@@ -375,7 +424,13 @@ class SlimHandler(BaseHTTPRequestHandler):
         # 2) Control-plane routes: require Nightingale JWT or Gateway HMAC headers
         actor_obj = None
         actor = None
-        if path not in AGENT_OPEN:
+        if method == "POST" and path == "/rd/ai/alert-webhook":
+            ok_wh, wh_actor = _authorize_ai_webhook(self, qs)
+            if not ok_wh:
+                self._send_json(401, {"error": "AI 告警诊断回调鉴权失败"})
+                return
+            actor = wh_actor
+        elif path not in AGENT_OPEN:
             try:
                 actor_obj = authenticate_request(self.headers)
             except AuthError as exc:
@@ -424,7 +479,7 @@ class SlimHandler(BaseHTTPRequestHandler):
         # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)
         if path.startswith("/rd/"):
             try:
-                body = _read_json_body(self) if method != "GET" else {}
+                body = _read_json_body(self, allow_list=(path == "/rd/ai/alert-webhook")) if method != "GET" else {}
                 with _db_guard():
                     conn = open_db()
                     try:
@@ -442,6 +497,19 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if status == 200 and isinstance(payload, dict) and "script" in payload:
                                     self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
                                     return
+                        if dispatched is None and path.startswith("/rd/ai/"):
+                            auth_hdr = self.headers.get("Authorization", "")
+                            host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
+                            dispatched = ai_alert_diagnoser.dispatch(
+                                conn,
+                                method,
+                                path,
+                                qs,
+                                body,
+                                actor,
+                                auth_header=auth_hdr,
+                                request_host=host_hdr,
+                            )
                         if dispatched is None and path.startswith("/rd/wizard/"):
                             auth_hdr = self.headers.get("Authorization", "")
                             host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")

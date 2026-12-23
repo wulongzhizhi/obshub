@@ -25,9 +25,9 @@
 
 ## Phase 2. AI 告警伴随多维根因诊断（第二期交付：`ai-contextual-alert-diagnosis`）
 
-- [ ] 2.1 在 `services/log-engine` 新增 `rd_ai_diagnoses` 表与 `engine/ai_alert_diagnoser.py`，实现告警触发时间窗 `[T - 3m, T + 1m]` 内的指标、Top ERROR 日志堆栈与异常 Trace Span 并行拉取器。
-- [ ] 2.2 实现出站前敏感凭据本地强制脱敏（Token、密码、AK/SK、手机号）与「同规则+同对象 5 分钟防抖缓存 + 12 秒硬超时」，编写含敏感字段脱敏与 LLM 超时降级的专项测试。
-- [ ] 2.3 对接 `/obshub-ai` 已配置的 LLM 接口输出结构化根因定位 JSON（附日志时间线与调用链深链），支持回推飞书/钉钉 Webhook 通知卡片并在前端抽屉展示；验证未配 LLM 时自动无损降级为确定性三态证据卡。
+- [x] 2.1 在 `services/log-engine` 新增 `rd_ai_diagnoses` 表与 `engine/ai_alert_diagnoser.py`，实现告警触发时间窗 `[T - 3m, T + 1m]` 内的指标、Top ERROR 日志堆栈与异常 Trace Span 并行拉取器。
+- [x] 2.2 实现出站前敏感凭据本地强制脱敏（Token、密码、AK/SK、手机号）与「同规则+同对象 5 分钟防抖缓存 + 12 秒硬超时」，编写含敏感字段脱敏与 LLM 超时降级的专项测试。
+- [x] 2.3 对接 `/obshub-ai` 已配置的 LLM 接口输出结构化根因定位 JSON（附日志时间线与调用链深链），支持回推飞书/钉钉 Webhook 通知卡片并在前端抽屉展示；验证未配 LLM 时自动无损降级为确定性三态证据卡。
 
 ## Phase 3. 留证优先与三级受控告警自愈（第三期交付：`graduated-alert-self-healing`）
 

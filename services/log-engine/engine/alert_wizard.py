@@ -326,6 +326,13 @@ def compile_alert_intent(params: dict) -> dict:
     if keyword:
         note_parts.append(f"关键词={keyword}")
 
+    ai_diagnose_enabled = bool(params.get("ai_diagnose_enabled", True))
+    callbacks = list(params.get("callbacks") or []) if isinstance(params.get("callbacks"), list) else []
+    if ai_diagnose_enabled:
+        cb_url = os.environ.get("OBSHUB_AI_CALLBACK_URL", "http://obshub-log-engine:19680/rd/ai/alert-webhook").strip()
+        if cb_url and cb_url not in callbacks:
+            callbacks.append(cb_url)
+
     summary = f"{custom_name}，当前值 {{{{ $value }}}}"
     n9e_rule = {
         "group_id": busi_group_id,
@@ -353,12 +360,13 @@ def compile_alert_intent(params: dict) -> dict:
         "enable_days_of_week": ["0", "1", "2", "3", "4", "5", "6"],
         "notify_channels": [str(c) for c in notify_channels if str(c).strip()],
         "notify_groups": notify_groups_str,
-        "callbacks": [],
+        "callbacks": callbacks,
         "annotations": {
             "summary": summary,
             "obshub_intent": intent,
             "obshub_target": target_name,
             "obshub_binding_key": binding_key,
+            "obshub_ai_diagnose": "1" if ai_diagnose_enabled else "0",
         },
     }
 
@@ -376,6 +384,7 @@ def compile_alert_intent(params: dict) -> dict:
         "busi_group_id": busi_group_id,
         "notify_channels": n9e_rule["notify_channels"],
         "notify_groups": notify_groups_str,
+        "ai_diagnose_enabled": ai_diagnose_enabled,
         "enabled": bool(params.get("enabled", True)),
     }
 

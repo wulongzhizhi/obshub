@@ -481,7 +481,7 @@ class SlimHandler(BaseHTTPRequestHandler):
                         if dispatched is None:
                             self._send_json(404, {"error": f"接口不存在: {method} {path}"})
                             return
-                        if method != "GET":
+                        if method != "GET" or path.endswith("/verify"):
                             conn.commit()
                     finally:
                         conn.close()

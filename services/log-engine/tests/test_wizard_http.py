@@ -189,6 +189,13 @@ class TestWizardHttpEndToEnd(unittest.TestCase):
         self.assertTrue(v1["log"]["ready"])
         self.assertEqual(v1["log"]["count_5m"], 1)
 
+        # Ensure GET /verify persisted status='ready' & first_log_seen_at across DB connections
+        st, listed = self._req("GET", "/rd/wizard/onboarding")
+        self.assertEqual(st, 200)
+        rec_persisted = next(r for r in listed["items"] if r["id"] == rec_id)
+        self.assertEqual(rec_persisted["status"], "ready")
+        self.assertGreater(rec_persisted["first_log_seen_at"], 0)
+
         # 8. Alert preview, baseline honest degradation, uncovered assets & readonly 403
         st, prev = self._req(
             "POST",

@@ -843,6 +843,10 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
             "UPDATE rd_onboarding_records SET status=?, first_log_seen_at=?, first_trace_seen_at=? WHERE id=?",
             (status, first_log_ts, first_trace_ts, rid),
         )
+        try:
+            db.commit()
+        except Exception:
+            pass
 
     troubleshooting: list[str] = []
     if not log_ready:

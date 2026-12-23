@@ -108,7 +108,7 @@ class TestWizardHttpEndToEnd(unittest.TestCase):
         st, meta = self._req("GET", "/rd/wizard/onboarding/meta")
         self.assertEqual(st, 200)
         self.assertEqual(len(meta["presets"]), 5)
-        self.assertEqual(len(meta["trace_languages"]), 5)
+        self.assertEqual(len(meta["trace_languages"]), 6)
 
         # 3. Structured 400 on path traversal
         st, err = self._req(

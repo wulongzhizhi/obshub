@@ -169,6 +169,7 @@ TRACE_LANGUAGES: dict[str, dict] = {
     "python": {"id": "python", "name": "Python (FastAPI / Flask / Django)"},
     "go": {"id": "go", "name": "Go (OTel SDK)"},
     "nodejs": {"id": "nodejs", "name": "Node.js (Express / NestJS)"},
+    "nginx": {"id": "nginx", "name": "Nginx (ngx_otel_module 动态模块)"},
     "docker-compose": {"id": "docker-compose", "name": "Docker Compose 环境变量模板"},
 }
 
@@ -346,6 +347,22 @@ def render_otel_snippet(service_name: str, env: str, lang: str, request_host: st
             f"node server.js"
         )
         note = "通过 NODE_OPTIONS 零侵入挂载 Node.js 自动埋点。"
+    elif lang_key == "nginx":
+        grpc_host = urllib.parse.urlsplit(grpc_ep).netloc or grpc_ep.replace("http://", "").replace("https://", "")
+        cmd = (
+            f"# 需 Nginx 已安装官方动态模块 ngx_otel_module.so\n"
+            f"load_module modules/ngx_otel_module.so;\n\n"
+            f"http {{\n"
+            f"    otel_exporter {{\n"
+            f"        endpoint {grpc_host};\n"
+            f"    }}\n"
+            f"    otel_service_name {service_name};\n"
+            f"    otel_resource_attr deployment.environment {env};\n"
+            f"    otel_trace on;\n"
+            f"    otel_trace_context propagate;\n"
+            f"}}"
+        )
+        note = "仅适用于已编译/安装 ngx_otel_module 的 Nginx；常规 Nginx 只需日志采集，建议取消勾选上方 OTel 开关。"
     else:
         cmd = (
             f"environment:\n"
@@ -610,31 +627,47 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
     now_ts = _now()
     task_ids = [t["id"] for t in vector_tasks]
     existing = db.execute(
-        "SELECT id FROM rd_onboarding_records WHERE service_name=? AND env=?",
+        "SELECT id, hosts_json, log_paths_json, first_log_seen_at, first_trace_seen_at FROM rd_onboarding_records WHERE service_name=? AND env=?",
         (service_name, env),
     ).fetchone()
     if existing is not None:
         rec_id = int(existing["id"])
+        new_hosts_json = json.dumps(hosts, ensure_ascii=False)
+        new_paths_json = json.dumps(log_paths, ensure_ascii=False)
+        log_target_changed = (
+            new_hosts_json != str(existing["hosts_json"] or "[]")
+            or new_paths_json != str(existing["log_paths_json"] or "[]")
+        )
+        keep_log_seen = 0 if log_target_changed else int(existing["first_log_seen_at"] or 0)
+        keep_trace_seen = int(existing["first_trace_seen_at"] or 0) if trace_enabled else 0
+        next_status = (
+            "ready"
+            if (keep_log_seen > 0 and (not trace_enabled or keep_trace_seen > 0))
+            else ("partial" if (keep_log_seen > 0 or (trace_enabled and keep_trace_seen > 0)) else "waiting")
+        )
         db.execute(
             """UPDATE rd_onboarding_records
                SET busi_group_id=?, store_id=?, store_name=?, node_mode=?, hosts_json=?,
                    log_paths_json=?, log_preset=?, trace_enabled=?, trace_lang=?,
                    default_alerts_enabled=?, vector_task_ids_json=?, created_by=?,
-                   status='waiting', updated_at=?
+                   status=?, first_log_seen_at=?, first_trace_seen_at=?, updated_at=?
                WHERE id=?""",
             (
                 busi_group_id,
                 sid,
                 store_name,
                 node_mode,
-                json.dumps(hosts, ensure_ascii=False),
-                json.dumps(log_paths, ensure_ascii=False),
+                new_hosts_json,
+                new_paths_json,
                 log_preset,
                 1 if trace_enabled else 0,
                 trace_lang if trace_enabled else "",
                 1 if default_alerts_enabled else 0,
                 json.dumps(task_ids),
                 str(actor.get("username") or ""),
+                next_status,
+                keep_log_seen,
+                keep_trace_seen,
                 now_ts,
                 rec_id,
             ),
@@ -775,23 +808,28 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
     now_ts = _now()
     elapsed_sec = max(0, now_ts - int(rec.get("updated_at") or now_ts))
 
-    log_ready, log_count, latest_log_ts = _probe_recent_logs(
+    log_active_5m, log_count, latest_log_ts = _probe_recent_logs(
         db, actor, int(rec["store_id"]), rec["service_name"], rec["env"], minutes=5
     )
     first_log_ts = int(rec.get("first_log_seen_at") or 0)
-    if log_ready and first_log_ts == 0:
+    if log_active_5m and first_log_ts == 0:
         first_log_ts = now_ts
+    # Sticky-ready: once a service has verified real log arrival, do not regress to 'waiting' during quiet windows
+    log_ready = log_active_5m or (first_log_ts > 0)
+    log_idle = (not log_active_5m) and (first_log_ts > 0)
 
     trace_enabled = bool(rec["trace_enabled"])
-    trace_ready = False
+    trace_active_5m = False
     trace_detail: dict = {"source": "disabled"}
     first_trace_ts = int(rec.get("first_trace_seen_at") or 0)
     if trace_enabled:
-        trace_ready, trace_detail = _probe_recent_traces(
+        trace_active_5m, trace_detail = _probe_recent_traces(
             rec["service_name"], vm_query_fn=vm_query_fn, jaeger_probe_fn=jaeger_probe_fn
         )
-        if trace_ready and first_trace_ts == 0:
+        if trace_active_5m and first_trace_ts == 0:
             first_trace_ts = now_ts
+    trace_ready = trace_enabled and (trace_active_5m or (first_trace_ts > 0))
+    trace_idle = trace_enabled and (not trace_active_5m) and (first_trace_ts > 0)
 
     if log_ready and (not trace_enabled or trace_ready):
         status = "ready"
@@ -862,6 +900,8 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
         },
         "log": {
             "ready": log_ready,
+            "active_5m": log_active_5m,
+            "idle": log_idle,
             "count_5m": log_count,
             "latest_ts": latest_log_ts,
             "first_seen_at": first_log_ts,
@@ -870,6 +910,8 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
         "trace": {
             "enabled": trace_enabled,
             "ready": trace_ready,
+            "active_5m": trace_active_5m,
+            "idle": trace_idle,
             "detail": trace_detail,
             "first_seen_at": first_trace_ts,
             "link": f"/trace-console?service={urllib.parse.quote(rec['service_name'])}" if trace_enabled else "",

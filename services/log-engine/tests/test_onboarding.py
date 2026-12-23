@@ -169,9 +169,12 @@ class TestGuidedOnboarding(unittest.TestCase):
         # Trailing slash auto-normalized to *.log
         self.assertEqual(res["record"]["log_paths"], ["/data/app/billing/logs/*.log"])
 
-        for lang in ("java", "python", "go", "nodejs", "docker-compose"):
+        for lang in ("java", "python", "go", "nodejs", "nginx", "docker-compose"):
             snip = onboarding.render_otel_snippet("billing-api", "prod", lang, request_host="127.0.0.1:18090")
             self.assertIn("billing-api", snip["command"])
+        nginx_snip = onboarding.render_otel_snippet("edge-gw", "prod", "nginx", request_host="127.0.0.1:18090")
+        self.assertIn("ngx_otel_module.so", nginx_snip["command"])
+        self.assertIn("otel_service_name edge-gw;", nginx_snip["command"])
 
     def test_verify_onboarding_never_fakes_success_and_detects_real_data(self):
         res = onboarding.create_onboarding(
@@ -238,6 +241,24 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertEqual(v2["troubleshooting"], [])
         self.assertIn(f"store_id={store_id}", v2["log"]["link"])
         self.assertIn("service=order-service", v2["trace"]["link"])
+        self.assertFalse(v2["log"]["idle"])
+
+        # 4. Quiet window later (no logs/traces in last 5m): must stay sticky 'ready' with idle=True instead of regressing to waiting
+        self.db.execute("DELETE FROM rdlog_events WHERE store_id=?", (store_id,))
+        v3 = onboarding.verify_onboarding(
+            self.db,
+            ADMIN_ACTOR,
+            rec_id,
+            vm_query_fn=lambda q: [],
+            jaeger_probe_fn=lambda svc, mins: (False, 0),
+        )
+        self.assertEqual(v3["status"], "ready")
+        self.assertTrue(v3["log"]["ready"])
+        self.assertTrue(v3["log"]["idle"])
+        self.assertFalse(v3["log"]["active_5m"])
+        self.assertTrue(v3["trace"]["ready"])
+        self.assertTrue(v3["trace"]["idle"])
+        self.assertEqual(v3["troubleshooting"], [])
 
     def test_readonly_actor_blocked_and_mysql_ddl_compatible(self):
         with self.assertRaises(logdata.Problem) as ctx:

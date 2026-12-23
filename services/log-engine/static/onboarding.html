@@ -310,10 +310,11 @@
         <div class="toggle-row">
           <div>
             <div style="font-weight:600;">开启分布式链路追踪（OTel）</div>
-            <div style="font-size:11.5px;color:var(--muted);">接入后自动写入 Jaeger 并通过 spanmetrics 实时生成 QPS / 错误率 / P95 黄金指标。</div>
+            <div style="font-size:11.5px;color:var(--muted);" id="traceToggleDesc">接入后自动写入 Jaeger 并通过 spanmetrics 实时生成 QPS / 错误率 / P95 黄金指标。</div>
           </div>
-          <input type="checkbox" id="chkTrace" checked onchange="toggleTraceLang()" />
+          <input type="checkbox" id="chkTrace" checked onchange="toggleTraceLang(true)" />
         </div>
+        <div id="traceAutoHint" style="display:none;font-size:11.5px;color:var(--muted);background:var(--sub-bg);border:1px dashed var(--border);border-radius:8px;padding:7px 10px;margin:-4px 0 12px;"></div>
         <div class="field" id="traceLangField">
           <label>选择应用技术栈（自动生成零代码挂载命令）</label>
           <div class="chip-row" id="traceLangChips"></div>
@@ -436,6 +437,7 @@
     preset: "springboot",
     traceLang: "java",
     pathTouched: false,
+    traceTouched: false,
     activeRecordId: null,
     activeResult: null,
     verifyTimer: null,
@@ -517,9 +519,26 @@
     document.getElementById("fieldHosts").style.display = mode === "online" ? "block" : "none";
   };
 
-  window.toggleTraceLang = function () {
+  function updateTraceAutoHint() {
+    const hintEl = document.getElementById("traceAutoHint");
+    if (!hintEl) return;
+    const on = document.getElementById("chkTrace").checked;
+    if (!on && state.preset === "nginx-access") {
+      hintEl.textContent = "💡 已为 Nginx 日志自动关闭默认 OTel 链路（原生 Nginx 无需应用探针，仅采集日志与告警即可）；如已编译 ngx_otel_module，可手动勾选上方开关。";
+      hintEl.style.display = "block";
+    } else if (!on && state.preset === "plain-multiline") {
+      hintEl.textContent = "💡 通用纯文本日志默认关闭 OTel 链路；如该服务为应用进程并需调用链追踪，可手动勾选上方开关。";
+      hintEl.style.display = "block";
+    } else {
+      hintEl.style.display = "none";
+    }
+  }
+
+  window.toggleTraceLang = function (fromUser) {
+    if (fromUser) state.traceTouched = true;
     const on = document.getElementById("chkTrace").checked;
     document.getElementById("traceLangField").style.display = on ? "block" : "none";
+    updateTraceAutoHint();
   };
 
   function renderMeta(meta) {
@@ -579,21 +598,19 @@
         state.pathTouched = false;
         presetEl.querySelectorAll(".preset-card").forEach((x) => x.classList.remove("selected"));
         card.classList.add("selected");
-        // Smart preset -> OTel trace linkage (Nginx/Plain default off; SpringBoot/Python/Go match language)
+        // Smart preset -> OTel trace linkage (Nginx/Plain default off; SpringBoot/Python/Go/Nginx match stack)
         const traceChk = document.getElementById("chkTrace");
-        if (p.id === "nginx-access" || p.id === "plain-multiline") {
-          traceChk.checked = false;
-        } else {
-          traceChk.checked = true;
-          const langMap = { "springboot": "java", "python-traceback": "python", "go-zap-json": "go" };
-          if (langMap[p.id]) {
-            state.traceLang = langMap[p.id];
-            document.querySelectorAll("#traceLangChips .chip").forEach((x) => {
-              x.classList.toggle("selected", x.dataset.lang === state.traceLang);
-            });
-          }
+        const langMap = { "springboot": "java", "python-traceback": "python", "go-zap-json": "go", "nginx-access": "nginx" };
+        if (!state.traceTouched) {
+          traceChk.checked = !(p.id === "nginx-access" || p.id === "plain-multiline");
         }
-        toggleTraceLang();
+        if (langMap[p.id]) {
+          state.traceLang = langMap[p.id];
+          document.querySelectorAll("#traceLangChips .chip").forEach((x) => {
+            x.classList.toggle("selected", x.dataset.lang === state.traceLang);
+          });
+        }
+        toggleTraceLang(false);
         updateStorePreview();
       };
       presetEl.appendChild(card);
@@ -669,6 +686,7 @@
       if (p) card.classList.toggle("selected", p.id === state.preset);
     });
     state.pathTouched = true;
+    state.traceTouched = true;
     document.getElementById("inpPaths").value = (rec.log_paths || []).join("\n");
     const chkTrace = document.getElementById("chkTrace");
     chkTrace.checked = Boolean(rec.trace_enabled);
@@ -678,7 +696,7 @@
         c.classList.toggle("selected", c.dataset.lang === state.traceLang);
       });
     }
-    toggleTraceLang();
+    toggleTraceLang(false);
     document.getElementById("chkAlerts").checked = Boolean(rec.default_alerts_enabled);
     updateStorePreview();
     goStep(3);
@@ -815,14 +833,28 @@
         dispDetail.textContent = disp.summary || "日志库与采集策略已创建";
       }
 
+      function fmtEpoch(sec) {
+        if (!sec) return "";
+        try {
+          const d = new Date(sec * 1000);
+          return d.toLocaleString("zh-CN", { hour12: false });
+        } catch (_) { return ""; }
+      }
+
       const logInfo = data.log || {};
       const logBadge = document.getElementById("probeLogBadge");
       const logDetail = document.getElementById("probeLogDetail");
       const btnLog = document.getElementById("btnJumpLog");
       if (logInfo.ready) {
         logBadge.className = "badge badge-ok";
-        logBadge.textContent = "✅ 已收到首条数据";
-        logDetail.textContent = "最近 5 分钟已入库 " + (logInfo.count_5m || 1) + " 条日志";
+        if (logInfo.idle) {
+          logBadge.textContent = "✅ 已接入（近期静默）";
+          const seenAt = fmtEpoch(logInfo.first_seen_at);
+          logDetail.textContent = (seenAt ? "首条日志已于 " + seenAt + " 验证入库，" : "历史已验证入库，") + "近 5 分钟暂无新日志写入";
+        } else {
+          logBadge.textContent = "✅ 已收到首条数据";
+          logDetail.textContent = "最近 5 分钟已入库 " + (logInfo.count_5m || 1) + " 条日志";
+        }
         btnLog.style.display = "inline-flex";
         btnLog.onclick = () => {
           if (window.parent && window.parent !== window) {
@@ -847,8 +879,14 @@
         const btnTr = document.getElementById("btnJumpTrace");
         if (trInfo.ready) {
           trBadge.className = "badge badge-ok";
-          trBadge.textContent = "✅ 已收到首条链路";
-          trDetail.textContent = "已检测到链路数据（来源：" + (trInfo.detail && trInfo.detail.source || "OTel") + "）";
+          if (trInfo.idle) {
+            trBadge.textContent = "✅ 已接入（近期静默）";
+            const seenAt = fmtEpoch(trInfo.first_seen_at);
+            trDetail.textContent = (seenAt ? "首条链路已于 " + seenAt + " 验证入库，" : "历史已验证入库，") + "近 5 分钟暂无新调用链";
+          } else {
+            trBadge.textContent = "✅ 已收到首条链路";
+            trDetail.textContent = "已检测到链路数据（来源：" + (trInfo.detail && trInfo.detail.source || "OTel") + "）";
+          }
           btnTr.style.display = "inline-flex";
           btnTr.onclick = () => {
             if (window.parent && window.parent !== window) {
@@ -876,7 +914,8 @@
 
       if (manual) {
         if (data.status === "ready") {
-          showToast("✅ 探活成功：日志" + (trInfo.enabled ? "与调用链" : "") + "已就绪！");
+          const idleMsg = logInfo.idle ? "（已接入成功，近 5 分钟暂无新流量）" : "：日志" + (trInfo.enabled ? "与调用链" : "") + "已就绪！";
+          showToast("✅ 探活正常" + idleMsg);
         } else if (logInfo.ready) {
           showToast("已刷新（" + nowStr + "）：✅ 已收到首条日志，链路等待中");
         } else {
@@ -886,7 +925,7 @@
 
       if (data.status === "ready") {
         clearInterval(state.verifyTimer);
-        loadMeta();
+        refreshRecordsOnly();
       }
     } finally {
       if (btn) {
@@ -944,12 +983,20 @@
       }
       showToast("业务接入配置已下发，开始实时探活");
       renderResultPanel(data);
-      loadMeta();
+      refreshRecordsOnly();
     } finally {
       btn.disabled = !state.canWrite;
       btn.textContent = "🚀 立即生成并下发";
     }
   };
+
+  async function refreshRecordsOnly() {
+    const { ok, data } = await api("/rd/wizard/onboarding");
+    if (ok && data && Array.isArray(data.items)) {
+      if (state.meta) state.meta.records = data.items;
+      renderRecords(data.items);
+    }
+  }
 
   async function loadMeta() {
     const { ok, data } = await api("/rd/wizard/onboarding/meta");

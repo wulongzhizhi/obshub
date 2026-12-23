@@ -20,6 +20,7 @@ import urllib.request
 
 import collector_hub
 import logdata
+import self_healing
 
 try:
     import cockpit_bff
@@ -626,6 +627,7 @@ def list_n9e_metadata(auth_header: str, actor: dict, n9e_req_fn=_n9e_request) ->
         "busi_groups": busi_groups,
         "notify_groups": notify_groups,
         "notify_channels": notify_channels or ["dingtalk", "feishu", "wecom", "email"],
+        "heal_playbooks": list(self_healing.WHITELIST_PLAYBOOKS.values()),
         "can_write": can_write_alerts(actor),
     }
 
@@ -765,6 +767,30 @@ def save_wizard_alert(
         )
         bid = int(cur.lastrowid)
 
+    heal_result = None
+    heal_level = str(body.get("heal_level") or "").strip().upper()
+    heal_playbook = str(body.get("heal_playbook_id") or "").strip()
+    if heal_level in ("L1", "L2", "L3") and (heal_level == "L1" or heal_playbook):
+        heal_params = body.get("heal_params") if isinstance(body.get("heal_params"), dict) else {}
+        heal_result = self_healing.save_policy(
+            db,
+            actor,
+            {
+                "rule_id": n9e_rule_id,
+                "binding_key": binding_key,
+                "target_type": compiled["target_type"],
+                "target_name": compiled["target_name"],
+                "service_name": compiled["target_name"] if compiled["target_type"] == "service" else "",
+                "env": compiled["env"],
+                "level": heal_level,
+                "playbook_id": heal_playbook,
+                "params": heal_params,
+                "cooldown_sec": body.get("heal_cooldown_sec", self_healing.DEFAULT_COOLDOWN_SEC),
+                "blast_radius_pct": body.get("heal_blast_radius_pct", self_healing.DEFAULT_BLAST_RADIUS_PCT),
+                "require_forensics": body.get("heal_require_forensics", True),
+            },
+        )
+
     return {
         "id": bid,
         "action": action,
@@ -774,6 +800,7 @@ def save_wizard_alert(
         "intent": compiled["intent"],
         "prom_ql": compiled["prom_ql"],
         "params": compiled["params"],
+        "heal_policy": heal_result["policy"] if heal_result else None,
     }
 
 

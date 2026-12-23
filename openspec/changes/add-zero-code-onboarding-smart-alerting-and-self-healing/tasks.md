@@ -31,10 +31,10 @@
 
 ## Phase 3. 留证优先与三级受控告警自愈（第三期交付：`graduated-alert-self-healing`）
 
-- [ ] 3.1 在 `services/log-engine` 新增 `rd_heal_playbooks` 与 `rd_heal_executions` 表及 `engine/self_healing.py` 状态机，固化 L1（仅诊断）、L2（低风险自动）、L3（人工一键审批）三级流转契约。
-- [ ] 3.2 实现**前置现场留证器（Forensics Capture）**与**双锁安全守卫**（单目标默认 15 分钟冷却锁 + 同服务 ≥30% 实例异常防雪崩熔断锁），编写冷却期重复触发、集群雪崩熔断、留证失败中止重启等安全边界单元测试。
-- [ ] 3.3 封装首批 4 个参数强校验白名单幂等剧本（`disk_safe_cleanup`、`container_forensic_restart`、`collector_self_recover`、`gateway_ip_rate_limit`），严格禁止拼接任意未审计 Shell。
-- [ ] 3.4 开发 `/view/self-healing` 自愈战报与现场留证查阅页，并在「⚡ 一键配告警」抽屉中集成自愈等级与白名单剧本勾选开关、L3 审批按钮及完整操作审计。
+- [x] 3.1 在 `services/log-engine` 新增 `rd_heal_playbooks` 与 `rd_heal_executions` 表及 `engine/self_healing.py` 状态机，固化 L1（仅诊断）、L2（低风险自动）、L3（人工一键审批）三级流转契约。
+- [x] 3.2 实现**前置现场留证器（Forensics Capture）**与**双锁安全守卫**（单目标默认 15 分钟冷却锁 + 同服务 ≥30% 实例异常防雪崩熔断锁），编写冷却期重复触发、集群雪崩熔断、留证失败中止重启等安全边界单元测试。
+- [x] 3.3 封装首批 4 个参数强校验白名单幂等剧本（`disk_safe_cleanup`、`container_forensic_restart`、`collector_self_recover`、`gateway_ip_rate_limit`），严格禁止拼接任意未审计 Shell。
+- [x] 3.4 开发 `/view/self-healing` 自愈战报与现场留证查阅页，并在「⚡ 一键配告警」抽屉中集成自愈等级与白名单剧本勾选开关、L3 审批按钮及完整操作审计。
 
 ## Phase 4. 多架构镜像构建、双环境灰度验证与回滚演练
 

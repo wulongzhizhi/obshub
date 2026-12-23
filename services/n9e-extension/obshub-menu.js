@@ -75,6 +75,14 @@
       items: [
         { title: "调用链瀑布图", href: "/trace-console" }
       ]
+    },
+    {
+      id: "obshub-self-healing",
+      title: "自愈中心",
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>',
+      items: [
+        { title: "自愈战报与留证", href: "/view/self-healing" }
+      ]
     }
   ];
 
@@ -91,6 +99,7 @@
     "obshub-log-collect": false,
     "obshub-ssl": false,
     "obshub-trace": false,
+    "obshub-self-healing": false,
   };
   function loadOpenState() {
     try {
@@ -124,7 +133,7 @@
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding"].forEach((id) => {
+    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-self-healing"].forEach((id) => {
       const iframe = document.getElementById(id);
       if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
         iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
@@ -268,9 +277,10 @@
         '<iframe id="obshub-iframe-ssl" title="ObsHub SSL"></iframe>' +
         '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>' +
         '<iframe id="obshub-iframe-trace" title="ObsHub Trace"></iframe>' +
-        '<iframe id="obshub-iframe-onboarding" title="ObsHub Onboarding"></iframe>';
+        '<iframe id="obshub-iframe-onboarding" title="ObsHub Onboarding"></iframe>' +
+        '<iframe id="obshub-iframe-self-healing" title="ObsHub Self Healing"></iframe>';
       content.appendChild(pane);
-      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding"].forEach((id) => {
+      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-self-healing"].forEach((id) => {
         const f = document.getElementById(id);
         f.addEventListener("load", () => {
           f.dataset.loaded = "1";
@@ -305,7 +315,8 @@
     if (
       h.startsWith("/view/") &&
       !h.startsWith("/view/cockpit") &&
-      !h.startsWith("/view/onboarding")
+      !h.startsWith("/view/onboarding") &&
+      !h.startsWith("/view/self-healing")
     ) {
       initHref = h;
     }
@@ -324,15 +335,17 @@
     const cockpitFrame = document.getElementById("obshub-iframe-cockpit");
     const traceFrame = document.getElementById("obshub-iframe-trace");
     const onbFrame = document.getElementById("obshub-iframe-onboarding");
+    const healFrame = document.getElementById("obshub-iframe-self-healing");
     const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
     const isOnboarding = href === "/view/onboarding" || href.startsWith("/view/onboarding?");
+    const isSelfHealing = href === "/view/self-healing" || href.startsWith("/view/self-healing?");
     const isCockpit = href === "/view/cockpit" || href.startsWith("/view/cockpit?");
     const isTrace = href === "/trace-console" || href.startsWith("/trace-console?") || href.startsWith("/jaeger/");
-    const isLog = !isOnboarding && !isCockpit && !isTrace && href.startsWith("/view/");
+    const isLog = !isOnboarding && !isSelfHealing && !isCockpit && !isTrace && href.startsWith("/view/");
 
     pane.style.display = "block";
-    const allFrames = [logFrame, sslFrame, cockpitFrame, traceFrame, onbFrame];
+    const allFrames = [logFrame, sslFrame, cockpitFrame, traceFrame, onbFrame, healFrame];
     if (isOnboarding) {
       allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       onbFrame.classList.add("is-visible");
@@ -340,6 +353,14 @@
       if (!onbFrame.getAttribute("src")) {
         if (bar) bar.style.display = "block";
         onbFrame.setAttribute("src", target);
+      }
+    } else if (isSelfHealing) {
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
+      healFrame.classList.add("is-visible");
+      const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+      if (!healFrame.getAttribute("src")) {
+        if (bar) bar.style.display = "block";
+        healFrame.setAttribute("src", target);
       }
     } else if (isTrace) {
       allFrames.forEach((f) => f && f.classList.remove("is-visible"));
@@ -952,6 +973,42 @@
               <span>触发告警时自动回调 AI 多维根因诊断（聚合指标 × ERROR 日志 × 异常 Trace）</span>
             </label>
           </div>
+          <div class="oad-baseline" style="margin-bottom:13px;">
+            <div style="font-weight:700;margin-bottom:8px;">4. 分级受控自愈策略（白名单剧本 · 留证优先）</div>
+            <div class="oad-row2">
+              <div class="oad-field" style="margin-bottom:8px;">
+                <label for="oadHealLevel">自愈等级</label>
+                <select id="oadHealLevel">
+                  <option value="" selected>不绑定自愈（仅告警通知）</option>
+                  <option value="L1">L1 · 仅 AI 诊断（不改状态）</option>
+                  <option value="L2">L2 · 低风险自动留证自愈</option>
+                  <option value="L3">L3 · 生成方案待人工一键审批</option>
+                </select>
+              </div>
+              <div class="oad-field" id="oadHealPbWrap" style="margin-bottom:8px;display:none;">
+                <label for="oadHealPlaybook">白名单自愈剧本</label>
+                <select id="oadHealPlaybook">
+                  <option value="disk_safe_cleanup">磁盘安全清理 (L2/L3)</option>
+                  <option value="container_forensic_restart">无状态容器留证重启 (L2/L3)</option>
+                  <option value="collector_self_recover">采集器自恢复 (L2/L3)</option>
+                  <option value="gateway_ip_rate_limit">异常 IP 临时限流 (仅 L3)</option>
+                </select>
+              </div>
+            </div>
+            <div id="oadHealParamsWrap" style="display:none;">
+              <div class="oad-row2">
+                <div class="oad-field" style="margin-bottom:6px;">
+                  <label for="oadHealHost">目标宿主机 / 来源 IP</label>
+                  <input id="oadHealHost" type="text" placeholder="宿主机 ident（限流剧本填来源 IP）" />
+                </div>
+                <div class="oad-field" style="margin-bottom:6px;">
+                  <label for="oadHealArg">目录 / 容器名 / 采集器</label>
+                  <input id="oadHealArg" type="text" placeholder="如 /data/logs 或容器名或 vector" />
+                </div>
+              </div>
+              <div style="font-size:11px;opacity:0.78;">自动启用：前置现场留证 + 15m 单目标冷却锁 + 30% 集群爆炸半径熔断保护</div>
+            </div>
+          </div>
           <div class="oad-field">
             <details id="oadPromDetails">
               <summary style="cursor:pointer;font-size:12px;opacity:0.85;">展开查看自动编译的 PromQL（高级预览）</summary>
@@ -999,6 +1056,22 @@
       busi_group_id: Number(document.getElementById("oadBusiGroup").value || 1),
       name: document.getElementById("oadName").value.trim(),
       ai_diagnose_enabled: Boolean(document.getElementById("oadAiDiagnose") && document.getElementById("oadAiDiagnose").checked),
+      ...(() => {
+        const hl = (document.getElementById("oadHealLevel") || {}).value || "";
+        if (!hl) return {};
+        const pb = (document.getElementById("oadHealPlaybook") || {}).value || "";
+        const hHost = ((document.getElementById("oadHealHost") || {}).value || "").trim();
+        const hArg = ((document.getElementById("oadHealArg") || {}).value || "").trim();
+        const tgt = document.getElementById("oadTarget").value.trim();
+        let hp = {};
+        if (hl !== "L1") {
+          if (pb === "disk_safe_cleanup") hp = { host: hHost || tgt, target_dir: hArg || "/data/logs", retain_days: 7, clean_tmp: true };
+          else if (pb === "container_forensic_restart") hp = { host: hHost || tgt, container_name: hArg || tgt, tail_lines: 300 };
+          else if (pb === "collector_self_recover") hp = { host: hHost || tgt, agent_service: (hArg === "categraf" || hArg === "both") ? hArg : "vector" };
+          else if (pb === "gateway_ip_rate_limit") hp = { source_ip: hHost, rate_rps: 20, ttl_minutes: 30 };
+        }
+        return { heal_level: hl, heal_playbook_id: hl === "L1" ? "" : pb, heal_params: hp };
+      })(),
     });
 
     const refreshPreview = () => {
@@ -1072,6 +1145,19 @@
         refreshPreview();
       });
     });
+
+    const syncHealUi = () => {
+      const hl = document.getElementById("oadHealLevel").value;
+      const pbSel = document.getElementById("oadHealPlaybook");
+      const showPb = hl === "L2" || hl === "L3";
+      document.getElementById("oadHealPbWrap").style.display = showPb ? "block" : "none";
+      document.getElementById("oadHealParamsWrap").style.display = showPb ? "block" : "none";
+      if (showPb && pbSel.value === "gateway_ip_rate_limit" && hl === "L2") {
+        document.getElementById("oadHealLevel").value = "L3";
+      }
+    };
+    document.getElementById("oadHealLevel").addEventListener("change", () => { cancelDrawerAutoClose(); syncHealUi(); });
+    document.getElementById("oadHealPlaybook").addEventListener("change", () => { cancelDrawerAutoClose(); syncHealUi(); });
 
     document.getElementById("oadSaveBtn").onclick = () => {
       cancelDrawerAutoClose();
@@ -1667,6 +1753,7 @@
           <div style="display:flex;gap:7px;align-items:center;">
             <button type="button" class="oad-btn oad-btn-primary" id="oadbTriggerBtn" style="height:27px;padding:0 11px;font-size:12px;">发起实时诊断</button>
             <button type="button" class="oad-btn" id="oadbHistoryBtn" style="height:27px;padding:0 10px;font-size:12px;">诊断记录 (${st.persisted_total || items.length})</button>
+            <button type="button" class="oad-btn" id="oadbHealCenterBtn" style="height:27px;padding:0 10px;font-size:12px;">自愈战报与审批</button>
           </div>
         </div>
         ${items.length ? '<div class="oadb-chips">' + items.map((it) => `
@@ -1679,6 +1766,7 @@
       bar.style.display = "block";
       document.getElementById("oadbTriggerBtn").onclick = () => window.ObsHubAiDiagDrawer.openDiagnose({});
       document.getElementById("oadbHistoryBtn").onclick = () => window.ObsHubAiDiagDrawer.openList();
+      document.getElementById("oadbHealCenterBtn").onclick = () => showEmbedded("/view/self-healing");
       bar.querySelectorAll("[data-diag-id]").forEach((btn) => {
         btn.onclick = () => window.ObsHubAiDiagDrawer.openById(btn.getAttribute("data-diag-id"));
       });

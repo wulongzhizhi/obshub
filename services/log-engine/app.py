@@ -46,6 +46,7 @@ import mysql_db  # noqa: E402
 import onboarding  # noqa: E402
 import ops  # noqa: E402
 import runtime_mysql  # noqa: E402
+import self_healing  # noqa: E402
 import sysinput  # noqa: E402
 from n9e_bridge.auth import AuthError, authenticate_request  # noqa: E402
 from n9e_bridge.datasource_sync import NightingaleSyncClient  # noqa: E402
@@ -151,11 +152,15 @@ def init_db() -> None:
                     conn.execute_native(onboarding.MYSQL_SCHEMA)
                     conn.execute_native(alert_wizard.MYSQL_SCHEMA)
                     conn.execute_native(ai_alert_diagnoser.MYSQL_SCHEMA)
+                    for heal_ddl in self_healing.MYSQL_SCHEMAS:
+                        conn.execute_native(heal_ddl)
                 else:
                     conn.execute(env_ddl)
                     conn.execute(onboarding.MYSQL_SCHEMA)
                     conn.execute(alert_wizard.MYSQL_SCHEMA)
                     conn.execute(ai_alert_diagnoser.MYSQL_SCHEMA)
+                    for heal_ddl in self_healing.MYSQL_SCHEMAS:
+                        conn.execute(heal_ddl)
                 try:
                     conn.execute("SELECT busi_group_id FROM rdlog_stores LIMIT 1").fetchone()
                 except Exception:
@@ -172,7 +177,7 @@ def init_db() -> None:
         conn = open_db()
         try:
             conn.executescript(MINIMAL_CORE_SCHEMA)
-            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser):
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser, self_healing):
                 if hasattr(mod, "SCHEMA"):
                     conn.executescript(mod.SCHEMA)
             if hasattr(dataflow, "ensure_schema"):
@@ -362,6 +367,9 @@ class SlimHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/view/onboarding":
             self._send_static_file(STATIC_DIR / "onboarding.html", "text/html")
             return
+        if method == "GET" and path == "/view/self-healing":
+            self._send_static_file(STATIC_DIR / "self-healing.html", "text/html")
+            return
         if method == "GET" and (path.startswith("/view/") or path == "/view" or path == "/dashboard"):
             self._send_static_file(STATIC_DIR / "index.html", "text/html")
             return
@@ -509,6 +517,54 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 actor,
                                 auth_header=auth_hdr,
                                 request_host=host_hdr,
+                            )
+                            # Bridge firing alert webhook directly into graduated self-healing state machine
+                            if (
+                                dispatched is not None
+                                and method == "POST"
+                                and path == "/rd/ai/alert-webhook"
+                                and isinstance(dispatched, tuple)
+                                and dispatched[0] == 200
+                                and isinstance(dispatched[1], dict)
+                                and not dispatched[1].get("skipped")
+                                and dispatched[1].get("id")
+                            ):
+                                try:
+                                    diag_rec = dispatched[1]
+                                    op_ip = (self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")).strip()
+                                    heal_res = self_healing.trigger_self_healing(
+                                        conn,
+                                        {
+                                            "diagnosis_id": diag_rec.get("id", 0),
+                                            "event_hash": diag_rec.get("event_hash", ""),
+                                            "rule_id": diag_rec.get("rule_id", 0),
+                                            "rule_name": diag_rec.get("rule_name", ""),
+                                            "target_name": diag_rec.get("target_name", ""),
+                                            "service_name": diag_rec.get("target_name", "") if diag_rec.get("target_type") == "service" else "",
+                                            "env": diag_rec.get("env", ""),
+                                            "binding_key": str((body if isinstance(body, dict) else {}).get("binding_key") or ""),
+                                            "cluster_status": (body if isinstance(body, dict) else {}).get("cluster_status"),
+                                        },
+                                        actor=actor,
+                                        operator_ip=op_ip,
+                                        auth_header=auth_hdr,
+                                    )
+                                    dispatched[1]["self_healing"] = heal_res
+                                except Exception as heal_exc:
+                                    _, h_msg = _extract_error(heal_exc)
+                                    dispatched[1]["self_healing"] = {"matched": False, "error": h_msg}
+                        if dispatched is None and path.startswith("/rd/heal/"):
+                            auth_hdr = self.headers.get("Authorization", "")
+                            op_ip = (self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")).strip()
+                            dispatched = self_healing.dispatch(
+                                conn,
+                                method,
+                                path,
+                                qs,
+                                body,
+                                actor,
+                                auth_header=auth_hdr,
+                                operator_ip=op_ip,
                             )
                         if dispatched is None and path.startswith("/rd/wizard/"):
                             auth_hdr = self.headers.get("Authorization", "")

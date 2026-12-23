@@ -1,5 +1,75 @@
 resolver ${OBSHUB_DNS_RESOLVER} valid=30s ipv6=off;
 
+# v0.4.0-opt: Static asset disk cache (stores post-sub_filter & pre-gzipped assets to eliminate
+# repeated 15.5MB upstream fetches, proxy_temp disk spills, and on-the-fly CPU/gzip).
+proxy_cache_path /var/cache/nginx/obshub_cache levels=1:2 keys_zone=obshub_static:4m max_size=256m inactive=7d use_temp_path=off;
+
+map $http_accept_encoding $obshub_accept_enc {
+    ~*gzip  gzip;
+    default "";
+}
+
+# Internal loopback layer: performs one-time upstream fetch, sub_filter, and gzip -9
+# so the external server block caches the final compressed artifact with Last-Modified
+# (enabling 304 conditional validation and ~3ms zero-CPU cache hits).
+server {
+    listen 127.0.0.1:8081;
+    access_log off;
+
+    gzip on;
+    gzip_min_length 1024;
+    gzip_comp_level 9;
+    gzip_proxied any;
+    gzip_http_version 1.1;
+    gzip_vary off;
+    gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml font/ttf font/otf font/woff application/font-sfnt;
+
+    set $n9e_upstream "${OBSHUB_N9E_UPSTREAM}";
+
+    location ~ ^/assets/index-.*\.js$ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding "";
+        proxy_set_header If-Modified-Since "";
+        proxy_set_header If-None-Match "";
+        sub_filter_types application/javascript text/javascript;
+        sub_filter_once off;
+        sub_filter_last_modified on;
+        sub_filter 'brand:`NightingaleAI`' 'brand:`ObsHub AI`';
+        sub_filter '`Nightingale AI`' '`ObsHub AI`';
+        sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
+        sub_filter '/nightingale-ai' '/obshub-ai';
+        sub_filter '\/nightingale-ai\/' '\/obshub-ai\/';
+        sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=__OBSHUB_VER__`';
+        sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=__OBSHUB_VER__`';
+        sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=__OBSHUB_VER__`';
+    }
+
+    location /assets/ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding "";
+        proxy_set_header If-Modified-Since "";
+        proxy_set_header If-None-Match "";
+    }
+
+    location /js/ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding "";
+        proxy_set_header If-Modified-Since "";
+        proxy_set_header If-None-Match "";
+    }
+
+    location /font/ {
+        proxy_pass http://$n9e_upstream;
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding "";
+        proxy_set_header If-Modified-Since "";
+        proxy_set_header If-None-Match "";
+    }
+}
+
 server {
     listen 80;
     client_max_body_size 64m;
@@ -9,7 +79,7 @@ server {
     gzip_comp_level 6;
     gzip_proxied any;
     gzip_vary on;
-    gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml;
+    gzip_types text/plain text/css text/javascript application/javascript application/json image/svg+xml font/ttf font/otf font/woff application/font-sfnt;
 
     set $n9e_upstream "${OBSHUB_N9E_UPSTREAM}";
     set $log_engine_upstream "${OBSHUB_LOG_ENGINE_UPSTREAM}";
@@ -153,44 +223,96 @@ server {
         return 302 /obshub-ai$1$is_args$args;
     }
 
-    # 5b. Nightingale Entry JS Bundle (source-level brand text & route replacement — zero flicker)
-    # v0.3.18-opt: Bypass upstream 304 so sub_filter always runs on origin fetch, while returning
-    # immutable strong cache to browsers (cache-busted automatically via ?v=__OBSHUB_VER__ in index.html).
+    # 5b. Nightingale Entry JS Bundle (cached post-sub_filter & gzip -9 via loopback 127.0.0.1:8081)
     location ~ ^/assets/index-.*\.js$ {
-        proxy_pass http://$n9e_upstream;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
-        proxy_set_header Accept-Encoding "";
-        proxy_set_header If-Modified-Since "";
-        proxy_set_header If-None-Match "";
-        sub_filter_types application/javascript text/javascript;
-        sub_filter_once off;
-        sub_filter 'brand:`NightingaleAI`' 'brand:`ObsHub AI`';
-        sub_filter '`Nightingale AI`' '`ObsHub AI`';
-        sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
-        sub_filter '/nightingale-ai' '/obshub-ai';
-        sub_filter '\/nightingale-ai\/' '\/obshub-ai\/';
-        sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=__OBSHUB_VER__`';
-        sub_filter '`/image/logo-light-l.png`' '`/image/logo-light-l.png?v=__OBSHUB_VER__`';
-        sub_filter '`/image/logo-l.png`' '`/image/logo-l.png?v=__OBSHUB_VER__`';
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        proxy_set_header Accept-Encoding $obshub_accept_enc;
+        proxy_cache obshub_static;
+        proxy_cache_key "$uri$is_args$args|$obshub_accept_enc";
+        proxy_cache_valid 200 30d;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 30s;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Vary;
+        gzip off;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Vary "Accept-Encoding" always;
+        add_header X-Cache-Status $upstream_cache_status always;
     }
 
-    # 5c. Other hashed static assets (/assets/* except index-*.js, plus /js/*)
-    # v0.3.18-opt: Plain prefix (NOT ^~) so regex 5b still matches /assets/index-*.js first;
-    # skips sub_filter overhead and enables immutable strong browser caching + gzip.
+    # 5c. Other hashed static assets (/assets/* except index-*.js, plus /js/* and /font/*)
     location /assets/ {
-        proxy_pass http://$n9e_upstream;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        proxy_set_header Accept-Encoding $obshub_accept_enc;
+        proxy_cache obshub_static;
+        proxy_cache_key "$uri$is_args$args|$obshub_accept_enc";
+        proxy_cache_valid 200 30d;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 30s;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Vary;
+        gzip off;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Vary "Accept-Encoding" always;
+        add_header X-Cache-Status $upstream_cache_status always;
     }
     location /js/ {
-        proxy_pass http://$n9e_upstream;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        proxy_set_header Accept-Encoding $obshub_accept_enc;
+        proxy_cache obshub_static;
+        proxy_cache_key "$uri$is_args$args|$obshub_accept_enc";
+        proxy_cache_valid 200 30d;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 30s;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Vary;
+        gzip off;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Vary "Accept-Encoding" always;
+        add_header X-Cache-Status $upstream_cache_status always;
+    }
+    # 5d. Skip heavy 31.6MB bundled CJK TrueType fonts (NotoSansSC-*.ttf) so browsers
+    # fall back cleanly to native OS CJK fonts (PingFang SC / Microsoft YaHei) with 0B egress
+    # and zero 404 console noise; icons (codicon.ttf, iconfont.js) & Inter woff2 remain cached.
+    location ~ ^/font/NotoSansSC-.*\.ttf$ {
+        add_header Cache-Control "public, max-age=2592000" always;
+        return 204;
+    }
+    location /font/ {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header Accept-Encoding $obshub_accept_enc;
+        proxy_cache obshub_static;
+        proxy_cache_key "$uri$is_args$args|$obshub_accept_enc";
+        proxy_cache_valid 200 30d;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 30s;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Vary;
+        gzip off;
+        add_header Cache-Control "public, max-age=2592000" always;
+        add_header Vary "Accept-Encoding" always;
+        add_header X-Cache-Status $upstream_cache_status always;
     }
 
     # 6. Nightingale Web UI (injects ObsHub sidebar menus & versioned asset URLs into HTML)
-    # v0.3.18-opt: Keep HTML no-cache so browsers pick up new ?v=__OBSHUB_VER__ immediately on upgrade.
+    # v0.4.0-opt: Decouple content-hashed /assets/index-*.js (?bv=1, bump only when sub_filter changes)
+    # from obshub-menu.js (?v=__OBSHUB_VER__) so routine ObsHub releases never bust the 4.3MB main JS cache.
     location / {
         proxy_pass http://$n9e_upstream;
         proxy_set_header Host $host;
@@ -204,7 +326,7 @@ server {
         add_header Cache-Control "no-cache";
         sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=__OBSHUB_VER__" /><title>ObsHub · 观澜</title>';
         sub_filter 'url(/image/logo-light.png)' 'url(/image/logo-light.png?v=__OBSHUB_VER__)';
-        sub_filter '.js"></script>' '.js?v=__OBSHUB_VER__"></script>';
+        sub_filter '.js"></script>' '.js?bv=1"></script>';
         sub_filter '</body>' '<script src="/obshub-menu.js?v=__OBSHUB_VER__"></script></body>';
         sub_filter_once off;
     }

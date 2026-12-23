@@ -293,6 +293,22 @@
           <label>日志框架预设模板</label>
           <div class="preset-grid" id="presetGrid"></div>
         </div>
+        <div class="field" id="fieldStoreTarget">
+          <label>目标日志库归属（推荐复用标准库，避免 ES 分片膨胀）</label>
+          <div class="chip-row" id="storeModeChips" style="margin-bottom:8px;">
+            <div class="chip selected" data-smode="existing" onclick="setStoreMode('existing', true)">归入已有标准库（推荐）</div>
+            <div class="chip" data-smode="create" onclick="setStoreMode('create', true)">新建独立专属库（强隔离按需）</div>
+          </div>
+          <div id="existingStoreWrap">
+            <select id="selExistingStore" onchange="onSelectExistingStore()"></select>
+            <div class="hint" id="existingStoreHint">同库内多服务通过 <code>fields.service_name</code> 与 <code>env</code> 精确隔离检索与探活，不增加额外 ES 分片。</div>
+          </div>
+          <div id="newStoreWrap" style="display:none;">
+            <input type="text" id="inpNewStoreName" placeholder="例如 test-order-service 或 prod-payment" autocomplete="off" />
+            <div class="hint">统一采用 <code>{env}-{domain/service}</code> 命名规范（自动去重环境词）；仅建议用于超高吞吐、独立保留期或权限强隔离场景。</div>
+          </div>
+          <div class="err-msg" id="errStore"></div>
+        </div>
         <div class="field" id="fieldPaths">
           <label for="inpPaths">日志目录或文件路径（每行一条绝对路径）*</label>
           <textarea id="inpPaths" placeholder="/data/app/order-service/logs/*.log"></textarea>
@@ -436,6 +452,10 @@
     selectedHosts: new Set(),
     preset: "springboot",
     traceLang: "java",
+    storeMode: "existing",
+    selectedStoreId: 0,
+    storeTouched: false,
+    newStoreNameTouched: false,
     pathTouched: false,
     traceTouched: false,
     activeRecordId: null,
@@ -474,7 +494,7 @@
   }
 
   function clearErrors() {
-    ["fieldService", "fieldHosts", "fieldPaths", "fieldGeneralErr"].forEach((id) => {
+    ["fieldService", "fieldHosts", "fieldStoreTarget", "fieldPaths", "fieldGeneralErr"].forEach((id) => {
       const f = document.getElementById(id);
       if (f) f.classList.remove("has-error");
     });
@@ -487,9 +507,126 @@
     if (m) m.textContent = text;
   }
 
+  function suggestNewStoreName() {
+    const rawSvc = (document.getElementById("inpService").value || "").trim().toLowerCase();
+    if (!rawSvc) return state.env + "-<service>";
+    let clean = rawSvc;
+    const e = state.env;
+    if (clean.startsWith(e + "-") && clean.length > e.length + 1) clean = clean.slice(e.length + 1);
+    if (clean.startsWith(e + "_") && clean.length > e.length + 1) clean = clean.slice(e.length + 1);
+    if (clean.endsWith("-" + e) && clean.length > e.length + 1) clean = clean.slice(0, -(e.length + 1));
+    if (clean.endsWith("_" + e) && clean.length > e.length + 1) clean = clean.slice(0, -(e.length + 1));
+    clean = clean.replace(/^[-_]+|[-_]+$/g, "");
+    if (!clean || clean === e) return e + "-" + rawSvc;
+    return e + "-" + clean;
+  }
+
+  function pickRecommendedStoreId() {
+    const stores = (state.meta && state.meta.stores) || [];
+    if (!stores.length) return 0;
+    const byName = new Map(stores.map((s) => [String(s.name || "").toLowerCase(), Number(s.id)]));
+    const domainMap = (state.meta && state.meta.preset_domains) || {
+      "nginx-access": ["edge-gateway", "app-general", "app-core"],
+      "springboot": ["app-core", "app-general"],
+      "python-traceback": ["app-core", "app-general"],
+      "go-zap-json": ["app-core", "app-general"],
+      "plain-multiline": ["app-general", "app-core"],
+    };
+    const domains = domainMap[state.preset] || ["app-general", "app-core"];
+    for (const d of domains) {
+      const exact = state.env + "-" + d;
+      if (byName.has(exact)) return byName.get(exact);
+    }
+    if (state.env !== "prod") {
+      for (const d of domains) {
+        if (byName.has(d)) return byName.get(d);
+      }
+    }
+    return 0;
+  }
+
+  function syncStoreSelector() {
+    const stores = (state.meta && state.meta.stores) || [];
+    const sel = document.getElementById("selExistingStore");
+    const hint = document.getElementById("existingStoreHint");
+    const recId = pickRecommendedStoreId();
+    if (!state.storeTouched) {
+      if (recId) {
+        state.storeMode = "existing";
+        state.selectedStoreId = recId;
+      } else if (stores.length) {
+        state.storeMode = "existing";
+        state.selectedStoreId = Number(stores[0].id);
+      } else {
+        state.storeMode = "create";
+        state.selectedStoreId = 0;
+      }
+    }
+    if (sel) {
+      sel.innerHTML = "";
+      stores.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = String(s.id);
+        const tag = Number(s.id) === recId ? "  ✨ 推荐匹配" : "";
+        opt.textContent = s.name + tag + (s.description ? " — " + s.description.slice(0, 32) : "");
+        sel.appendChild(opt);
+      });
+      if (state.selectedStoreId && stores.some((s) => Number(s.id) === Number(state.selectedStoreId))) {
+        sel.value = String(state.selectedStoreId);
+      } else if (stores.length) {
+        state.selectedStoreId = Number(stores[0].id);
+        sel.value = String(state.selectedStoreId);
+      }
+    }
+    if (hint) {
+      const chosen = stores.find((s) => Number(s.id) === Number(state.selectedStoreId));
+      if (chosen && Number(chosen.id) === recId) {
+        hint.innerHTML = "✨ 已按环境 <code>" + esc(state.env) + "</code> 与日志模板自动推荐 <code>" + esc(chosen.name) + "</code>；同库内按 <code>fields.service_name</code> 隔离检索与探活。";
+      } else {
+        hint.innerHTML = "同库内多服务通过 <code>fields.service_name</code> 与 <code>env</code> 精确隔离检索与探活，不增加额外 ES 分片。";
+      }
+    }
+    setStoreMode(state.storeMode, false);
+  }
+
+  window.setStoreMode = function (mode, fromUser) {
+    if (fromUser) state.storeTouched = true;
+    const stores = (state.meta && state.meta.stores) || [];
+    if (mode === "existing" && !stores.length) mode = "create";
+    state.storeMode = mode;
+    document.querySelectorAll("#storeModeChips .chip").forEach((c) => {
+      c.classList.toggle("selected", c.dataset.smode === mode);
+    });
+    const exWrap = document.getElementById("existingStoreWrap");
+    const nwWrap = document.getElementById("newStoreWrap");
+    if (exWrap) exWrap.style.display = mode === "existing" ? "block" : "none";
+    if (nwWrap) nwWrap.style.display = mode === "create" ? "block" : "none";
+    updateStorePreview();
+  };
+
+  window.onSelectExistingStore = function () {
+    const sel = document.getElementById("selExistingStore");
+    if (!sel) return;
+    state.storeTouched = true;
+    state.selectedStoreId = Number(sel.value) || 0;
+    updateStorePreview();
+  };
+
   function updateStorePreview() {
-    const svc = (document.getElementById("inpService").value || "").trim().toLowerCase() || "<service>";
-    document.getElementById("storePreview").textContent = "日志库：" + svc + "-" + state.env;
+    const suggested = suggestNewStoreName();
+    const newInp = document.getElementById("inpNewStoreName");
+    if (newInp && !state.newStoreNameTouched) {
+      newInp.value = suggested.includes("<service>") ? "" : suggested;
+    }
+    const stores = (state.meta && state.meta.stores) || [];
+    let previewName = suggested;
+    if (state.storeMode === "existing") {
+      const chosen = stores.find((s) => Number(s.id) === Number(state.selectedStoreId));
+      previewName = chosen ? chosen.name + "（复用）" : suggested;
+    } else if (newInp && newInp.value.trim()) {
+      previewName = newInp.value.trim().toLowerCase() + "（新建）";
+    }
+    document.getElementById("storePreview").textContent = "目标日志库：" + previewName;
     if (!state.pathTouched && state.meta) {
       const p = (state.meta.presets || []).find((x) => x.id === state.preset);
       if (p) {
@@ -559,6 +696,7 @@
         state.env = e.code;
         envEl.querySelectorAll(".chip").forEach((x) => x.classList.remove("selected"));
         c.classList.add("selected");
+        syncStoreSelector();
         updateStorePreview();
       };
       envEl.appendChild(c);
@@ -611,6 +749,7 @@
           });
         }
         toggleTraceLang(false);
+        syncStoreSelector();
         updateStorePreview();
       };
       presetEl.appendChild(card);
@@ -633,6 +772,7 @@
     });
 
     renderRecords(meta.records || []);
+    syncStoreSelector();
     updateStorePreview();
   }
 
@@ -687,6 +827,12 @@
     });
     state.pathTouched = true;
     state.traceTouched = true;
+    state.storeTouched = true;
+    if (rec.store_id) {
+      state.storeMode = "existing";
+      state.selectedStoreId = Number(rec.store_id);
+    }
+    syncStoreSelector();
     document.getElementById("inpPaths").value = (rec.log_paths || []).join("\n");
     const chkTrace = document.getElementById("chkTrace");
     chkTrace.checked = Boolean(rec.trace_enabled);
@@ -964,6 +1110,9 @@
         body: JSON.stringify({
           service_name: serviceName,
           env: state.env,
+          store_mode: state.storeMode,
+          store_id: state.storeMode === "existing" ? state.selectedStoreId : 0,
+          store_name: state.storeMode === "create" ? ((document.getElementById("inpNewStoreName") && document.getElementById("inpNewStoreName").value) || "").trim().toLowerCase() : "",
           node_mode: state.nodeMode,
           hosts: Array.from(state.selectedHosts),
           log_paths: logPaths,
@@ -977,6 +1126,7 @@
         const msg = data.error || ("提交失败 (HTTP " + status + ")");
         if (data.field === "service_name") { goStep(1); setFieldError("fieldService", "errService", msg); }
         else if (data.field === "hosts") { goStep(2); setFieldError("fieldHosts", "errHosts", msg); }
+        else if (data.field === "store_id" || data.field === "store_name" || data.field === "store_mode") { goStep(2); setFieldError("fieldStoreTarget", "errStore", msg); }
         else if (data.field === "log_paths") { goStep(2); setFieldError("fieldPaths", "errPaths", msg); }
         else { setFieldError("fieldGeneralErr", "errGeneral", msg); }
         return;
@@ -1005,6 +1155,10 @@
 
   document.getElementById("inpService").addEventListener("input", updateStorePreview);
   document.getElementById("inpPaths").addEventListener("input", () => { state.pathTouched = true; });
+  const inpNewStoreEl = document.getElementById("inpNewStoreName");
+  if (inpNewStoreEl) {
+    inpNewStoreEl.addEventListener("input", () => { state.newStoreNameTouched = true; updateStorePreview(); });
+  }
   document.getElementById("btnOpenAlertWizard").addEventListener("click", () => {
     const svc = (document.getElementById("inpService").value || "").trim().toLowerCase();
     openAlertDrawer(svc, state.env);

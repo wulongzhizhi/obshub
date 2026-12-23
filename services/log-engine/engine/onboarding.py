@@ -173,6 +173,59 @@ TRACE_LANGUAGES: dict[str, dict] = {
     "docker-compose": {"id": "docker-compose", "name": "Docker Compose 环境变量模板"},
 }
 
+PRESET_DOMAIN_MAP: dict[str, list[str]] = {
+    "nginx-access": ["edge-gateway", "app-general", "app-core"],
+    "springboot": ["app-core", "app-general"],
+    "python-traceback": ["app-core", "app-general"],
+    "go-zap-json": ["app-core", "app-general"],
+    "plain-multiline": ["app-general", "app-core"],
+}
+
+SHARED_DOMAIN_MARKERS = ("app-core", "app-general", "edge-gateway", "data-middleware", "infra-syslog", "sec-audit")
+
+
+def normalize_new_store_name(service_name: str, env: str, custom_name: str = "") -> str:
+    """Normalize a new dedicated store name to `{env}-{clean_service}` without duplicated env tokens."""
+    custom = str(custom_name or "").strip().lower()
+    if custom:
+        if not SERVICE_NAME_RE.fullmatch(custom) or "--" in custom:
+            raise ValidationProblem(
+                "日志库名称须为 2~63 位小写字母、数字、连字符(-)或下划线(_)，且不能包含连续 --",
+                field="store_name",
+                code="INVALID_STORE_NAME",
+            )
+        return custom
+    svc = service_name
+    for sep in ("-", "_"):
+        if svc.startswith(env + sep) and len(svc) > len(env) + 1:
+            svc = svc[len(env) + 1 :]
+        if svc.endswith(sep + env) and len(svc) > len(env) + 1:
+            svc = svc[: -(len(env) + 1)]
+    svc = svc.strip("-_")
+    if not svc or svc == env:
+        return f"{env}-{service_name}"[:63]
+    return f"{env}-{svc}"[:63]
+
+
+def recommend_store_id(stores: list[dict], env: str, log_preset: str) -> int | None:
+    """Pick the best existing standard domain store matching `(env, log_preset)`."""
+    by_name = {str(s.get("name") or "").lower(): int(s["id"]) for s in stores}
+    domains = PRESET_DOMAIN_MAP.get(log_preset, ["app-general", "app-core"])
+    for dom in domains:
+        exact = f"{env}-{dom}"
+        if exact in by_name:
+            return by_name[exact]
+    if env != "prod":
+        for dom in domains:
+            if dom in by_name:
+                return by_name[dom]
+    return None
+
+
+def _build_log_link(store_id: int, env: str, service_name: str) -> str:
+    kql = f'fields.service_name:"{service_name}"'
+    return f"/view/search?store_id={store_id}&env={urllib.parse.quote(env)}&query_string={urllib.parse.quote(kql)}"
+
 
 class ValidationProblem(logdata.Problem):
     """Structured 400 validation error carrying field & error details."""
@@ -415,6 +468,22 @@ def render_new_node_command(
     }
 
 
+def _reuse_existing_store(db, actor, store_id: int) -> dict:
+    row = logdata.visible_store(db, actor, store_id)
+    sid = int(row["id"])
+    sname = str(row["name"])
+    key_row = db.execute("SELECT api_key FROM collector_store_keys WHERE store_id=?", (sid,)).fetchone()
+    api_key = key_row["api_key"] if key_row else ""
+    return {
+        "store_id": sid,
+        "store_name": sname,
+        "created": False,
+        "reused": True,
+        "key_bound": bool(api_key),
+        "n9e_sync": {"ok": True, "detail": "existing-store"},
+    }
+
+
 def _find_or_create_store(db, actor, *, store_name: str, busi_group_id: int, service_name: str, env: str, log_preset: str) -> dict:
     row = db.execute("SELECT id, name, busi_group_id FROM rdlog_stores WHERE name=?", (store_name,)).fetchone()
     n9e_sync = {"ok": True, "detail": "skipped"}
@@ -506,16 +575,34 @@ def list_records(db, actor) -> list[dict]:
     return [_format_record(r) for r in rows]
 
 
+def _list_visible_stores(db, actor) -> list[dict]:
+    clause, args = logdata.scope_clause(actor)
+    rows = db.execute("SELECT s.id, s.name FROM rdlog_stores s WHERE " + clause + " ORDER BY s.id", args).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        sid = int(r["id"])
+        desc = ""
+        try:
+            desc = str(logdata.extra_policy(db, sid).get("description") or "")
+        except Exception:
+            pass
+        out.append({"id": sid, "name": str(r["name"]), "description": desc})
+    return out
+
+
 def get_meta(db, actor, request_host: str = "") -> dict:
     envs_info = logdata.list_envs(db, actor, include_discovered=False)
     nodes = collector_hub.list_nodes(db)
     records = list_records(db, actor)
+    stores = _list_visible_stores(db, actor)
     grpc_ep, http_ep = _public_otlp_endpoints(request_host)
     return {
         "envs": envs_info.get("items") or [],
         "default_env": envs_info.get("default_env") or "test",
         "nodes": nodes,
+        "stores": stores,
         "presets": list(LOG_PRESETS.values()),
+        "preset_domains": PRESET_DOMAIN_MAP,
         "trace_languages": list(TRACE_LANGUAGES.values()),
         "otlp_endpoints": {"grpc": grpc_ep, "http": http_ep},
         "records": records,
@@ -572,16 +659,30 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
     else:
         busi_group_id = logdata.integer(bg_raw, "业务组 ID", 0, 1_000_000_000)
 
-    store_name = f"{service_name}-{env}"[:96]
-    store_info = _find_or_create_store(
-        db,
-        actor,
-        store_name=store_name,
-        busi_group_id=busi_group_id,
-        service_name=service_name,
-        env=env,
-        log_preset=log_preset,
-    )
+    store_mode = str(body.get("store_mode") or "").strip().lower()
+    raw_store_id = body.get("store_id")
+    if not store_mode:
+        store_mode = "existing" if raw_store_id not in (None, "", 0, "0") else "create"
+    if store_mode not in ("existing", "create"):
+        raise ValidationProblem("store_mode 仅支持 existing 或 create", field="store_mode", code="INVALID_STORE_MODE")
+
+    if store_mode == "existing":
+        if raw_store_id in (None, "", 0, "0"):
+            raise ValidationProblem("复用已有日志库模式下请选择目标日志库", field="store_id", code="EMPTY_STORE_ID")
+        target_sid = logdata.integer(raw_store_id, "目标日志库 ID", 1)
+        store_info = _reuse_existing_store(db, actor, target_sid)
+        store_name = store_info["store_name"]
+    else:
+        store_name = normalize_new_store_name(service_name, env, str(body.get("store_name") or ""))
+        store_info = _find_or_create_store(
+            db,
+            actor,
+            store_name=store_name,
+            busi_group_id=busi_group_id,
+            service_name=service_name,
+            env=env,
+            log_preset=log_preset,
+        )
     sid = store_info["store_id"]
 
     vector_tasks: list[dict] = []
@@ -627,7 +728,7 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
     now_ts = _now()
     task_ids = [t["id"] for t in vector_tasks]
     existing = db.execute(
-        "SELECT id, hosts_json, log_paths_json, first_log_seen_at, first_trace_seen_at FROM rd_onboarding_records WHERE service_name=? AND env=?",
+        "SELECT id, store_id, hosts_json, log_paths_json, first_log_seen_at, first_trace_seen_at FROM rd_onboarding_records WHERE service_name=? AND env=?",
         (service_name, env),
     ).fetchone()
     if existing is not None:
@@ -635,7 +736,8 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         new_hosts_json = json.dumps(hosts, ensure_ascii=False)
         new_paths_json = json.dumps(log_paths, ensure_ascii=False)
         log_target_changed = (
-            new_hosts_json != str(existing["hosts_json"] or "[]")
+            int(existing["store_id"] or 0) != sid
+            or new_hosts_json != str(existing["hosts_json"] or "[]")
             or new_paths_json != str(existing["log_paths_json"] or "[]")
         )
         keep_log_seen = 0 if log_target_changed else int(existing["first_log_seen_at"] or 0)
@@ -711,7 +813,7 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         "new_node_setup": new_node_setup,
         "otel_snippet": otel_snippet,
         "verify_url": f"/rd/wizard/onboarding/{rec_id}/verify",
-        "log_link": f"/view/search?store_id={sid}&env={env}",
+        "log_link": _build_log_link(sid, env, service_name),
         "trace_link": f"/trace-console?service={urllib.parse.quote(service_name)}" if trace_enabled else "",
     }
 
@@ -738,31 +840,68 @@ def _default_jaeger_has_trace(service_name: str, lookback_minutes: int = 5) -> t
         return False, 0
 
 
-def _probe_recent_logs(db, actor, store_id: int, service_name: str, env: str, minutes: int = 5) -> tuple[bool, int, str]:
-    """Check whether real log events arrived in the last N minutes."""
+def _is_shared_store(db, store_id: int, store_name: str = "") -> bool:
+    sname = (store_name or "").lower()
+    if any(m in sname for m in SHARED_DOMAIN_MARKERS):
+        return True
+    try:
+        cnt = db.execute("SELECT COUNT(*) FROM collector_vector_tasks WHERE store_id=?", (store_id,)).fetchone()[0]
+        if int(cnt or 0) > 1:
+            return True
+    except Exception:
+        pass
+    try:
+        cnt = db.execute("SELECT COUNT(*) FROM rd_onboarding_records WHERE store_id=?", (store_id,)).fetchone()[0]
+        if int(cnt or 0) > 1:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _probe_recent_logs(db, actor, store_id: int, service_name: str, env: str, minutes: int = 5, *, store_name: str = "") -> tuple[bool, int, str]:
+    """Check whether real log events for THIS service arrived in the last N minutes."""
     cutoff_dt = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%S")
+    shared = _is_shared_store(db, store_id, store_name)
+
     # 1. Check local SQLite / MySQL rdlog_events table first
     try:
-        row = db.execute(
-            "SELECT COUNT(*) AS cnt, MAX(ts) AS max_ts FROM rdlog_events WHERE store_id=? AND ts >= ?",
+        rows = db.execute(
+            "SELECT ts, fields_json FROM rdlog_events WHERE store_id=? AND ts >= ? ORDER BY ts DESC LIMIT 200",
             (store_id, cutoff_iso),
-        ).fetchone()
-        if row is not None:
-            cnt = int(row["cnt"] if isinstance(row, dict) or hasattr(row, "keys") else row[0])
-            max_ts = str((row["max_ts"] if isinstance(row, dict) or hasattr(row, "keys") else row[1]) or "")
-            if cnt > 0:
-                return True, cnt, max_ts
+        ).fetchall()
+        matched_cnt = 0
+        latest_ts = ""
+        for r in rows:
+            ts_val = str((r["ts"] if isinstance(r, dict) or hasattr(r, "keys") else r[0]) or "")
+            raw_f = (r["fields_json"] if isinstance(r, dict) or hasattr(r, "keys") else r[1]) or "{}"
+            try:
+                fobj = json.loads(raw_f) if isinstance(raw_f, str) else dict(raw_f)
+            except Exception:
+                fobj = {}
+            ev_svc = str(fobj.get("service_name") or fobj.get("service") or "").strip().lower()
+            if ev_svc == service_name.lower() or (not shared and not ev_svc):
+                matched_cnt += 1
+                if not latest_ts:
+                    latest_ts = ts_val
+        if matched_cnt > 0:
+            return True, matched_cnt, latest_ts
     except Exception:
         pass
 
-    # 2. Fallback to logdata.search when running in Kafka/ES mode (pass ISO `start`, NOT unsupported `since`)
+    # 2. Fallback to logdata.search when running in Kafka/ES mode (scoped by fields.service_name + ISO start)
     if os.environ.get("RD_INGEST_MODE", "local").strip().lower() == "kafka":
         try:
             res = logdata.search(
                 db,
                 actor,
-                {"store_id": str(store_id), "start": cutoff_iso + "Z", "limit": 1},
+                {
+                    "store_id": str(store_id),
+                    "start": cutoff_iso + "Z",
+                    "filters": [{"field": "fields.service_name", "op": "eq", "value": service_name}],
+                    "limit": 1,
+                },
                 max_limit=1,
             )
             items = res.get("items") or []
@@ -809,7 +948,7 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
     elapsed_sec = max(0, now_ts - int(rec.get("updated_at") or now_ts))
 
     log_active_5m, log_count, latest_log_ts = _probe_recent_logs(
-        db, actor, int(rec["store_id"]), rec["service_name"], rec["env"], minutes=5
+        db, actor, int(rec["store_id"]), rec["service_name"], rec["env"], minutes=5, store_name=rec.get("store_name", "")
     )
     first_log_ts = int(rec.get("first_log_seen_at") or 0)
     if log_active_5m and first_log_ts == 0:
@@ -909,7 +1048,7 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
             "count_5m": log_count,
             "latest_ts": latest_log_ts,
             "first_seen_at": first_log_ts,
-            "link": f"/view/search?store_id={rec['store_id']}&env={rec['env']}",
+            "link": _build_log_link(int(rec["store_id"]), rec["env"], rec["service_name"]),
         },
         "trace": {
             "enabled": trace_enabled,

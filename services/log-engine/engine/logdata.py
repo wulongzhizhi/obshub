@@ -341,6 +341,38 @@ def create_store(db, body, actor):
     return {"id": sid, "name": name, "busi_group_id": busi_group_id, "api_key": key}
 
 
+def default_search_env(db):
+    try:
+        row = db.execute("SELECT code FROM rd_search_envs WHERE is_default=1 ORDER BY sort_order, id LIMIT 1").fetchone()
+        if row and row["code"]:
+            return str(row["code"]).strip().lower()
+    except Exception:
+        pass
+    return "test"
+
+
+STORE_RENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
+
+
+def rename_store(db, actor, sid, new_name_raw):
+    require_admin(actor)
+    r = visible_store(db, actor, sid)
+    new_name = text_field(new_name_raw, "日志库名称", 96).strip().lower()
+    if not STORE_RENAME_RE.fullmatch(new_name) or "--" in new_name:
+        fail("日志库名称须为 2~63 位小写字母、数字、连字符(-)或下划线(_)，且不能包含连续 --")
+    if new_name == r["name"]:
+        return r
+    dup = db.execute("SELECT id FROM rdlog_stores WHERE name=? AND id<>?", (new_name, r["id"])).fetchone()
+    if dup is not None:
+        fail(f"日志库名称 {new_name} 已存在", 409)
+    if runtime_mysql.required(db) or str(r["key_hash"] or "").startswith(runtime_mysql.MARKER):
+        runtime_mysql.rename_store(db, r, new_name)
+    db.execute("UPDATE rdlog_stores SET name=? WHERE id=?", (new_name, r["id"]))
+    with contextlib.suppress(Exception):
+        db.execute("UPDATE rd_onboarding_records SET store_name=? WHERE store_id=?", (new_name, r["id"]))
+    return visible_store(db, actor, r["id"])
+
+
 def default_retention_days():
     raw = os.environ.get("RD_DEFAULT_RETENTION_DAYS", "14").strip()
     try:
@@ -1940,15 +1972,18 @@ def run(db, method, route, tail, query, body, actor):
                                                                       " ORDER BY s.id", args)]}
         if not tail and method == "POST":
             return 201, create_store(db, body, actor)
-        # 一键幂等初始化 6 大标准默认日志库（仅补齐缺失库，不覆盖已有库配置）
+        # 一键幂等初始化 6 大标准默认日志库（支持按环境前缀初始化，仅补齐缺失库，不覆盖已有库配置）
         if tail == ["bootstrap-defaults"] and method == "POST":
             import store_blueprint
-            return 201, store_blueprint.ensure_default_stores(db, actor)
+            req_env = body.get("env") if isinstance(body, dict) else None
+            return 201, store_blueprint.ensure_default_stores(db, actor, env=req_env)
         if len(tail) == 1 and method == "DELETE":
             return 200, store_lifecycle.remove_empty(db, actor, tail[0], body.get("confirm_name"))
         if len(tail) == 1 and method in ("PATCH", "PUT", "POST"):
             require_admin(actor)
             r = visible_store(db, actor, tail[0])
+            if isinstance(body, dict) and body.get("name") not in (None, "") and str(body.get("name")).strip() != r["name"]:
+                r = rename_store(db, actor, r["id"], body.get("name"))
             quota, rate, drops = policies(body, r)
             db.execute("UPDATE rdlog_stores SET quota_daily=?,sample_rate=?,drop_json=? WHERE id=?",
                        (quota, rate, drops, r["id"]))

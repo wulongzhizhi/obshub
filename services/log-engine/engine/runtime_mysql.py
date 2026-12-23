@@ -188,6 +188,14 @@ def change_key(db, row, new_hash):
             reject("日志库尚未绑定到当前 MySQL 控制服务", 409)
 
 
+def rename_store(db, row, new_name):
+    with store_cursor(db, write=True) as c:
+        c.execute("UPDATE rd_store_registry SET name=%s,revision=revision+1" + WHERE,
+                  (new_name, *identity(db, row)))
+        if c.rowcount != 1:
+            reject("日志库尚未绑定到当前 MySQL 控制服务", 409)
+
+
 def set_enabled(db, row, enabled):
     if type(enabled) is not bool:
         reject("enabled 需要布尔值", 400)

@@ -92,11 +92,20 @@ DEFAULT_STORES = (
         "drop_fields": [],
         "tier": "B(YXL Agent)",
         "codec": "best_compression",
+        "shared_env": True,
     },
 )
 
 # 便于外部脚本或校验逻辑快速按名称查询蓝图元数据
 BLUEPRINT_BY_NAME = {spec["name"]: spec for spec in DEFAULT_STORES}
+
+
+def resolve_store_name(spec, env_code=""):
+    """按环境前缀生成规范库名；平台级共享库（如 sec-audit）不加环境前缀。"""
+    base = spec["name"]
+    if spec.get("shared_env") or not env_code:
+        return base
+    return f"{env_code}-{base}"
 
 
 def _resolve_bootstrap_actor(db, actor=None):
@@ -119,29 +128,37 @@ def _resolve_bootstrap_actor(db, actor=None):
     }
 
 
-def ensure_default_stores(db, actor=None, *, only_when_empty=False):
-    """幂等初始化 6 大标准默认日志库。
+def ensure_default_stores(db, actor=None, *, only_when_empty=False, env=None):
+    """幂等初始化 6 大标准默认日志库（支持按环境前缀 `{env}-{domain}` 生成）。
 
     Args:
         db: 数据库连接（SQLite 或 MySQL 兼容句柄）。
         actor: 触发操作的管理员字典；为 None 时自动选取首个启用的全局 admin。
         only_when_empty: 若为 True，则仅在系统当前没有任何日志库（含已删除历史）时执行初始化，
             用于冷启动自动建库，避免管理员手动删除某库后重启又被强行重建。
+        env: 目标环境前缀（如 'test'、'prod'、'uat'）；为 None 或空字符串时采用系统默认环境。
 
     Returns:
         dict: 包含 created（本次新建库列表，含一次性 api_key）、skipped（已存在跳过库名）、
-              retention_days（本次采用的默认保留天数）。
+              retention_days（本次采用的默认保留天数）、env（采用的环境前缀）。
     """
     retention = logdata.default_retention_days()
+    if env is None or str(env).strip() == "":
+        env_code = logdata.default_search_env(db) if hasattr(logdata, "default_search_env") else "test"
+    else:
+        env_code = str(env).strip().lower()
+        if not env_code or len(env_code) > 32 or not logdata.STORE_RENAME_RE.fullmatch(env_code) and len(env_code) != 1:
+            logdata.fail("环境前缀格式非法（须为小写字母、数字或连字符，长度 1~32）")
+    target_names = [resolve_store_name(s, env_code) for s in DEFAULT_STORES]
     if only_when_empty:
         has_any = db.execute("SELECT 1 FROM rdlog_stores LIMIT 1").fetchone()
         has_removed = db.execute("SELECT 1 FROM rdlog_removed_stores LIMIT 1").fetchone()
         if has_any or has_removed:
-            return {"created": [], "skipped": [s["name"] for s in DEFAULT_STORES], "retention_days": retention}
+            return {"created": [], "skipped": target_names, "retention_days": retention, "env": env_code}
 
     effective_actor = _resolve_bootstrap_actor(db, actor)
     if effective_actor is None:
-        return {"created": [], "skipped": [], "retention_days": retention}
+        return {"created": [], "skipped": [], "retention_days": retention, "env": env_code}
 
     existing_names = {
         row[0] for row in db.execute("SELECT name FROM rdlog_stores")
@@ -149,12 +166,16 @@ def ensure_default_stores(db, actor=None, *, only_when_empty=False):
     created = []
     skipped = []
     for spec in DEFAULT_STORES:
-        if spec["name"] in existing_names:
-            skipped.append(spec["name"])
+        target_name = resolve_store_name(spec, env_code)
+        if target_name in existing_names:
+            skipped.append(target_name)
             continue
+        desc = spec["description"]
+        if not spec.get("shared_env") and env_code:
+            desc = f"[{env_code}] {desc}"
         payload = {
-            "name": spec["name"],
-            "description": spec["description"],
+            "name": target_name,
+            "description": desc,
             "quota_daily": spec["quota_daily"],
             "soft_daily": spec["soft_daily"],
             "quota_mode": spec["quota_mode"],
@@ -166,6 +187,6 @@ def ensure_default_stores(db, actor=None, *, only_when_empty=False):
         }
         res = logdata.create_store(db, payload, effective_actor)
         res["retention_days"] = retention
-        res["description"] = spec["description"]
+        res["description"] = desc
         created.append(res)
-    return {"created": created, "skipped": skipped, "retention_days": retention}
+    return {"created": created, "skipped": skipped, "retention_days": retention, "env": env_code}

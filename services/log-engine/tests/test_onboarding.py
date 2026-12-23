@@ -110,9 +110,11 @@ class TestGuidedOnboarding(unittest.TestCase):
             },
             request_host="obshub.example.local:18090",
         )
-        self.assertEqual(res1["store"]["store_name"], "order-service-test")
+        self.assertEqual(res1["store"]["store_name"], "test-order-service")
         self.assertTrue(res1["store"]["created"])
         self.assertTrue(res1["store"]["key_bound"])
+        self.assertEqual(onboarding.normalize_new_store_name("nginx-test", "test"), "test-nginx")
+        self.assertEqual(onboarding.normalize_new_store_name("test-nginx", "test"), "test-nginx")
         self.assertEqual(len(res1["vector_tasks"]), 1)
         self.assertEqual(res1["vector_tasks"][0]["revision"], 1)
         self.assertIn("-Dotel.service.name=order-service", res1["otel_snippet"]["command"])
@@ -276,6 +278,75 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 403)
         self.assertIn("CREATE TABLE IF NOT EXISTS rd_onboarding_records", onboarding.MYSQL_SCHEMA)
         self.assertNotIn("TEXT NOT NULL DEFAULT", onboarding.MYSQL_SCHEMA)
+
+    def test_reuse_existing_shared_store_precision_probe_rename_and_env_blueprint(self):
+        import store_blueprint
+
+        # 1. Bootstrap standard stores with env prefix 'test' -> test-app-core .. test-infra-syslog + global sec-audit
+        boot = store_blueprint.ensure_default_stores(self.db, ADMIN_ACTOR, env="test")
+        created_names = [x["name"] for x in boot["created"]]
+        self.assertIn("test-edge-gateway", created_names)
+        self.assertIn("test-app-core", created_names)
+        self.assertIn("sec-audit", created_names)
+        self.assertNotIn("test-sec-audit", created_names)
+
+        # 2. Custom env 'uat' bootstrap creates uat-* stores and skips shared sec-audit
+        boot_uat = store_blueprint.ensure_default_stores(self.db, ADMIN_ACTOR, env="uat")
+        uat_names = [x["name"] for x in boot_uat["created"]]
+        self.assertIn("uat-edge-gateway", uat_names)
+        self.assertIn("sec-audit", boot_uat["skipped"])
+
+        # 3. Recommend existing store for (test, nginx-access) -> test-edge-gateway
+        meta = onboarding.get_meta(self.db, ADMIN_ACTOR)
+        rec_sid = onboarding.recommend_store_id(meta["stores"], "test", "nginx-access")
+        gw_store = next(s for s in meta["stores"] if s["name"] == "test-edge-gateway")
+        self.assertEqual(rec_sid, gw_store["id"])
+
+        # 4. Onboard nginx-test reusing test-edge-gateway (zero new store created)
+        res = onboarding.create_onboarding(
+            self.db,
+            ADMIN_ACTOR,
+            {
+                "service_name": "nginx-test",
+                "env": "test",
+                "store_mode": "existing",
+                "store_id": gw_store["id"],
+                "node_mode": "online",
+                "hosts": ["app-node-01"],
+                "log_paths": ["/var/log/nginx/error.log"],
+                "log_preset": "nginx-access",
+                "trace_enabled": False,
+            },
+        )
+        self.assertFalse(res["store"]["created"])
+        self.assertTrue(res["store"]["reused"])
+        self.assertEqual(res["store"]["store_name"], "test-edge-gateway")
+        self.assertIn("service_name", res["log_link"])
+
+        # 5. Another service writes into shared test-edge-gateway -> nginx-test must STILL be waiting!
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.db.execute(
+            "INSERT INTO rdlog_events(store_id, ts, level, message, trace_id, fields_json, bytes) VALUES(?,?,?,?,?,?,?)",
+            (gw_store["id"], now_iso, "INFO", "other svc log", "", json.dumps({"env": "test", "service_name": "other-gw"}), 20),
+        )
+        v_other = onboarding.verify_onboarding(self.db, ADMIN_ACTOR, res["id"])
+        self.assertEqual(v_other["status"], "waiting")
+        self.assertFalse(v_other["log"]["ready"])
+
+        # 6. Now nginx-test itself writes into test-edge-gateway -> flips to ready!
+        self.db.execute(
+            "INSERT INTO rdlog_events(store_id, ts, level, message, trace_id, fields_json, bytes) VALUES(?,?,?,?,?,?,?)",
+            (gw_store["id"], now_iso, "ERROR", "nginx error", "", json.dumps({"env": "test", "service_name": "nginx-test"}), 20),
+        )
+        v_real = onboarding.verify_onboarding(self.db, ADMIN_ACTOR, res["id"])
+        self.assertEqual(v_real["status"], "ready")
+        self.assertTrue(v_real["log"]["ready"])
+
+        # 7. Controlled store rename updates rdlog_stores and cascades rd_onboarding_records.store_name
+        renamed = logdata.rename_store(self.db, ADMIN_ACTOR, gw_store["id"], "test-gateway-v2")
+        self.assertEqual(renamed["name"], "test-gateway-v2")
+        rec_after = self.db.execute("SELECT store_name FROM rd_onboarding_records WHERE id=?", (res["id"],)).fetchone()
+        self.assertEqual(rec_after["store_name"], "test-gateway-v2")
 
 
 if __name__ == "__main__":

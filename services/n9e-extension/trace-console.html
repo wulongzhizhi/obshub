@@ -1239,14 +1239,24 @@ function resolveTargetService(t) {
 }
 
 function pickEnvStoreIds(stores, env, svc) {
-  const isProd = env === "prod";
+  const normEnv = String(env || "test").trim().toLowerCase();
+  const envPrefix = normEnv + "-";
   const wantGateway = isGatewayService(svc);
-  const matched = stores.filter((s) => {
+  const businessStores = stores.filter((s) => {
     const n = String(s.name || "").toLowerCase();
     // Skip non-app stores like sec-audit / infra-syslog / data-middleware when picking business log store
-    if (/(audit|syslog|middleware)/.test(n)) return false;
-    return isProd ? n.startsWith("prod-") : !n.startsWith("prod-");
+    return !/(audit|syslog|middleware)/.test(n);
   });
+  // 1. Prefer stores explicitly prefixed with `{env}-` (supports prod, test, uat, pre, custom envs)
+  let matched = businessStores.filter((s) => String(s.name || "").toLowerCase().startsWith(envPrefix));
+  // 2. Fallback to unprefixed shared stores (excluding stores prefixed for other environments)
+  if (!matched.length) {
+    const otherEnvRe = /^(prod|production|test|testing|uat|pre|staging|dev)-/;
+    matched = businessStores.filter((s) => {
+      const n = String(s.name || "").toLowerCase();
+      return normEnv === "prod" ? n.startsWith("prod-") : !otherEnvRe.test(n);
+    });
+  }
   // Prioritize edge-gateway store for gateway services, app stores for business services
   matched.sort((a, b) => {
     const ag = /gateway/.test(String(a.name || "").toLowerCase()) ? 1 : 0;

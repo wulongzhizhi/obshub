@@ -723,13 +723,13 @@ def _probe_recent_logs(db, actor, store_id: int, service_name: str, env: str, mi
     except Exception:
         pass
 
-    # 2. Fallback to logdata.search when running in Kafka/ES mode
+    # 2. Fallback to logdata.search when running in Kafka/ES mode (pass ISO `start`, NOT unsupported `since`)
     if os.environ.get("RD_INGEST_MODE", "local").strip().lower() == "kafka":
         try:
             res = logdata.search(
                 db,
                 actor,
-                {"store_id": store_id, "since": f"{minutes}m", "limit": 1, "env": env},
+                {"store_id": str(store_id), "start": cutoff_iso + "Z", "limit": 1},
                 max_limit=1,
             )
             items = res.get("items") or []

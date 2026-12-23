@@ -118,10 +118,13 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertIn("-Dotel.service.name=order-service", res1["otel_snippet"]["command"])
         self.assertIn("deployment.environment=test", res1["otel_snippet"]["command"])
 
-        # Rendered vector.toml for app-node-01 must include the new log glob
+        # Rendered vector.toml for app-node-01 must include the new log glob, explicit service_name, and Nginx lowercase level support
         toml_res = collector_hub.render_vector_toml(self.db, "app-node-01", mask_secrets=False)
         self.assertIn("/data/app/order/logs/*.log", toml_res["toml"])
         self.assertIn('multiline.mode = "halt_before"', toml_res["toml"])
+        self.assertIn('svc = "order-service"', toml_res["toml"])
+        self.assertIn('contains(lvl_hdr, "[error]")', toml_res["toml"])
+        self.assertIn('contains(lvl_hdr, "[warn]")', toml_res["toml"])
 
         # Idempotent re-submit updates revision instead of duplicating tasks/stores
         res2 = onboarding.create_onboarding(

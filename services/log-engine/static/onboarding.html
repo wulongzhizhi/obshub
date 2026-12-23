@@ -641,12 +641,50 @@
         <td>${r.trace_enabled ? esc(r.trace_lang || "OTel") : "未启用"}</td>
         <td>${badge}</td>
         <td style="white-space:nowrap;">
+          <button class="btn btn-ghost btn-sm" onclick="editRecord(${r.id})">编辑</button>
           <button class="btn btn-ghost btn-sm" onclick="inspectRecord(${r.id}, '${esc(r.service_name)}', '${esc(r.env)}', ${r.store_id}, ${r.trace_enabled ? "true" : "false"})">探活</button>
           <button class="btn btn-ghost btn-sm" onclick="openAlertDrawer('${esc(r.service_name)}', '${esc(r.env)}')">⚡ 告警</button>
         </td>
       </tr>`;
     }).join("");
   }
+
+  window.editRecord = function (id) {
+    const rec = ((state.meta && state.meta.records) || []).find((x) => Number(x.id) === Number(id));
+    if (!rec) return;
+    document.getElementById("inpService").value = rec.service_name || "";
+    state.env = rec.env || state.env;
+    document.querySelectorAll("#envChips .chip").forEach((c) => {
+      c.classList.toggle("selected", c.textContent.indexOf("(" + state.env + ")") !== -1);
+    });
+    setNodeMode(rec.node_mode || "online");
+    state.selectedHosts = new Set(rec.hosts || []);
+    document.querySelectorAll("#hostChips .chip").forEach((c) => {
+      const h = c.textContent.trim().split(" ")[0];
+      c.classList.toggle("selected", state.selectedHosts.has(h));
+    });
+    state.preset = rec.log_preset || "springboot";
+    document.querySelectorAll("#presetGrid .preset-card").forEach((card, idx) => {
+      const p = (state.meta && state.meta.presets || [])[idx];
+      if (p) card.classList.toggle("selected", p.id === state.preset);
+    });
+    state.pathTouched = true;
+    document.getElementById("inpPaths").value = (rec.log_paths || []).join("\n");
+    const chkTrace = document.getElementById("chkTrace");
+    chkTrace.checked = Boolean(rec.trace_enabled);
+    if (rec.trace_lang) {
+      state.traceLang = rec.trace_lang;
+      document.querySelectorAll("#traceLangChips .chip").forEach((c) => {
+        c.classList.toggle("selected", c.dataset.lang === state.traceLang);
+      });
+    }
+    toggleTraceLang();
+    document.getElementById("chkAlerts").checked = Boolean(rec.default_alerts_enabled);
+    updateStorePreview();
+    goStep(3);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast("已回填 " + rec.service_name + " 配置，修改后点击「立即生成并下发」即可更新");
+  };
 
   window.openAlertDrawer = function (serviceName, env) {
     const payload = {

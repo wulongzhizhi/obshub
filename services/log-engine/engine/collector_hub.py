@@ -464,16 +464,16 @@ def _vrl_timestamp_lines(msg_var):
 
 
 def _vrl_level_lines(msg_var):
-    """基于首行头部优先判定日志级别，避免 INFO/WARN 业务字段串中含 Exception 等词导致误报 ERROR（v0.3.14 固化）。"""
+    """基于首行头部优先判定日志级别，兼容 Java/Python/Go 与 Nginx 小写 [error]/[warn]/[crit]，避免误标 INFO。"""
     return [
         f"lvl_hdr = truncate({msg_var}, 180)",
-        'lvl = if contains(lvl_hdr, "FATAL") || contains(lvl_hdr, "PANIC") || contains(lvl_hdr, "CRITICAL") {',
+        'lvl = if contains(lvl_hdr, "FATAL") || contains(lvl_hdr, "PANIC") || contains(lvl_hdr, "CRITICAL") || contains(lvl_hdr, "[emerg]") || contains(lvl_hdr, "[alert]") || contains(lvl_hdr, "[crit]") {',
         '  "FATAL"',
-        '} else if contains(lvl_hdr, "ERROR") {',
+        '} else if contains(lvl_hdr, "ERROR") || contains(lvl_hdr, "[error]") {',
         '  "ERROR"',
-        '} else if contains(lvl_hdr, "WARN") {',
+        '} else if contains(lvl_hdr, "WARN") || contains(lvl_hdr, "[warn]") {',
         f'  if contains({msg_var}, "\\n\\tat ") || contains({msg_var}, "Traceback (most recent call last)") {{ "ERROR" }} else {{ "WARN" }}',
-        '} else if contains(lvl_hdr, "INFO") || contains(lvl_hdr, "DEBUG") || contains(lvl_hdr, "TRACE") {',
+        '} else if contains(lvl_hdr, "INFO") || contains(lvl_hdr, "DEBUG") || contains(lvl_hdr, "TRACE") || contains(lvl_hdr, "[notice]") || contains(lvl_hdr, "[info]") {',
         f'  if contains({msg_var}, "\\n\\tat ") || contains({msg_var}, "Traceback (most recent call last)") {{ "ERROR" }} else {{ "INFO" }}',
         f'}} else if contains({msg_var}, "ERROR") || contains({msg_var}, "Exception") || contains({msg_var}, "Traceback") {{',
         '  "ERROR"',
@@ -522,6 +522,23 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
         if t["enabled"] and (t["host"] == host or t["host"] == "*")
     ]
 
+    # Map onboarding wizard task IDs -> explicit (service_name, env) so fields.service_name
+    # matches the onboarded service rather than being guessed from filesystem directory names.
+    onb_meta_by_tid = {}
+    try:
+        for r in db.execute("SELECT service_name, env, vector_task_ids_json FROM rd_onboarding_records").fetchall():
+            svc_val = str(r["service_name"] or "").strip()
+            env_val = str(r["env"] or "").strip()
+            try:
+                tids = json.loads(r["vector_task_ids_json"] or "[]")
+            except Exception:
+                tids = []
+            for tid_item in tids:
+                if isinstance(tid_item, int) and svc_val:
+                    onb_meta_by_tid[tid_item] = (svc_val, env_val or node_env)
+    except Exception:
+        pass
+
     lines = [
         f"# 由 YXL 可视化采集中心自动生成 — host={host} env={node_env} (请勿手工编辑，修改将在下次同步被覆盖)",
         'data_dir = "/data/software/yxl/vector-data"',
@@ -557,6 +574,12 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
             prep_id = f"prep_{tid}_files"
             is_k8s_pod = any("/var/log/pods/" in str(p) for p in t["include"])
             ml_pat = cri_head_pat if is_k8s_pod else head_pat
+            onb_svc, onb_env = onb_meta_by_tid.get(tid, ("", node_env))
+            svc_assign_line = (
+                f"svc = {_toml_str(onb_svc)}"
+                if onb_svc
+                else 'svc = if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }'
+            )
             lines.extend([
                 f"# 任务 #{tid}: {t['name']}（文件采集 -> store_id={sid} {t['store_name']}）",
                 f"[sources.{src_id}]",
@@ -584,7 +607,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 'if msg_in == "" || strip_whitespace(msg_in) == "" { abort }',
                 'src = string!(.file)',
                 'parts = split(src, "/")',
-                'svc = if length(parts) > 4 && parts[3] == "logs" { parts[4] } else if length(parts) > 3 { parts[3] } else { "app" }',
+                svc_assign_line,
                 'body_msg = msg_in',
                 'if starts_with(src, "/var/log/pods/") {',
                 "  pod_m, _ = parse_regex(src, r'^/var/log/pods/(?P<ns>[^_]+)_(?P<pod>.+)-[a-z0-9]{5,}-[a-z0-9]{5,}_[a-f0-9-]+/(?P<cname>[^/]+)/')",
@@ -606,7 +629,7 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 '  "level": lvl,',
                 '  "trace_id": trace_val,',
                 '  "fields": {',
-                f'    "env": {_toml_str(node_env)},',
+                f'    "env": {_toml_str(onb_env)},',
                 '    "service": svc,',
                 '    "service_name": svc,',
                 f'    "host": {_toml_str(host)},',

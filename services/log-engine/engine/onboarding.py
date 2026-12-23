@@ -10,6 +10,7 @@ Provides a zero-barrier 3-step onboarding workflow:
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import posixpath
@@ -236,6 +237,93 @@ class ValidationProblem(logdata.Problem):
         self.field = field
         self.code = code
         self.errors = errors or ([{"field": field, "code": code, "message": message}] if field else [])
+
+
+class ConflictProblem(logdata.Problem):
+    """Structured 409 conflict error for duplicate service onboarding or overlapping host log paths."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        field: str = "",
+        code: str = "CONFLICT",
+        existing: dict | None = None,
+        conflicts: list[dict] | None = None,
+    ):
+        super().__init__(409, message)
+        self.message = message
+        self.field = field
+        self.code = code
+        self.existing = existing
+        self.conflicts = conflicts or []
+
+
+def _paths_overlap(path_a: str, path_b: str) -> bool:
+    """Return True if two normalized log paths/globs can match the same physical file."""
+    a = posixpath.normpath(str(path_a or "").strip())
+    b = posixpath.normpath(str(path_b or "").strip())
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if fnmatch.fnmatchcase(a, b) or fnmatch.fnmatchcase(b, a):
+        return True
+    # Handle recursive /** glob containment
+    for glob_p, other_p in ((a, b), (b, a)):
+        if "/**" in glob_p:
+            prefix = glob_p.split("/**", 1)[0].rstrip("/") + "/"
+            if other_p.startswith(prefix):
+                return True
+    return False
+
+
+def _detect_host_path_conflicts(
+    db,
+    *,
+    hosts: list[str],
+    log_paths: list[str],
+    exclude_task_ids: set[int],
+    exclude_task_names: set[str],
+) -> list[dict]:
+    """Scan enabled Vector tasks on target hosts for identical or overlapping log paths."""
+    if not hosts or not log_paths:
+        return []
+    target_hosts = set(hosts)
+    rows = db.execute(
+        "SELECT id, name, host, store_id, include_json FROM collector_vector_tasks WHERE enabled=1"
+    ).fetchall()
+    store_names = {
+        int(r["id"]): str(r["name"])
+        for r in db.execute("SELECT id, name FROM rdlog_stores").fetchall()
+    }
+    conflicts: list[dict] = []
+    for r in rows:
+        tid = int(r["id"])
+        tname = str(r["name"] or "")
+        thost = str(r["host"] or "")
+        if tid in exclude_task_ids or tname in exclude_task_names:
+            continue
+        if thost != "*" and thost not in target_hosts and "*" not in target_hosts:
+            continue
+        try:
+            inc = json.loads(r["include_json"] or "[]")
+        except Exception:
+            inc = []
+        for new_p in log_paths:
+            for ex_p in inc:
+                if _paths_overlap(new_p, str(ex_p)):
+                    conflicts.append({
+                        "host": thost,
+                        "new_path": new_p,
+                        "existing_path": str(ex_p),
+                        "existing_task": tname,
+                        "existing_task_id": tid,
+                        "existing_store_id": int(r["store_id"] or 0),
+                        "existing_store": store_names.get(int(r["store_id"] or 0), f"#{r['store_id']}"),
+                    })
+                    break
+    return conflicts
 
 
 def _now() -> int:
@@ -666,6 +754,48 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         for h in hosts:
             collector_hub._clean_host(h, allow_wildcard=True)
 
+    # Layer 1 duplicate guard: reject silent overwrite of existing (service_name, env) unless explicitly editing/confirmed
+    existing = db.execute(
+        "SELECT * FROM rd_onboarding_records WHERE service_name=? AND env=?",
+        (service_name, env),
+    ).fetchone()
+    allow_overwrite = bool(body.get("allow_overwrite"))
+    edit_record_id = int(body.get("edit_record_id") or 0) if str(body.get("edit_record_id") or "").isdigit() else 0
+    if existing is not None and not allow_overwrite and edit_record_id != int(existing["id"]):
+        ex_fmt = _format_record(existing)
+        raise ConflictProblem(
+            f"业务 {service_name} ({env}) 已接入日志库 {ex_fmt.get('store_name') or '-'}，请使用「编辑」更新配置或确认覆盖，避免误冲掉已有采集策略",
+            field="service_name",
+            code="DUPLICATE_SERVICE_ONBOARDING",
+            existing=ex_fmt,
+        )
+
+    # Layer 2 host + log_path overlap guard: prevent duplicate collection of the same file by two Vector tasks
+    own_task_ids: set[int] = set()
+    if existing is not None:
+        try:
+            own_task_ids = {int(x) for x in json.loads(existing["vector_task_ids_json"] or "[]")}
+        except Exception:
+            own_task_ids = set()
+    check_hosts = hosts if node_mode == "online" else ["*"]
+    own_task_names = {f"onb-{service_name}-{env}-{h}"[:96] for h in check_hosts}
+    if not bool(body.get("ignore_path_conflicts")):
+        path_conflicts = _detect_host_path_conflicts(
+            db,
+            hosts=check_hosts,
+            log_paths=log_paths,
+            exclude_task_ids=own_task_ids,
+            exclude_task_names=own_task_names,
+        )
+        if path_conflicts:
+            c0 = path_conflicts[0]
+            raise ConflictProblem(
+                f"节点 {c0['host']} 上的路径 {c0['new_path']} 与已有任务 {c0['existing_task']}（日志库 {c0['existing_store']}，路径 {c0['existing_path']}）重叠，继续下发会导致同一文件重复采集与双倍存储",
+                field="log_paths",
+                code="LOG_PATH_CONFLICT",
+                conflicts=path_conflicts,
+            )
+
     trace_enabled = bool(body.get("trace_enabled"))
     trace_lang = str(body.get("trace_lang") or ("java" if trace_enabled else "")).strip().lower()
     if trace_enabled and trace_lang not in TRACE_LANGUAGES:
@@ -748,12 +878,17 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
 
     now_ts = _now()
     task_ids = [t["id"] for t in vector_tasks]
-    existing = db.execute(
-        "SELECT id, store_id, hosts_json, log_paths_json, first_log_seen_at, first_trace_seen_at FROM rd_onboarding_records WHERE service_name=? AND env=?",
-        (service_name, env),
-    ).fetchone()
+    disabled_orphan_tasks: list[int] = []
     if existing is not None:
         rec_id = int(existing["id"])
+        # Layer 3: disable orphan Vector tasks removed from this onboarding record (e.g. shrunk hosts)
+        for old_tid in own_task_ids:
+            if old_tid not in task_ids:
+                db.execute(
+                    "UPDATE collector_vector_tasks SET enabled=0, revision=revision+1, updated_at=? WHERE id=?",
+                    (now_ts, old_tid),
+                )
+                disabled_orphan_tasks.append(old_tid)
         new_hosts_json = json.dumps(hosts, ensure_ascii=False)
         new_paths_json = json.dumps(log_paths, ensure_ascii=False)
         log_target_changed = (
@@ -830,6 +965,7 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         "record": _format_record(rec_row),
         "store": store_info,
         "vector_tasks": vector_tasks,
+        "disabled_orphan_tasks": disabled_orphan_tasks,
         "sync_hint": "已写入采集控制面，在线节点将在 15 秒内自动拉取并热加载 Vector 配置" if node_mode == "online" else "请复制下方单行命令到新服务器执行",
         "new_node_setup": new_node_setup,
         "otel_snippet": otel_snippet,

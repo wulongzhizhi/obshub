@@ -1540,7 +1540,7 @@ async function eventDetails(item) {
       window.open("/jaeger/trace/" + encodeURIComponent(clean), "_blank");
     }
   };
-  const openAlertBtn = btn("⚡ 一键配告警", () => {
+  const openAlertBtn = btn("一键配告警", () => {
     const f = event.fields || {};
     const svc = f.service_name || f.service || event.store_name || "";
     const kw = (event.level === "ERROR" || event.level === "FATAL") ? String(event.message || "").slice(0, 60) : "";
@@ -2752,7 +2752,7 @@ async function logSearchWorkbench(area, p) {
   exportBtn.title = "导出当前查询结果，支持最高 50,000 条流式导出";
   const saveViewBtn = btn("保存视图", saveCurrentView);
   saveViewBtn.title = "保存当前查询条件，之后可从「保存的检索」中再次执行";
-  const quickAlertBtn = btn("⚡ 一键配告警", () => {
+  const quickAlertBtn = btn("一键配告警", () => {
     const selOpt = store.options && store.selectedIndex >= 0 ? store.options[store.selectedIndex] : null;
     const rawName = store.value && selOpt ? String(selOpt.textContent || "").trim() : "";
     const targetName = rawName.replace(/-(prod|test|dev|staging|uat)$/i, "");

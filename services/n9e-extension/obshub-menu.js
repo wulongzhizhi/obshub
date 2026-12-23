@@ -16,7 +16,7 @@
       title: "快速接入",
       icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
       items: [
-        { title: "🚀 快速接入业务", href: "/view/onboarding" }
+        { title: "快速接入业务", href: "/view/onboarding" }
       ]
     },
     {
@@ -797,7 +797,7 @@
       const btn = document.getElementById("oadSaveBtn");
       if (btn && drawerState.canWrite) {
         btn.disabled = false;
-        btn.textContent = "💾 保存并启用告警";
+        btn.textContent = "保存并启用告警";
       }
     }
   }
@@ -826,7 +826,7 @@
     mask.innerHTML = `
       <div id="obshub-alert-drawer" role="dialog" aria-label="一键配置零代码告警">
         <div class="oad-head">
-          <h3>⚡ 一键配告警（零代码向导）</h3>
+          <h3 style="display:inline-flex;align-items:center;gap:7px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警（零代码向导）</span></h3>
           <button type="button" class="oad-btn" id="oadCloseBtn" style="height:28px;padding:0 10px;">✕</button>
         </div>
         <div class="oad-body">
@@ -912,7 +912,7 @@
         </div>
         <div class="oad-foot">
           <button type="button" class="oad-btn" id="oadCancelBtn">取消</button>
-          <button type="button" class="oad-btn oad-btn-primary" id="oadSaveBtn">💾 保存并启用告警</button>
+          <button type="button" class="oad-btn oad-btn-primary" id="oadSaveBtn">保存并启用告警</button>
         </div>
       </div>
     `;
@@ -1043,16 +1043,16 @@
       obshubApi("/rd/wizard/alerts", { method: "POST", body: JSON.stringify(p) }).then(({ ok, data }) => {
         if (!ok) {
           btn.disabled = !drawerState.canWrite;
-          btn.textContent = "💾 保存并启用告警";
+          btn.textContent = "保存并启用告警";
           msgEl.className = "oad-msg is-err";
           msgEl.textContent = data.error || "保存告警规则失败";
           return;
         }
-        const okText = (data.action === "updated" ? "✅ 已更新现有告警规则：" : "✅ 已创建并启用告警规则：") + (data.name || "");
+        const okText = (data.action === "updated" ? "已更新现有告警规则：" : "已创建并启用告警规则：") + (data.name || "");
         msgEl.className = "oad-msg is-ok";
         msgEl.innerHTML = escHtml(okText) + ' <a href="/alert-rules" style="color:inherit;text-decoration:underline;margin-left:6px;font-weight:600;">查看规则 ↗</a>';
         btn.disabled = false;
-        btn.textContent = "✅ 已保存（1.5s 后关闭）";
+        btn.textContent = "已保存（1.5s 后关闭）";
         checkAlertSteward(true);
         drawerState.autoCloseTimer = setTimeout(() => {
           drawerState.autoCloseTimer = null;
@@ -1074,7 +1074,7 @@
       const c = ctx || {};
       const mask = ensureAlertDrawer();
       const saveBtnInit = document.getElementById("oadSaveBtn");
-      if (saveBtnInit) saveBtnInit.textContent = "💾 保存并启用告警";
+      if (saveBtnInit) saveBtnInit.textContent = "保存并启用告警";
       const msgEl = document.getElementById("oadMsg");
       msgEl.className = "oad-msg";
       msgEl.textContent = "";
@@ -1159,11 +1159,11 @@
       banner.innerHTML = `
         <div class="osb-top">
           <div>
-            <strong>✨ 智能告警管家</strong>：检测到 <strong>${data.uncovered_count}</strong> 个已接入资产尚未配置核心告警（${(data.uncovered_services || []).length} 个业务，${(data.uncovered_hosts || []).length} 台主机），建议立即开启标准防护包避免“无告警裸奔”。
+            <strong style="display:inline-flex;align-items:center;gap:5px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>智能告警管家</span></strong>：检测到 <strong>${data.uncovered_count}</strong> 个已接入资产尚未配置核心告警（${(data.uncovered_services || []).length} 个业务，${(data.uncovered_hosts || []).length} 台主机），建议立即开启标准防护包避免“无告警裸奔”。
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             ${canWrite
-              ? '<button type="button" class="oad-btn oad-btn-primary" id="osbEnablePackBtn" style="height:28px;padding:0 12px;font-size:12px;">⚡ 一键开启标准防护包</button>'
+              ? '<button type="button" class="oad-btn oad-btn-primary" id="osbEnablePackBtn" style="height:28px;padding:0 12px;font-size:12px;">一键开启标准防护包</button>'
               : '<span style="font-size:11.5px;opacity:0.75;">（只读账号无权一键开通）</span>'}
             <button type="button" class="oad-btn" id="osbSnoozeBtn" style="height:28px;padding:0 10px;font-size:12px;">7 天内不再提示</button>
             <button type="button" class="oad-btn" id="osbCloseBtn" style="height:28px;padding:0 8px;font-size:12px;">✕</button>
@@ -1198,14 +1198,14 @@
           obshubApi("/rd/wizard/alerts/pack", { method: "POST", body: JSON.stringify({ targets: picked }) }).then(({ ok: pOk, data: pData }) => {
             if (!pOk) {
               enableBtn.disabled = false;
-              enableBtn.textContent = "⚡ 一键开启标准防护包";
+              enableBtn.textContent = "一键开启标准防护包";
               if (inlineMsg) {
                 inlineMsg.className = "oad-msg is-err";
                 inlineMsg.textContent = "开通失败：" + (pData.error || "请检查夜莺服务状态");
               }
               return;
             }
-            banner.innerHTML = '<div class="osb-top"><div>✅ <strong>标准防护包已生效</strong>：新建 ' + (pData.created || 0) + " 条、更新 " + (pData.updated || 0) + ' 条告警规则（幂等不重复）。</div><button type="button" class="oad-btn" id="osbDoneClose" style="height:26px;padding:0 8px;">✕</button></div>';
+            banner.innerHTML = '<div class="osb-top"><div><strong>标准防护包已生效</strong>：新建 ' + (pData.created || 0) + " 条、更新 " + (pData.updated || 0) + ' 条告警规则（幂等不重复）。</div><button type="button" class="oad-btn" id="osbDoneClose" style="height:26px;padding:0 8px;">✕</button></div>';
             document.getElementById("osbDoneClose").onclick = hideStewardBanner;
           });
         };

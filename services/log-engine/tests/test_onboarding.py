@@ -128,13 +128,50 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertIn('contains(lvl_hdr, "[error]")', toml_res["toml"])
         self.assertIn('contains(lvl_hdr, "[warn]")', toml_res["toml"])
 
-        # Idempotent re-submit updates revision instead of duplicating tasks/stores
+        # Duplicate (service_name, env) without allow_overwrite/edit_record_id MUST return 409 Conflict
+        with self.assertRaises(onboarding.ConflictProblem) as dup_ctx:
+            onboarding.create_onboarding(
+                self.db,
+                ADMIN_ACTOR,
+                {
+                    "service_name": "order-service",
+                    "env": "test",
+                    "node_mode": "online",
+                    "hosts": ["app-node-01"],
+                    "log_paths": ["/data/app/order/logs/*.log"],
+                    "log_preset": "springboot",
+                },
+            )
+        self.assertEqual(dup_ctx.exception.status, 409)
+        self.assertEqual(dup_ctx.exception.code, "DUPLICATE_SERVICE_ONBOARDING")
+        self.assertEqual(dup_ctx.exception.existing["id"], res1["id"])
+
+        # Different service_name with overlapping host+path MUST return 409 LOG_PATH_CONFLICT
+        with self.assertRaises(onboarding.ConflictProblem) as path_ctx:
+            onboarding.create_onboarding(
+                self.db,
+                ADMIN_ACTOR,
+                {
+                    "service_name": "order-service-v2",
+                    "env": "test",
+                    "node_mode": "online",
+                    "hosts": ["app-node-01"],
+                    "log_paths": ["/data/app/order/logs/error.log"],
+                    "log_preset": "springboot",
+                },
+            )
+        self.assertEqual(path_ctx.exception.status, 409)
+        self.assertEqual(path_ctx.exception.code, "LOG_PATH_CONFLICT")
+        self.assertTrue(path_ctx.exception.conflicts)
+
+        # Idempotent re-submit with edit_record_id updates revision instead of duplicating tasks/stores
         res2 = onboarding.create_onboarding(
             self.db,
             ADMIN_ACTOR,
             {
                 "service_name": "order-service",
                 "env": "test",
+                "edit_record_id": res1["id"],
                 "node_mode": "online",
                 "hosts": ["app-node-01"],
                 "log_paths": ["/data/app/order/logs/*.log", "/data/app/order/logs/err.log"],
@@ -147,6 +184,31 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertEqual(res2["id"], res1["id"])
         self.assertEqual(res2["vector_tasks"][0]["revision"], 2)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM collector_vector_tasks").fetchone()[0], 1)
+
+        # Shrinking hosts disables orphan Vector task on removed node
+        collector_hub.record_heartbeat(
+            self.db,
+            {"host": "app-node-02", "ip": "10.0.0.12", "host_group": "test", "vector_status": "running"},
+        )
+        res3 = onboarding.create_onboarding(
+            self.db,
+            ADMIN_ACTOR,
+            {
+                "service_name": "order-service",
+                "env": "test",
+                "allow_overwrite": True,
+                "node_mode": "online",
+                "hosts": ["app-node-02"],
+                "log_paths": ["/data/app/order/logs/*.log"],
+                "log_preset": "springboot",
+            },
+        )
+        self.assertEqual(len(res3["disabled_orphan_tasks"]), 1)
+        old_enabled = self.db.execute(
+            "SELECT enabled FROM collector_vector_tasks WHERE id=?",
+            (res3["disabled_orphan_tasks"][0],),
+        ).fetchone()[0]
+        self.assertEqual(old_enabled, 0)
 
     def test_new_server_generates_one_liner_and_all_otel_languages(self):
         res = onboarding.create_onboarding(

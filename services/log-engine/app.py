@@ -222,12 +222,18 @@ def _extract_error_payload(exc: Exception) -> tuple[int, dict]:
     field = getattr(exc, "field", None)
     code = getattr(exc, "code", None)
     errors = getattr(exc, "errors", None)
+    existing = getattr(exc, "existing", None)
+    conflicts = getattr(exc, "conflicts", None)
     if field:
         payload["field"] = field
     if code:
         payload["code"] = code
     if errors:
         payload["errors"] = errors
+    if existing is not None:
+        payload["existing"] = existing
+    if conflicts is not None:
+        payload["conflicts"] = conflicts
     return st, payload
 
 

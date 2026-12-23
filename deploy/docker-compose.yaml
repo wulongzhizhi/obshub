@@ -17,7 +17,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-config-init
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-1234}"
@@ -100,7 +100,7 @@ services:
     build:
       context: ../services/n9e
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-n9e:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-n9e:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-n9e
     restart: unless-stopped
     environment:
@@ -119,7 +119,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-bootstrap
     restart: "no"
     environment:
@@ -149,7 +149,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-log-engine
     restart: unless-stopped
     environment:
@@ -208,7 +208,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-log-transfer
     restart: unless-stopped
     environment:
@@ -247,7 +247,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-ssl-monitor
     restart: unless-stopped
     environment:
@@ -267,7 +267,7 @@ services:
     build:
       context: ../services/categraf
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-self-categraf
     restart: unless-stopped
     environment:
@@ -327,7 +327,7 @@ services:
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-gateway:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-gateway:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-gateway
     restart: unless-stopped
     ports:

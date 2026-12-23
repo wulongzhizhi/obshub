@@ -38,7 +38,7 @@ services:
       - "15"
 
   obshub-agent-categraf:
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.3.18}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.4.0}"
     container_name: obshub-agent-categraf
     restart: unless-stopped
     network_mode: host

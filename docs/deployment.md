@@ -111,9 +111,9 @@ ObsHub 平台 5 个核心镜像统一托管于 `ghcr.io/wulongzhizhi/`（或内�
 
 | 类别 | 镜像名 | 锁定版本 / 说明 |
 | --- | --- | --- |
-| **ObsHub 平台镜像（5 个）** | `obshub-gateway`、`obshub-log-engine`、`obshub-ssl-monitor` | `${OBSHUB_TAG:-v0.3.18}`（其中 `config-init` / `bootstrap` 复用 `obshub-ssl-monitor`） |
-| | `obshub-n9e` | `${OBSHUB_TAG:-v0.3.18}`（同时打 `:v9.4.0`，基于 Nightingale `v9.4.0`） |
-| | `obshub-categraf` | `${OBSHUB_TAG:-v0.3.18}`（同时打 `:v0.5.29`，Alpine 精简版，体积较官方 656 MB 缩减至 ~281 MB，省 ~375 MB） |
+| **ObsHub 平台镜像（5 个）** | `obshub-gateway`、`obshub-log-engine`、`obshub-ssl-monitor` | `${OBSHUB_TAG:-v0.4.0}`（其中 `config-init` / `bootstrap` 复用 `obshub-ssl-monitor`） |
+| | `obshub-n9e` | `${OBSHUB_TAG:-v0.4.0}`（同时打 `:v9.4.0`，基于 Nightingale `v9.4.0`） |
+| | `obshub-categraf` | `${OBSHUB_TAG:-v0.4.0}`（同时打 `:v0.5.29`，Alpine 精简版，体积较官方 656 MB 缩减至 ~281 MB，省 ~375 MB） |
 | **公共中间件镜像** | `mysql` / `redis` / `victoriametrics` | `8.4` / `7.4-alpine` / `v1.79.12` |
 | | `jaegertracing/all-in-one` / `otel-collector-contrib` | `1.62.0` / `0.114.0` |
 | | `elasticsearch` / `kafka` / `zookeeper` *(full)* | `8.5.3` / `2.13-2.8.1` / `3.9` |
@@ -123,11 +123,11 @@ ObsHub 平台 5 个核心镜像统一托管于 `ghcr.io/wulongzhizhi/`（或内�
 * **GitLab CI/CD**（[.gitlab-ci.yml](../.gitlab-ci.yml)）：在 GitLab `Settings -> CI/CD -> Variables` 配置 `CI_REGISTRY` / `CI_REGISTRY_USER` / `CI_REGISTRY_PASSWORD`（国内构建机可附加 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`），自动构建并推送上述 5 个镜像。
 
 ### 3. 触发构建与使用镜像
-* 推送代码到 `main` 分支或打 Git Tag（如 `v0.3.18`）时，流水线会自动构建并打上 `<VERSION>` 与 `latest` 标签。
+* 推送代码到 `main` 分支或打 Git Tag（如 `v0.4.0`）时，流水线会自动构建并打上 `<VERSION>` 与 `latest` 标签。
 * 目标服务器拉取运行时，只需在 `deploy/.env` 中设置：
   ```env
   OBSHUB_REGISTRY=registry.example.com/ops/obshub
-  OBSHUB_TAG=v0.3.18
+  OBSHUB_TAG=v0.4.0
   ```
   然后执行 `docker compose pull && docker compose up -d` 即可完成零源码部署与升级。
 

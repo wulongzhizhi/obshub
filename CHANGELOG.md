@@ -2,6 +2,24 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.0] - 2026-12-23
+
+### 零门槛三步业务接入、零代码告警、AI 多维根因诊断与分级受控自愈（OpenSpec 里程碑大版本）
+- **Phase 1 · 零门槛业务接入、调用链 RED 指标化与场景化零代码告警**：
+  - **OTel RED 黄金指标桥接（`deploy/otel-collector.yaml`）**：启用内置 `spanmetrics` connector 直写 VictoriaMetrics（配置 `dimensions_cache_size: 1000` 基数保护），零新增容器为所有链路服务自动生成接口级 QPS / 5xx 错误率 / P95 耗时指标。
+  - **三步图形化快速接入向导（`services/log-engine/engine/onboarding.py`, `static/onboarding.html`）**：内置 SpringBoot / Nginx / Python / Go / JSON 5 类解析预设与 6 语言 OTel 挂载参数，支持测试库（`test-*`）共享复用、3 层防重与路径重叠拦截、路径穿越及敏感系统目录黑名单、在线节点 15 秒 Vector 热下发、Nginx 精准与静默探活。
+  - **零代码告警向导与智能告警管家（`services/log-engine/engine/alert_wizard.py`, `obshub-menu.js`）**：5 类故障意图双向编译 PromQL、过去 24h VictoriaMetrics 真实历史基线阈值建议（无数据时诚实降级）、全局「一键配告警」抽屉及「智能告警管家」未覆盖资产一键防护包。
+  - **网关首屏降载与视觉统一（`services/gateway/nginx.conf.template`, `obshub-menu.js`）**：环回层 `proxy_cache` + `gzip -9` + `304` 校验、`?bv=1` 缓存解耦、31.6MB 中文字体 `204` 降载回退至系统原生字体，全站图标统一为企业级单色线性 SVG。
+- **Phase 2 · AI 告警伴随多维根因诊断（`services/log-engine/engine/ai_alert_diagnoser.py`, `obshub-menu.js`）**：
+  - 告警回调 `POST /rd/ai/alert-webhook` 自动并行聚合 `[T - 3m, T + 1m]` 窗口内的 VictoriaMetrics 指标波动、Top 10 去重 ERROR 日志堆栈与 Jaeger Top 5 异常/慢 Trace Span，持久化至 `rd_ai_diagnoses`（SQLite / MySQL 双方言兼容）。
+  - 强制出站前本地敏感凭据脱敏（Bearer/Basic Token、密码、AK/SK、JWT、DSN、PEM 私钥、手机号替换为 `[REDACTED]`）、同规则+同对象 5 分钟防抖缓存防告警风暴、12 秒硬超时无损降级为确定性三态证据卡。
+  - 自动对接 `/obshub-ai` 已配置大模型输出结构化根因 JSON，支持飞书/钉钉签名卡片回推及告警页「AI 告警根因诊断」工具条与抽屉（附一键跳转日志时间线与调用链瀑布图深链），暴露 `/rd/ai/metrics` 自观测指标。
+- **Phase 3 · 留证优先与三级受控告警自愈（`services/log-engine/engine/self_healing.py`, `static/self-healing.html`, `obshub-menu.js`）**：
+  - 新增 `rd_heal_playbooks` 与 `rd_heal_executions` 增量表及 L1（仅诊断）/ L2（低风险自动）/ L3（人工一键审批）严格状态机，自动与 `/rd/ai/alert-webhook` 及「一键配告警」抽屉联动。
+  - 实现**前置现场留证（Forensics First，强依赖留证失败中止重启）**、**15 分钟单目标冷却锁（`COOLDOWN_SKIPPED`）**与 **30% 集群爆炸半径防雪崩熔断（`CIRCUIT_BROKEN`）**。
+  - 封装 4 类参数强校验白名单幂等剧本（`disk_safe_cleanup`、`container_forensic_restart`、`collector_self_recover`、`gateway_ip_rate_limit` [仅 L3]），严格拦截自由 Shell 字段、路径穿越及有状态数据库容器 L2 自动重启；默认审计演练模式（`OBSHUB_HEAL_IBEX_ENABLED=0`），提供 `/view/self-healing` 自愈战报与现场留证中心及 `/rd/heal/metrics`。
+- **测试与验证**：全量单元与 HTTP 端到端测试 **26/26 通过**（覆盖路径安全、24h 基线、脱敏/防抖/超时降级、冷却锁/爆炸半径熔断/留证中止/L3 审批与 MySQL 8 严格模式 DDL）。
+
 ## [v0.3.18] - 2026-12-22
 
 ### ObsHub 原创品牌图标、路由统一与网关性能优化（`services/gateway`, `services/n9e-extension` `v0.3.23`）

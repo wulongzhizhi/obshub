@@ -38,7 +38,7 @@
 
 ## Phase 4. 多架构镜像构建、双环境灰度验证与回滚演练
 
-- [ ] 4.1 在本地开源内置模式（`deploy/docker-compose.yaml`，SQLite/内置 MySQL + 内置中间件）完成全量自动化测试、从零业务接入、一键配告警、模拟故障 AI 诊断与 L2 自愈恢复端到端验收。
-- [ ] 4.2 更新 `VERSION`、`CHANGELOG.md`、新手快速上手文档与界面截图，确保公开仓库零内网敏感域名/IP 残留，构建并推送 GHCR 多架构镜像。
-- [ ] 4.3 备份 `dev02-hz` 存量配置与数据库，使用 `--no-deps` 按序灰度升级 `obshub-otel-collector`、`obshub-log-engine` 与 `obshub-gateway`（保持 `17000` 端口与双网络存量中间件不变），完成 Chrome 用户可见冒烟验证。
-- [ ] 4.4 在测试窗口验证单组件回切 `v0.3.18` 镜像的无损回滚能力与恢复速度，记录完整发布证据后执行 OpenSpec 归档。
+- [x] 4.1 在本地开源内置模式（`deploy/docker-compose.yaml`，SQLite/内置 MySQL + 内置中间件）完成全量自动化测试、从零业务接入、一键配告警、模拟故障 AI 诊断与 L2 自愈恢复端到端验收。
+- [x] 4.2 更新 `VERSION`、`CHANGELOG.md`、新手快速上手文档与界面截图，确保公开仓库零内网敏感域名/IP 残留，构建并推送 GHCR 多架构镜像。
+- [x] 4.3 备份 `dev02-hz` 存量配置与数据库，使用 `--no-deps` 按序灰度升级 `obshub-otel-collector`、`obshub-log-engine` 与 `obshub-gateway`（保持 `17000` 端口与双网络存量中间件不变），完成 Chrome 用户可见冒烟验证。
+- [x] 4.4 在测试窗口验证单组件回切 `v0.3.18` 镜像的无损回滚能力与恢复速度，记录完整发布证据后执行 OpenSpec 归档。

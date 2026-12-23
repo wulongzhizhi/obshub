@@ -10,10 +10,12 @@
 
 | 能力域 | 底层引擎 | 核心能力 |
 | --- | --- | --- |
+| **快速接入向导** | `services/log-engine` (`onboarding`) | 3 步图形化业务接入（5 类日志模板 + 6 语言 OTel 参数 + 在线节点 15s Vector 热下发 + 实时首条日志/链路探活 + 路径安全防护） |
 | **监控驾驶舱** | `services/log-engine` (`cockpit_bff`) | 4 层聚合视图（监控总屏 / 业务监控 / 基础设施 / 中间件监控），基于 VictoriaMetrics + N9E + SSL 实时聚合与下钻 |
-| **指标、告警与 AI** | `Nightingale v9` + `VictoriaMetrics` | 指标查询、多数据源仪表盘、统一告警流水线、通知渠道、自愈与 AI Agent |
+| **零代码告警与 AI 诊断** | `Nightingale v9` + `alert_wizard` + `ai_alert_diagnoser` | 5 类意图免写 PromQL + 24h 基线建议 + 智能告警管家；告警触发自动串联 `[T-3m, T+1m]` 指标/日志/链路、本地脱敏、5m 防抖与 12s 超时降级 |
+| **分级受控自愈** | `services/log-engine` (`self_healing`) | L1/L2/L3 分级状态机、前置现场留证（Forensics First）、15m 冷却锁 + 30% 爆炸半径熔断、4 类白名单幂等剧本与 `/view/self-healing` 战报审批中心 |
 | **日志管理与采集** | `services/log-engine`（源自 `yxl-slim`） | 多环境隔离（`test`/`prod`/自定义）、日志库、多行堆栈合并、业务时间戳还原、Vector/Categraf 策略下发、Kafka/ES 检索与配额死信 |
-| **分布式链路追踪** | `OTel Collector` + `Jaeger` | OTLP gRPC/HTTP 接入、噪声 Span 过滤、错误/5xx/慢请求尾采样、调用链瀑布图与「TraceID ↔ 关联日志」双向跳转 |
+| **分布式链路追踪** | `OTel Collector` + `Jaeger` | OTLP gRPC/HTTP 接入、`spanmetrics` 自动转 RED 黄金指标、噪声 Span 过滤、尾采样、调用链瀑布图与「TraceID ↔ 关联日志」双向跳转 |
 | **SSL 证书到期监控** | `services/ssl-monitor` | `.pem/.crt` 证书导入解析、域名端口远程 TLS 探测、定时自动巡检，暴露 `/metrics` 直连夜莺告警 |
 
 ---

@@ -259,7 +259,19 @@
     const logFrame = document.getElementById("obshub-iframe-log");
     if (!logFrame || logFrame.getAttribute("src")) return;
     prewarmed = true;
-    logFrame.setAttribute("src", "/view/search?embed=1&theme=" + currentTheme());
+    let initHref = "/view/search";
+    const h = window.location.hash ? window.location.hash.slice(1) : "";
+    if (
+      h.startsWith("/view/") &&
+      !h.startsWith("/view/cockpit") &&
+      !h.startsWith("/view/onboarding")
+    ) {
+      initHref = h;
+    }
+    logFrame.setAttribute(
+      "src",
+      initHref + (initHref.includes("?") ? "&" : "?") + "embed=1&theme=" + currentTheme()
+    );
   }
 
   function showEmbedded(href) {
@@ -341,12 +353,16 @@
         } catch (_) {}
       }
       if (!navigated) {
-        if (logFrame.getAttribute("src") && logFrame.dataset.loaded !== "1") {
+        const targetSrc = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+        const curSrc = logFrame.getAttribute("src") || "";
+        if (curSrc && curSrc === targetSrc && logFrame.dataset.loaded !== "1") {
           logFrame.dataset.pendingHref = href;
           if (bar) bar.style.display = "block";
         } else {
+          delete logFrame.dataset.pendingHref;
+          logFrame.dataset.loaded = "0";
           if (bar) bar.style.display = "block";
-          logFrame.setAttribute("src", href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme);
+          logFrame.setAttribute("src", targetSrc);
         }
       }
     } else {

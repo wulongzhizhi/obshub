@@ -474,12 +474,33 @@ def _reuse_existing_store(db, actor, store_id: int) -> dict:
     sname = str(row["name"])
     key_row = db.execute("SELECT api_key FROM collector_store_keys WHERE store_id=?", (sid,)).fetchone()
     api_key = key_row["api_key"] if key_row else ""
+    key_auto_bound = False
+    if not api_key:
+        # Only auto-rotate & bind when this existing store has zero active Vector tasks,
+        # so we never disrupt existing external shippers while making unused standard stores plug-and-play.
+        task_cnt = 0
+        try:
+            task_cnt = int(
+                db.execute("SELECT COUNT(*) FROM collector_vector_tasks WHERE store_id=?", (sid,)).fetchone()[0] or 0
+            )
+        except Exception:
+            task_cnt = 0
+        if task_cnt == 0:
+            try:
+                st, rot = logdata.dispatch(db, "POST", f"/rd/stores/{sid}/rotate-key", {}, {}, actor)
+                if st == 200 and isinstance(rot, dict) and rot.get("api_key"):
+                    api_key = str(rot["api_key"])
+                    collector_hub.bind_store_key(db, actor, sid, api_key)
+                    key_auto_bound = True
+            except Exception:
+                pass
     return {
         "store_id": sid,
         "store_name": sname,
         "created": False,
         "reused": True,
         "key_bound": bool(api_key),
+        "key_auto_bound": key_auto_bound,
         "n9e_sync": {"ok": True, "detail": "existing-store"},
     }
 

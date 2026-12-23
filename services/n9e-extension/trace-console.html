@@ -575,6 +575,7 @@
       <svg id="searchIcon" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
       <span id="searchBtnText">查询</span>
     </button>
+    <button class="btn-xs" id="toolbarAlertBtn" onclick="openAlertWizardForTrace()" title="为当前服务一键配置零代码告警" style="height:30px;padding:0 10px;">⚡ 一键配告警</button>
     <span class="tz-tag">UTC+8 · 24小时制</span>
   </div>
 
@@ -1106,7 +1107,17 @@ function renderSelectedTrace() {
       const isCol = collapsedSpans.has(node.spanID);
       const selCls = node.spanID === selectedSpanId ? "selected" : "";
       const errCls = node.isErr ? "is-err" : "";
-      const lblLeft = leftPct > 70 ? `right:${(100 - leftPct + 1).toFixed(2)}%` : `left:${Math.min(92, leftPct + widthPct + 0.8).toFixed(2)}%`;
+      const endPct = leftPct + widthPct;
+      let lblStyle = `left:${Math.min(84, endPct + 0.8).toFixed(2)}%`;
+      if (endPct > 84) {
+        if (widthPct >= 18) {
+          lblStyle = `right:${Math.max(0.8, 100 - endPct + 1).toFixed(2)}%;color:#fff;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,0.45)`;
+        } else if (leftPct > 20) {
+          lblStyle = `right:${(100 - leftPct + 1).toFixed(2)}%`;
+        } else {
+          lblStyle = `right:4px`;
+        }
+      }
 
       return `<div class="wf-row ${selCls} ${errCls}" onclick="openSpanDrawer('${esc(node.spanID)}')">
         <div class="wf-name" style="padding-left:${depth * 14}px">
@@ -1121,7 +1132,7 @@ function renderSelectedTrace() {
         <div class="wf-num"><strong>${esc(fmtDurUs(node.durationUs))}</strong></div>
         <div class="wf-track">
           <div class="wf-bar" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;background:${color}"></div>
-          <span class="wf-bar-lbl" style="${lblLeft}">${esc(fmtDurUs(node.durationUs))}</span>
+          <span class="wf-bar-lbl" style="${lblStyle}">${esc(fmtDurUs(node.durationUs))}</span>
         </div>
       </div>`;
     }).join("")}

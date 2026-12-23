@@ -622,7 +622,12 @@
     let previewName = suggested;
     if (state.storeMode === "existing") {
       const chosen = stores.find((s) => Number(s.id) === Number(state.selectedStoreId));
-      previewName = chosen ? chosen.name + "（复用）" : suggested;
+      const recId = pickRecommendedStoreId();
+      if (chosen) {
+        previewName = Number(chosen.id) === recId
+          ? chosen.name + "（推荐复用）"
+          : chosen.name + "（默认复用，下一步可切换或新建）";
+      }
     } else if (newInp && newInp.value.trim()) {
       previewName = newInp.value.trim().toLowerCase() + "（新建）";
     }

@@ -302,7 +302,8 @@ class TestGuidedOnboarding(unittest.TestCase):
         gw_store = next(s for s in meta["stores"] if s["name"] == "test-edge-gateway")
         self.assertEqual(rec_sid, gw_store["id"])
 
-        # 4. Onboard nginx-test reusing test-edge-gateway (zero new store created)
+        # 4. Onboard nginx-test reusing test-edge-gateway (zero new store created, auto-binds collector key for unused store!)
+        self.assertIsNone(self.db.execute("SELECT api_key FROM collector_store_keys WHERE store_id=?", (gw_store["id"],)).fetchone())
         res = onboarding.create_onboarding(
             self.db,
             ADMIN_ACTOR,
@@ -320,6 +321,9 @@ class TestGuidedOnboarding(unittest.TestCase):
         )
         self.assertFalse(res["store"]["created"])
         self.assertTrue(res["store"]["reused"])
+        self.assertTrue(res["store"]["key_bound"])
+        self.assertTrue(res["store"]["key_auto_bound"])
+        self.assertIsNotNone(self.db.execute("SELECT api_key FROM collector_store_keys WHERE store_id=?", (gw_store["id"],)).fetchone())
         self.assertEqual(res["store"]["store_name"], "test-edge-gateway")
         self.assertIn("service_name", res["log_link"])
 

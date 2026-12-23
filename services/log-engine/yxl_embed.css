@@ -1415,3 +1415,33 @@ html[data-n9e-theme="dark"] body:has(.shell) .lq-env-btn.active[data-color="purp
   background: rgba(139, 92, 246, 0.22) !important;
   color: #c4b5fd !important;
 }
+
+/* ============================================================================
+ * 12. Responsive Ops Table (1280px laptop viewport protection — v0.4.0)
+ * ============================================================================ */
+body:has(.shell) .tablebox.op-grid {
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+body:has(.shell) .tablebox.op-grid table {
+  width: 100%;
+  border-collapse: collapse;
+}
+body:has(.shell) .tablebox.op-grid td {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body:has(.shell) .tablebox.op-grid td.op-row-actions {
+  max-width: none !important;
+  overflow: visible !important;
+  white-space: nowrap !important;
+  display: table-cell !important;
+}
+body:has(.shell) .tablebox.op-grid td.op-row-actions button {
+  margin-right: 4px;
+  padding: 3px 8px !important;
+  font-size: 12px !important;
+}

@@ -199,6 +199,8 @@ class TestGuidedOnboarding(unittest.TestCase):
         self.assertEqual(v0["status"], "waiting")
         self.assertFalse(v0["log"]["ready"])
         self.assertFalse(v0["trace"]["ready"])
+        self.assertTrue(v0["dispatch"]["ready"])
+        self.assertGreater(v0["checked_at"], 0)
         self.assertTrue(len(v0["troubleshooting"]) >= 2)
 
         # 2. Insert a real log event within last 5 minutes -> partial (log ready, trace waiting)

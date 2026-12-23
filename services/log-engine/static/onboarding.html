@@ -99,7 +99,11 @@
 
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-    padding: 18px 20px; margin-bottom: 16px;
+    padding: 18px 20px; margin-bottom: 16px; transition: box-shadow 220ms, border-color 220ms;
+  }
+  .card.is-highlight {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft);
   }
   .card-title {
     font-size: 14.5px; font-weight: 700; margin-bottom: 14px;
@@ -335,7 +339,10 @@
     <div class="card" id="resultCard">
       <div class="card-title">
         <span>📡 接入状态与实时探活</span>
-        <button class="btn btn-ghost btn-sm" id="btnRefreshVerify" type="button" style="display:none;" onclick="pollVerify(true)">刷新探活</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="lastCheckedAt" style="font-size:11.5px;color:var(--muted);font-weight:400;"></span>
+          <button class="btn btn-ghost btn-sm" id="btnRefreshVerify" type="button" style="display:none;" onclick="pollVerify(true)">刷新探活</button>
+        </div>
       </div>
       <div id="resultEmpty" style="color:var(--muted);font-size:12.5px;padding:12px 0;">
         完成左侧 3 步并提交后，这里将展示：
@@ -350,7 +357,16 @@
         <div class="probe-box">
           <div class="probe-row">
             <div>
-              <div style="font-weight:600;">日志首条数据探活（近 5 分钟）</div>
+              <div style="font-weight:600;">1. 采集配置与节点下发</div>
+              <div style="font-size:11.5px;color:var(--muted);" id="probeDispatchDetail">正在校验节点同步状态…</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="badge badge-ok" id="probeDispatchBadge">✅ 已配置</span>
+            </div>
+          </div>
+          <div class="probe-row">
+            <div>
+              <div style="font-weight:600;">2. 日志首条数据探活（近 5 分钟）</div>
               <div style="font-size:11.5px;color:var(--muted);" id="probeLogDetail">检测中…</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -360,7 +376,7 @@
           </div>
           <div class="probe-row" id="probeTraceRow">
             <div>
-              <div style="font-weight:600;">调用链首条数据探活（近 5 分钟）</div>
+              <div style="font-weight:600;">3. 调用链首条数据探活（近 5 分钟）</div>
               <div style="font-size:11.5px;color:var(--muted);" id="probeTraceDetail">检测中…</div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
@@ -563,6 +579,21 @@
         state.pathTouched = false;
         presetEl.querySelectorAll(".preset-card").forEach((x) => x.classList.remove("selected"));
         card.classList.add("selected");
+        // Smart preset -> OTel trace linkage (Nginx/Plain default off; SpringBoot/Python/Go match language)
+        const traceChk = document.getElementById("chkTrace");
+        if (p.id === "nginx-access" || p.id === "plain-multiline") {
+          traceChk.checked = false;
+        } else {
+          traceChk.checked = true;
+          const langMap = { "springboot": "java", "python-traceback": "python", "go-zap-json": "go" };
+          if (langMap[p.id]) {
+            state.traceLang = langMap[p.id];
+            document.querySelectorAll("#traceLangChips .chip").forEach((x) => {
+              x.classList.toggle("selected", x.dataset.lang === state.traceLang);
+            });
+          }
+        }
+        toggleTraceLang();
         updateStorePreview();
       };
       presetEl.appendChild(card);
@@ -574,6 +605,7 @@
     (meta.trace_languages || []).forEach((l) => {
       const c = document.createElement("div");
       c.className = "chip" + (l.id === state.traceLang ? " selected" : "");
+      c.dataset.lang = l.id;
       c.textContent = l.name;
       c.onclick = () => {
         state.traceLang = l.id;
@@ -642,7 +674,7 @@
     }
   };
 
-  function renderResultPanel(res) {
+  function renderResultPanel(res, manualToast) {
     state.activeRecordId = res.id;
     state.activeResult = res;
     document.getElementById("resultEmpty").style.display = "none";
@@ -694,7 +726,7 @@
     });
 
     document.getElementById("btnConfigAlertForSvc").onclick = () => openAlertDrawer(rec.service_name, rec.env);
-    startVerifyLoop();
+    startVerifyLoop(Boolean(manualToast));
   }
 
   window.inspectRecord = function (id, svc, env, storeId, traceEnabled) {
@@ -702,84 +734,127 @@
       id,
       record: { id, service_name: svc, env, store_id: storeId, store_name: svc + "-" + env, trace_enabled: traceEnabled },
       sync_hint: "正在实时探测最近 5 分钟数据到达状态…",
-    });
+    }, true);
+    const card = document.getElementById("resultCard");
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      card.classList.remove("is-highlight");
+      void card.offsetWidth;
+      card.classList.add("is-highlight");
+      setTimeout(() => card.classList.remove("is-highlight"), 1200);
+    }
   };
 
-  function startVerifyLoop() {
+  function startVerifyLoop(manual) {
     clearInterval(state.verifyTimer);
-    pollVerify(false);
+    pollVerify(Boolean(manual));
     state.verifyTimer = setInterval(() => pollVerify(false), 4000);
   }
 
   window.pollVerify = async function (manual) {
     if (!state.activeRecordId) return;
-    const { ok, data } = await api("/rd/wizard/onboarding/" + state.activeRecordId + "/verify");
-    if (!ok) {
-      if (manual) showToast("探活失败：" + (data.error || "服务暂不可用"));
-      return;
+    const btn = document.getElementById("btnRefreshVerify");
+    if (manual && btn) {
+      btn.disabled = true;
+      btn.textContent = "探活中…";
     }
-    const logInfo = data.log || {};
-    const logBadge = document.getElementById("probeLogBadge");
-    const logDetail = document.getElementById("probeLogDetail");
-    const btnLog = document.getElementById("btnJumpLog");
-    if (logInfo.ready) {
-      logBadge.className = "badge badge-ok";
-      logBadge.textContent = "✅ 已收到首条数据";
-      logDetail.textContent = "最近 5 分钟已入库 " + (logInfo.count_5m || 1) + " 条日志";
-      btnLog.style.display = "inline-flex";
-      btnLog.onclick = () => {
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({ type: "obshub-open-logs", href: logInfo.link }, window.location.origin);
-        } else {
-          window.location.href = logInfo.link;
-        }
-      };
-    } else {
-      logBadge.className = "badge badge-wait";
-      logBadge.textContent = "⏳ 等待数据接入…";
-      logDetail.textContent = "最近 5 分钟尚未查到新日志（已等待 " + (data.elapsed_sec || 0) + "s）";
-      btnLog.style.display = "none";
-    }
+    try {
+      const { ok, data } = await api("/rd/wizard/onboarding/" + state.activeRecordId + "/verify");
+      if (!ok) {
+        if (manual) showToast("探活失败：" + (data.error || "服务暂不可用"));
+        return;
+      }
+      const nowStr = new Date().toTimeString().slice(0, 8);
+      const checkedEl = document.getElementById("lastCheckedAt");
+      if (checkedEl) checkedEl.textContent = "上次检测 " + nowStr;
 
-    const trInfo = data.trace || {};
-    const trRow = document.getElementById("probeTraceRow");
-    trRow.style.display = trInfo.enabled ? "flex" : "none";
-    if (trInfo.enabled) {
-      const trBadge = document.getElementById("probeTraceBadge");
-      const trDetail = document.getElementById("probeTraceDetail");
-      const btnTr = document.getElementById("btnJumpTrace");
-      if (trInfo.ready) {
-        trBadge.className = "badge badge-ok";
-        trBadge.textContent = "✅ 已收到首条链路";
-        trDetail.textContent = "已检测到链路数据（来源：" + (trInfo.detail && trInfo.detail.source || "OTel") + "）";
-        btnTr.style.display = "inline-flex";
-        btnTr.onclick = () => {
+      const disp = data.dispatch || {};
+      const dispBadge = document.getElementById("probeDispatchBadge");
+      const dispDetail = document.getElementById("probeDispatchDetail");
+      if (dispBadge && dispDetail) {
+        dispBadge.className = disp.ready ? "badge badge-ok" : "badge badge-wait";
+        dispBadge.textContent = disp.ready ? "✅ 已下发同步" : "⏳ 待节点同步";
+        dispDetail.textContent = disp.summary || "日志库与采集策略已创建";
+      }
+
+      const logInfo = data.log || {};
+      const logBadge = document.getElementById("probeLogBadge");
+      const logDetail = document.getElementById("probeLogDetail");
+      const btnLog = document.getElementById("btnJumpLog");
+      if (logInfo.ready) {
+        logBadge.className = "badge badge-ok";
+        logBadge.textContent = "✅ 已收到首条数据";
+        logDetail.textContent = "最近 5 分钟已入库 " + (logInfo.count_5m || 1) + " 条日志";
+        btnLog.style.display = "inline-flex";
+        btnLog.onclick = () => {
           if (window.parent && window.parent !== window) {
-            window.parent.postMessage({ type: "obshub-open-logs", href: trInfo.link }, window.location.origin);
+            window.parent.postMessage({ type: "obshub-open-logs", href: logInfo.link }, window.location.origin);
           } else {
-            window.location.href = trInfo.link;
+            window.location.href = logInfo.link;
           }
         };
       } else {
-        trBadge.className = "badge badge-wait";
-        trBadge.textContent = "⏳ 等待链路接入…";
-        trDetail.textContent = "最近 5 分钟尚未查到该服务的 Trace Span";
-        btnTr.style.display = "none";
+        logBadge.className = "badge badge-wait";
+        logBadge.textContent = "⏳ 等待数据接入…";
+        logDetail.textContent = "最近 5 分钟尚未查到新日志（已等待 " + (data.elapsed_sec || 0) + "s）";
+        btnLog.style.display = "none";
       }
-    }
 
-    const trouble = data.troubleshooting || [];
-    const troubleBox = document.getElementById("troubleBox");
-    if (trouble.length && data.status !== "ready") {
-      troubleBox.style.display = "block";
-      document.getElementById("troubleList").innerHTML = trouble.map((t) => "<li>" + esc(t) + "</li>").join("");
-    } else {
-      troubleBox.style.display = "none";
-    }
+      const trInfo = data.trace || {};
+      const trRow = document.getElementById("probeTraceRow");
+      trRow.style.display = trInfo.enabled ? "flex" : "none";
+      if (trInfo.enabled) {
+        const trBadge = document.getElementById("probeTraceBadge");
+        const trDetail = document.getElementById("probeTraceDetail");
+        const btnTr = document.getElementById("btnJumpTrace");
+        if (trInfo.ready) {
+          trBadge.className = "badge badge-ok";
+          trBadge.textContent = "✅ 已收到首条链路";
+          trDetail.textContent = "已检测到链路数据（来源：" + (trInfo.detail && trInfo.detail.source || "OTel") + "）";
+          btnTr.style.display = "inline-flex";
+          btnTr.onclick = () => {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({ type: "obshub-open-logs", href: trInfo.link }, window.location.origin);
+            } else {
+              window.location.href = trInfo.link;
+            }
+          };
+        } else {
+          trBadge.className = "badge badge-wait";
+          trBadge.textContent = "⏳ 等待链路接入…";
+          trDetail.textContent = "最近 5 分钟尚未查到该服务的 Trace Span";
+          btnTr.style.display = "none";
+        }
+      }
 
-    if (data.status === "ready") {
-      clearInterval(state.verifyTimer);
-      loadMeta();
+      const trouble = data.troubleshooting || [];
+      const troubleBox = document.getElementById("troubleBox");
+      if (trouble.length && data.status !== "ready") {
+        troubleBox.style.display = "block";
+        document.getElementById("troubleList").innerHTML = trouble.map((t) => "<li>" + esc(t) + "</li>").join("");
+      } else {
+        troubleBox.style.display = "none";
+      }
+
+      if (manual) {
+        if (data.status === "ready") {
+          showToast("✅ 探活成功：日志" + (trInfo.enabled ? "与调用链" : "") + "已就绪！");
+        } else if (logInfo.ready) {
+          showToast("已刷新（" + nowStr + "）：✅ 已收到首条日志，链路等待中");
+        } else {
+          showToast("已刷新（" + nowStr + "）：" + (disp.ready ? "配置已下发，近 5 分钟暂无新日志写入" : "等待节点同步与日志写入"));
+        }
+      }
+
+      if (data.status === "ready") {
+        clearInterval(state.verifyTimer);
+        loadMeta();
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "刷新探活";
+      }
     }
   };
 

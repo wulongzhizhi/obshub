@@ -206,6 +206,9 @@
       .osb-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
       .osb-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(108, 83, 177, 0.3); background: rgba(255,255,255,0.7); font-size: 12px; cursor: pointer; }
       body.theme-dark .osb-chip { background: rgba(24,24,30,0.7); }
+      #obshub-global-toast { position: fixed; right: 22px; bottom: 22px; z-index: 1100; background: #181c25; color: #ffffff; padding: 10px 15px; border-radius: 9px; font-size: 13px; font-weight: 500; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); display: none; align-items: center; gap: 10px; max-width: min(460px, 90vw); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      body.theme-dark #obshub-global-toast { background: #262630; border: 1px solid #3c3c48; }
+      #obshub-global-toast a { color: #b89eff; text-decoration: underline; white-space: nowrap; font-weight: 600; cursor: pointer; }
     `;
     document.head.appendChild(style);
   }
@@ -745,7 +748,43 @@
     meta: null,
     canWrite: true,
     baselineTimer: null,
+    autoCloseTimer: null,
   };
+
+  function showGlobalToast(message, actionText, actionHref) {
+    ensureStyles();
+    let el = document.getElementById("obshub-global-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "obshub-global-toast";
+      document.body.appendChild(el);
+    }
+    el.innerHTML = "<span>" + escHtml(message) + "</span>" +
+      (actionText && actionHref ? '<a id="obshubToastAct">' + escHtml(actionText) + "</a>" : "");
+    const act = document.getElementById("obshubToastAct");
+    if (act) {
+      act.onclick = (e) => {
+        e.preventDefault();
+        hideEmbedded();
+        if (window.location.pathname !== actionHref) window.location.href = actionHref;
+      };
+    }
+    el.style.display = "flex";
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = "none"; }, 4200);
+  }
+
+  function cancelDrawerAutoClose() {
+    if (drawerState.autoCloseTimer) {
+      clearTimeout(drawerState.autoCloseTimer);
+      drawerState.autoCloseTimer = null;
+      const btn = document.getElementById("oadSaveBtn");
+      if (btn && drawerState.canWrite) {
+        btn.disabled = false;
+        btn.textContent = "💾 保存并启用告警";
+      }
+    }
+  }
 
   function renderSparklineSvg(points) {
     if (!points || points.length < 2) return "";
@@ -951,17 +990,25 @@
     };
 
     document.getElementById("oadIntent").addEventListener("change", () => {
+      cancelDrawerAutoClose();
       syncIntentFields(true);
       refreshBaseline(true);
     });
     ["oadTarget", "oadEnv", "oadSpanName", "oadKeyword", "oadMetricKind"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", () => refreshBaseline(true));
+      document.getElementById(id).addEventListener("input", () => {
+        cancelDrawerAutoClose();
+        refreshBaseline(true);
+      });
     });
-    ["oadThreshold", "oadDuration", "oadSeverity"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", refreshPreview);
+    ["oadThreshold", "oadDuration", "oadSeverity", "oadName"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => {
+        cancelDrawerAutoClose();
+        refreshPreview();
+      });
     });
 
     document.getElementById("oadSaveBtn").onclick = () => {
+      cancelDrawerAutoClose();
       const msgEl = document.getElementById("oadMsg");
       if (!drawerState.canWrite) {
         msgEl.className = "oad-msg is-warn";
@@ -978,16 +1025,24 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       obshubApi("/rd/wizard/alerts", { method: "POST", body: JSON.stringify(p) }).then(({ ok, data }) => {
-        btn.disabled = !drawerState.canWrite;
-        btn.textContent = "💾 保存并启用告警";
         if (!ok) {
+          btn.disabled = !drawerState.canWrite;
+          btn.textContent = "💾 保存并启用告警";
           msgEl.className = "oad-msg is-err";
           msgEl.textContent = data.error || "保存告警规则失败";
           return;
         }
+        const okText = (data.action === "updated" ? "✅ 已更新现有告警规则：" : "✅ 已创建并启用告警规则：") + (data.name || "");
         msgEl.className = "oad-msg is-ok";
-        msgEl.textContent = (data.action === "updated" ? "✅ 已更新现有告警规则：" : "✅ 已创建并启用告警规则：") + (data.name || "");
+        msgEl.innerHTML = escHtml(okText) + ' <a href="/alert-rules" style="color:inherit;text-decoration:underline;margin-left:6px;font-weight:600;">查看规则 ↗</a>';
+        btn.disabled = false;
+        btn.textContent = "✅ 已保存（1.5s 后关闭）";
         checkAlertSteward(true);
+        drawerState.autoCloseTimer = setTimeout(() => {
+          drawerState.autoCloseTimer = null;
+          window.ObsHubAlertDrawer.close();
+          showGlobalToast(okText, "查看告警规则 ↗", "/alert-rules");
+        }, 1500);
       });
     };
 
@@ -999,8 +1054,11 @@
 
   window.ObsHubAlertDrawer = {
     open(ctx) {
+      cancelDrawerAutoClose();
       const c = ctx || {};
       const mask = ensureAlertDrawer();
+      const saveBtnInit = document.getElementById("oadSaveBtn");
+      if (saveBtnInit) saveBtnInit.textContent = "💾 保存并启用告警";
       const msgEl = document.getElementById("oadMsg");
       msgEl.className = "oad-msg";
       msgEl.textContent = "";
@@ -1036,6 +1094,7 @@
       mask._refreshPreview();
     },
     close() {
+      cancelDrawerAutoClose();
       const mask = document.getElementById("obshub-alert-mask");
       if (mask) mask.classList.remove("is-open");
     },

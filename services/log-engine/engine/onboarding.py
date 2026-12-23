@@ -809,7 +809,8 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
     troubleshooting: list[str] = []
     if not log_ready:
         troubleshooting.extend([
-            "检查目标服务器的日志目录是否存在新写入的日志行（Vector 默认从文件末尾增量采集 read_from=end）",
+            "若目标节点 Vector 运行在 Docker 容器中，请确认目标日志目录已通过 -v 挂载进容器（否则容器内看不到宿主机文件）",
+            "检查目标服务器的日志目录是否存在配置生效后的新写入日志行（Vector 默认从文件末尾增量采集 read_from=end）",
             "确认目标节点 obshub-collector-sync / vector 进程处于运行状态且能连通中心端 HTTP 端口",
             "检查日志目录与文件的读权限（确认运行 Vector 的用户对目标目录具备 rx、对日志文件具备 r 权限）",
         ])
@@ -819,12 +820,46 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
             "检查业务主机到 ObsHub OTLP 端口（4317 gRPC / 4318 HTTP）的网络连通性与防火墙策略",
         ])
 
+    # Inspect real collector node dispatch status for transparency
+    node_map = {n["host"]: n for n in collector_hub.list_nodes(db)}
+    host_states: list[dict] = []
+    for h in rec.get("hosts") or []:
+        n = node_map.get(h)
+        host_states.append({
+            "host": h,
+            "online": bool(n and n.get("online")),
+            "vector_status": (n or {}).get("vector_status", "unknown"),
+            "vector_error": (n or {}).get("vector_error", ""),
+        })
+    task_ids = rec.get("vector_task_ids") or []
+    if rec.get("node_mode") == "online":
+        online_cnt = sum(1 for x in host_states if x["online"])
+        dispatch_ready = bool(task_ids) and online_cnt > 0
+        host_names = ", ".join(x["host"] for x in host_states) or "-"
+        dispatch_summary = (
+            f"已下发至在线节点 {host_names}（15 秒热加载，{len(task_ids)} 个任务）"
+            if dispatch_ready
+            else f"已生成采集任务（目标节点 {host_names} 当前未在线）"
+        )
+    else:
+        dispatch_ready = bool(task_ids)
+        dispatch_summary = f"日志库与策略已就绪（新服务器模式，请在新节点执行单行安装命令）"
+
     return {
         "id": rid,
         "service_name": rec["service_name"],
         "env": rec["env"],
         "status": status,
         "elapsed_sec": elapsed_sec,
+        "checked_at": now_ts,
+        "dispatch": {
+            "ready": dispatch_ready,
+            "node_mode": rec.get("node_mode", "online"),
+            "store_name": rec.get("store_name", ""),
+            "task_count": len(task_ids),
+            "hosts": host_states,
+            "summary": dispatch_summary,
+        },
         "log": {
             "ready": log_ready,
             "count_5m": log_count,

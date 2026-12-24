@@ -112,6 +112,7 @@ function modal(title, ...children) {
   const isDrawer = title === "日志详情" || title === "原始日志";
   const isWide = title.startsWith("关联日志") || title.includes("配置预览");
   dialog.classList.toggle("modal-drawer", isDrawer);
+  dialog.classList.remove("modal-drawer-wide");
   dialog.classList.toggle("modal-wide", isWide && !isDrawer);
   const closeBtn = btn("✕ 关闭", () => dialog.close());
   closeBtn.className = "modal-close-btn";
@@ -1514,19 +1515,333 @@ function num(n) {
 function pageOfKind(k) {
   return pages.find((p) => p.kind === k);
 }
-async function eventDetails(item) {
-  const d = await request("/rd/search/" + encodeURIComponent(item.id)),
+// v0.4.5: 日志详情抽屉 L0 会话级缓存（同指纹重复点击 0ms 命中，零后端请求）
+const logExplainClientCache = new Map();
+const LOG_EXPLAIN_CACHE_MAX = 200;
+
+// v0.4.5: 前端轻量指纹归一化（去除时间戳/线程号/易变 ID，保留异常主行与 CODE/DESC）
+function logClientExplainKey(event, mode) {
+  const f = event.fields || {};
+  const env = String(f.env || "").trim().toLowerCase();
+  const svc = String(f.service_name || f.service || event.store_name || "").trim().toLowerCase();
+  const lvl = String(event.level || "").trim().toUpperCase();
+  const lines = String(event.message || "")
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let head = (lines[0] || "")
+    .replace(/^\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s*/, "")
+    .replace(/^(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL)\b\s*/i, "");
+  for (let i = 0; i < 3; i++) {
+    const next = head.replace(/^\s*\[[^\]]{1,80}\]\s*/, "");
+    if (next === head) break;
+    head = next;
+  }
+  const exc =
+    lines
+      .slice(1, 15)
+      .find((ln) => /(?:Exception|Error|Throwable|Caused by:|CODE:\s*\d+|DESC:|panic:|Traceback)/i.test(ln) && !ln.startsWith("at ")) || "";
+  const norm = (head.slice(0, 180) + "|" + exc.slice(0, 200))
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<uuid>")
+    .replace(/\b(?:0x)?[0-9a-f]{8,}\b/gi, "<hex>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  return [mode, env, svc, lvl, norm].join("||");
+}
+
+function tryFormatJsonMessage(text) {
+  const raw = String(text || "").trim();
+  if (!raw || (raw[0] !== "{" && raw[0] !== "[")) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return JSON.stringify(parsed, null, 2);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isStackTraceText(text) {
+  const raw = String(text || "");
+  if (!raw.includes("\n")) return false;
+  return /(?:^\s*at\s+[\w.$<>]+\(|^\s*Caused by:|^\s*Traceback \(most recent call last\):|^\s*File ".*", line \d+)/m.test(raw);
+}
+
+function isFrameworkStackLine(line) {
+  return /^\s*at\s+(?:java\.|javax\.|jakarta\.|sun\.|jdk\.|org\.springframework\.|org\.apache\.|io\.netty\.|reactor\.|kotlin\.|scala\.|com\.sun\.|org\.eclipse\.|org\.hibernate\.|com\.fasterxml\.|ch\.qos\.logback\.|org\.slf4j\.)/.test(
+    line,
+  );
+}
+
+// v0.4.5: 纯前端堆栈高亮与第三方框架帧折叠（零后端开销）
+function renderStackMessage(preEl, text, collapseFrameworks) {
+  preEl.replaceChildren();
+  const lines = String(text || "").split(/\r?\n/);
+  const frag = document.createDocumentFragment();
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const isFw = isFrameworkStackLine(line);
+    if (collapseFrameworks && isFw) {
+      const start = i;
+      while (i < lines.length && isFrameworkStackLine(lines[i])) i++;
+      const count = i - start;
+      if (count > 3) {
+        // Show first 2 framework frames for context, fold the remaining consecutive frames
+        for (let k = start; k < start + 2; k++) {
+          frag.append(el("span", "ld-ln ld-ln-fw", lines[k] + "\n"));
+        }
+        const hiddenLines = lines.slice(start + 2, i);
+        const hiddenWrap = el("span", "ld-fw-hidden");
+        for (const hl of hiddenLines) {
+          hiddenWrap.append(el("span", "ld-ln ld-ln-fw", hl + "\n"));
+        }
+        const toggle = el("button", "ld-fw-toggle", "⋯ 展开已折叠的 " + hiddenLines.length + " 行框架堆栈");
+        toggle.type = "button";
+        toggle.onclick = () => {
+          const opened = hiddenWrap.classList.toggle("is-open");
+          toggle.textContent = opened
+            ? "⌃ 收起 " + hiddenLines.length + " 行框架堆栈"
+            : "⋯ 展开已折叠的 " + hiddenLines.length + " 行框架堆栈";
+        };
+        frag.append(toggle, document.createTextNode("\n"), hiddenWrap);
+        continue;
+      }
+      for (let k = start; k < i; k++) {
+        frag.append(el("span", "ld-ln ld-ln-fw", lines[k] + (k < lines.length - 1 ? "\n" : "")));
+      }
+      continue;
+    }
+
+    let cls = "ld-ln";
+    if (isFw) {
+      cls += " ld-ln-fw";
+    } else if (/^\s*at\s+[\w.$<>]+\(/.test(line) || /^\s*File ".*", line \d+/.test(line)) {
+      cls += " ld-ln-biz";
+    } else if (
+      i === 0 ||
+      /(?:Caused by:|Exception\b|Error\b|Throwable\b|CODE:\s*\d+|DESC:|panic:|FATAL\b)/i.test(line)
+    ) {
+      cls += " ld-ln-exc";
+    }
+    frag.append(el("span", cls, line + (i < lines.length - 1 ? "\n" : "")));
+    i++;
+  }
+  preEl.append(frag);
+}
+
+function buildLogMetaBar(event) {
+  const f = event.fields || {};
+  const bar = el("div", "ld-meta-bar");
+  const lvl = String(event.level || "—").toUpperCase();
+  bar.append(el("span", "lq-level lq-level-" + lvl.toLowerCase(), lvl));
+
+  const addChip = (label, value, copyable = false) => {
+    if (value === null || value === undefined || value === "") return;
+    const text = String(value);
+    const chip = el("span", "ld-chip" + (copyable ? " is-copyable" : ""));
+    chip.append(el("span", "ld-chip-k", label), el("span", "ld-chip-v", text));
+    chip.title = copyable ? "点击复制 " + label + "：" + text : label + ": " + text;
+    if (copyable) {
+      chip.onclick = () => copyText(text).then(() => toast("已复制 " + label));
+    }
+    bar.append(chip);
+  };
+
+  addChip("时间", timestamp(event.ts, true));
+  addChip("环境", f.env);
+  addChip("服务", f.service_name || f.service);
+  addChip("主机", f.server_name || f.host);
+  addChip("日志库", event.store_name || (event.store_id != null ? "#" + event.store_id : ""));
+  addChip("trace_id", event.trace_id, true);
+  return bar;
+}
+
+function buildLogFieldsSection(event) {
+  const section = el("section", "ld-fields-section");
+  const head = el("div", "ld-sec-head");
+  head.append(el("h3", "", "结构化字段与元信息"));
+  section.append(head);
+
+  const dl = el("dl", "pairs ld-fields-pairs");
+  const skip = new Set(["message", "fields"]);
+  const rows = [];
+  for (const [k, v] of Object.entries(event || {})) {
+    if (skip.has(k)) continue;
+    if (k === "trace_id" && v === event.receipt_id && "accepted" in event) continue;
+    rows.push([keyText[k] || k, k, v]);
+  }
+  const fieldsObj = event && event.fields && typeof event.fields === "object" ? event.fields : {};
+  for (const [fk, fv] of Object.entries(fieldsObj)) {
+    rows.push(["fields." + fk, "fields." + fk, fv]);
+  }
+
+  for (const [label, rawKey, val] of rows) {
+    const dd = el("dd");
+    if (val && typeof val === "object") {
+      dd.append(el("pre", "", JSON.stringify(val, null, 2)));
+    } else {
+      const str = display(rawKey, val);
+      dd.textContent = str;
+      if (str && str !== "—") {
+        dd.classList.add("is-copyable");
+        dd.title = "点击复制：" + str;
+        dd.onclick = () => copyText(str).then(() => toast("已复制 " + label));
+      }
+    }
+    append(dl, el("dt", "", label), dd);
+  }
+  section.append(dl);
+  return section;
+}
+
+async function eventDetails(item, opts = {}) {
+  // v0.4.5: 列表项已含完整正文与结构化字段时直接本地秒开抽屉，避免冗余 /rd/search/<id> 点查压力
+  const hasFullPayload =
+    item &&
+    typeof item.message === "string" &&
+    item.fields &&
+    typeof item.fields === "object" &&
+    Boolean(item.ts);
+  let event = item;
+  if (!hasFullPayload && item && item.id != null) {
+    const d = await request("/rd/search/" + encodeURIComponent(item.id));
     event = d.item || item;
-  const tools = el("div", "toolbar");
+  }
+
+  const tools = el("div", "toolbar ld-toolbar");
+  const aiPanel = el("section", "ld-ai-card");
+  aiPanel.hidden = true;
+  let explainBusy = false;
+
+  const renderExplainResult = (data, mode) => {
+    aiPanel.hidden = false;
+    aiPanel.replaceChildren();
+
+    const header = el("div", "ld-ai-head");
+    const left = el("div", "ld-ai-title-wrap");
+    const badgeText = data.llm_used
+      ? "AI 解读" + (data.llm_model ? " · " + data.llm_model : "")
+      : "本地规则解读";
+    left.append(
+      el("span", "ld-ai-badge " + (data.llm_used ? "is-llm" : "is-rule"), badgeText),
+    );
+    if (data.cached) {
+      const layerMap = { client: "本地缓存", memory: "内存缓存", db: "指纹缓存", inflight: "并发复用" };
+      left.append(el("span", "ld-ai-meta-tag", "⚡ " + (layerMap[data.cache_layer] || "已命中缓存")));
+    }
+    if (typeof data.latency_ms === "number") {
+      left.append(el("span", "ld-ai-meta-tag", data.latency_ms + " ms"));
+    }
+    if (data.redaction_count > 0) {
+      left.append(el("span", "ld-ai-meta-tag", "已脱敏 " + data.redaction_count + " 处"));
+    }
+
+    const actions = el("div", "ld-ai-actions");
+    const retryBtn = btn("刷新解读", () => runExplain(mode, true), "ld-mini-btn");
+    const hideBtn = btn("收起", () => { aiPanel.hidden = true; }, "ld-mini-btn");
+    actions.append(retryBtn, hideBtn);
+    header.append(left, actions);
+    aiPanel.append(header);
+
+    if (data.env_mismatch_hint) {
+      aiPanel.append(el("div", "ld-ai-alert", "⚠️ " + data.env_mismatch_hint));
+    }
+
+    if (data.translation) {
+      const blk = el("div", "ld-ai-block");
+      blk.append(el("div", "ld-ai-label", "中文人话翻译"), el("div", "ld-ai-text ld-ai-translation", data.translation));
+      aiPanel.append(blk);
+    }
+
+    if (data.summary && data.summary !== data.translation) {
+      const blk = el("div", "ld-ai-block");
+      blk.append(el("div", "ld-ai-label", "核心判断"), el("div", "ld-ai-text", data.summary));
+      aiPanel.append(blk);
+    }
+
+    if (Array.isArray(data.probable_causes) && data.probable_causes.length) {
+      const blk = el("div", "ld-ai-block");
+      const ul = el("ul", "ld-ai-list");
+      for (const c of data.probable_causes) ul.append(el("li", "", c));
+      blk.append(el("div", "ld-ai-label", "可能原因"), ul);
+      aiPanel.append(blk);
+    }
+
+    if (Array.isArray(data.check_steps) && data.check_steps.length) {
+      const blk = el("div", "ld-ai-block");
+      const ol = el("ol", "ld-ai-list ld-ai-steps");
+      for (const s of data.check_steps) ol.append(el("li", "", s));
+      blk.append(el("div", "ld-ai-label", "排查步骤"), ol);
+      aiPanel.append(blk);
+    }
+  };
+
+  const runExplain = async (mode = "diagnose", forceRefresh = false) => {
+    if (explainBusy) return;
+    const rawMessage = String(event.message || "").trim();
+    if (!rawMessage) {
+      toast("该日志正文为空");
+      return;
+    }
+    const clientKey = logClientExplainKey(event, mode);
+    if (!forceRefresh && logExplainClientCache.has(clientKey)) {
+      const cached = { ...logExplainClientCache.get(clientKey), cached: true, cache_layer: "client", latency_ms: 0 };
+      renderExplainResult(cached, mode);
+      return;
+    }
+
+    explainBusy = true;
+    aiPanel.hidden = false;
+    aiPanel.replaceChildren(
+      el("div", "ld-ai-loading", mode === "translate" ? "正在翻译报错正文…" : "正在结合环境与服务上下文生成排查思路…"),
+    );
+
+    try {
+      const f = event.fields || {};
+      const data = await request("/rd/ai/log-explain", "POST", {
+        mode,
+        force_refresh: forceRefresh,
+        message: rawMessage,
+        level: event.level || "",
+        store_name: event.store_name || "",
+        env: f.env || "",
+        service: f.service_name || f.service || "",
+        host: f.server_name || f.host || "",
+        fields: f,
+      });
+      if (logExplainClientCache.size >= LOG_EXPLAIN_CACHE_MAX) {
+        const firstKey = logExplainClientCache.keys().next().value;
+        if (firstKey !== undefined) logExplainClientCache.delete(firstKey);
+      }
+      logExplainClientCache.set(clientKey, data);
+      renderExplainResult(data, mode);
+    } catch (err) {
+      aiPanel.replaceChildren(
+        el("div", "ld-ai-error", "解读失败：" + (err && err.message ? err.message : String(err))),
+      );
+    } finally {
+      explainBusy = false;
+    }
+  };
+
+  const diagBtn = btn("✨ AI 排查思路", () => runExplain("diagnose", false), "ld-btn-ai");
+  const transBtn = btn("译 中文翻译", () => runExplain("translate", false), "ld-btn-trans");
+  tools.append(diagBtn, transBtn);
+
   const ai = pageOfKind("chat");
   if (ai)
     tools.append(
-      btn("分析这条日志", () => {
+      btn("深度追问", () => {
         dialog.close();
         history.pushState(
           {},
           "",
-          uri(ai) + "?mode=event&id=" + encodeURIComponent(item.id),
+          uri(ai) + "?mode=event&id=" + encodeURIComponent(event.id),
         );
         showPage();
       }),
@@ -1607,7 +1922,88 @@ async function eventDetails(item) {
       }),
     );
   }
-  modal("日志详情", tools, pairs(event));
+
+  // Dedicated full-width log message section with wrap / stack-highlight / JSON / copy / widen toggles
+  const rawMsg = String(event.message || "");
+  const lineCount = rawMsg ? rawMsg.split(/\r?\n/).length : 0;
+  const byteSize = new Blob([rawMsg]).size;
+  const sizeLabel = byteSize >= 1024 ? (byteSize / 1024).toFixed(1) + " KB" : byteSize + " B";
+  const prettyJson = tryFormatJsonMessage(rawMsg);
+  const hasStack = isStackTraceText(rawMsg);
+
+  let wrapOn = false;
+  let stackHighlightOn = hasStack;
+  let jsonFormatOn = false;
+
+  const msgSection = el("section", "ld-msg-section");
+  const msgHead = el("div", "ld-msg-head");
+  const msgTitle = el("div", "ld-msg-title");
+  msgTitle.append(
+    el("h3", "", "日志正文"),
+    el("span", "ld-msg-stat", lineCount + " 行 · " + sizeLabel),
+  );
+  const msgControls = el("div", "ld-msg-controls");
+  const msgPre = el("pre", "ld-msg-pre");
+
+  const renderMsgBody = () => {
+    msgPre.classList.toggle("is-wrap", wrapOn);
+    if (jsonFormatOn && prettyJson) {
+      msgPre.textContent = prettyJson;
+    } else if (stackHighlightOn && hasStack) {
+      renderStackMessage(msgPre, rawMsg, true);
+    } else {
+      msgPre.textContent = rawMsg || "—";
+    }
+  };
+
+  const wrapBtn = btn("自动换行", () => {
+    wrapOn = !wrapOn;
+    wrapBtn.classList.toggle("is-active", wrapOn);
+    renderMsgBody();
+  }, "ld-mini-btn");
+  wrapBtn.title = "默认不折行（横向滚动），保持堆栈与长字段整齐不劈断";
+  msgControls.append(wrapBtn);
+
+  if (hasStack) {
+    const stackBtn = btn("堆栈高亮", () => {
+      stackHighlightOn = !stackHighlightOn;
+      if (stackHighlightOn) jsonFormatOn = false;
+      stackBtn.classList.toggle("is-active", stackHighlightOn);
+      renderMsgBody();
+    }, "ld-mini-btn is-active");
+    stackBtn.title = "高亮异常首行与业务代码帧，折叠冗长框架堆栈";
+    msgControls.append(stackBtn);
+  }
+
+  if (prettyJson) {
+    const jsonBtn = btn("格式化 JSON", () => {
+      jsonFormatOn = !jsonFormatOn;
+      jsonBtn.classList.toggle("is-active", jsonFormatOn);
+      renderMsgBody();
+    }, "ld-mini-btn");
+    msgControls.append(jsonBtn);
+  }
+
+  const copyMsgBtn = btn("复制正文", () => copyText(rawMsg).then(() => toast("已复制日志正文")), "ld-mini-btn");
+  const widenBtn = btn("加宽视图", () => {
+    const wide = dialog.classList.toggle("modal-drawer-wide");
+    widenBtn.classList.toggle("is-active", wide);
+    widenBtn.textContent = wide ? "恢复宽度" : "加宽视图";
+  }, "ld-mini-btn");
+  msgControls.append(copyMsgBtn, widenBtn);
+
+  msgHead.append(msgTitle, msgControls);
+  msgSection.append(msgHead, msgPre);
+  renderMsgBody();
+
+  const metaBar = buildLogMetaBar(event);
+  const fieldsSection = buildLogFieldsSection(event);
+
+  modal("日志详情", tools, metaBar, aiPanel, msgSection, fieldsSection);
+
+  if (opts && opts.autoExplain) {
+    runExplain(opts.autoExplain, false);
+  }
 }
 function highlightCells(tableNode, needle, selector = "td") {
   const term = needle.toLocaleLowerCase();
@@ -1766,6 +2162,8 @@ function logResultCards(items, needle, list = el("div", "lq-result-list"), opts 
           append(
             el("div", "lq-result-actions"),
             btn("打开日志详情", () => eventDetails(item)),
+            btn("✨ AI 排查", () => eventDetails(item, { autoExplain: "diagnose" }), "ld-btn-ai"),
+            btn("译 翻译", () => eventDetails(item, { autoExplain: "translate" }), "ld-btn-trans"),
           ),
         );
       }

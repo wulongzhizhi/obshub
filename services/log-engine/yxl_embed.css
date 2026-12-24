@@ -1445,3 +1445,132 @@ body:has(.shell) .tablebox.op-grid td.op-row-actions button {
   padding: 3px 8px !important;
   font-size: 12px !important;
 }
+
+/* ============================================================================
+ * 13. Log Detail Drawer Redesign, Light Hover Contrast & AI Explain Card (v0.4.5)
+ * ============================================================================ */
+html[data-n9e-theme="light"] .lq-result-row:hover {
+  background: #f3f5f9 !important;
+}
+html[data-n9e-theme="light"] .lq-result-row.expanded {
+  background: #fafbfd !important;
+}
+html[data-n9e-theme="dark"] .lq-result-row:hover {
+  background: rgba(148, 163, 184, 0.08) !important;
+}
+
+dialog.modal-drawer {
+  width: min(820px, 62vw) !important;
+}
+dialog.modal-drawer.modal-drawer-wide {
+  width: min(1160px, 88vw) !important;
+}
+
+/* Light mode theme tokens for Log Detail Drawer */
+html[data-n9e-theme="light"] .ld-chip {
+  background: #f6f7fa !important;
+  border-color: #e2e4ea !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] .ld-chip-k {
+  color: #64748b !important;
+}
+html[data-n9e-theme="light"] .ld-btn-trans {
+  background: #f6f2ff !important;
+  border-color: #c8b6f8 !important;
+  color: #5b37c2 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-card {
+  background: #faf8ff !important;
+  border-color: #ddd3fa !important;
+  color: #181c25 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-badge.is-llm {
+  background: #ede6ff !important;
+  color: #5b37c2 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-badge.is-rule {
+  background: #e6f4ff !important;
+  color: #0369a1 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-meta-tag {
+  background: #eef0f5 !important;
+  color: #526072 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-alert {
+  background: #fff8e6 !important;
+  border-color: #f6c967 !important;
+  color: #92400e !important;
+}
+html[data-n9e-theme="light"] .ld-ai-label {
+  color: #5b37c2 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-text,
+html[data-n9e-theme="light"] .ld-ai-list {
+  color: #1e2433 !important;
+}
+html[data-n9e-theme="light"] .ld-mini-btn {
+  background: #ffffff !important;
+  border: 1px solid #d7dbe3 !important;
+  color: #334155 !important;
+}
+html[data-n9e-theme="light"] .ld-mini-btn.is-active {
+  background: #f2ecff !important;
+  border-color: #6c53b1 !important;
+  color: #5b37c2 !important;
+}
+html[data-n9e-theme="light"] #dialog-body .ld-msg-pre {
+  background: #f8f9fc !important;
+  color: #181c25 !important;
+  border: 1px solid #e2e5ec !important;
+  white-space: pre !important;
+}
+html[data-n9e-theme="light"] #dialog-body .ld-msg-pre.is-wrap {
+  white-space: pre-wrap !important;
+  overflow-wrap: break-word !important;
+}
+html[data-n9e-theme="light"] .ld-ln-exc {
+  color: #c81e1e !important;
+}
+html[data-n9e-theme="light"] .ld-ln-biz {
+  color: #1d4ed8 !important;
+}
+html[data-n9e-theme="light"] .ld-ln-fw {
+  color: #64748b !important;
+}
+html[data-n9e-theme="light"] .ld-fw-toggle {
+  background: #eef1f7 !important;
+  border-color: #cbd5e1 !important;
+  color: #475569 !important;
+}
+html[data-n9e-theme="light"] .ld-fw-toggle:hover {
+  border-color: #6c53b1 !important;
+  color: #5b37c2 !important;
+}
+
+/* Dark mode theme tokens for Log Detail Drawer */
+html[data-n9e-theme="dark"] .ld-chip {
+  background: #1f2026 !important;
+  border-color: #2f313b !important;
+  color: #e5e7eb !important;
+}
+html[data-n9e-theme="dark"] #dialog-body .ld-msg-pre {
+  background: #141519 !important;
+  color: #e5e7eb !important;
+  border: 1px solid #2c2d35 !important;
+  white-space: pre !important;
+}
+html[data-n9e-theme="dark"] #dialog-body .ld-msg-pre.is-wrap {
+  white-space: pre-wrap !important;
+  overflow-wrap: break-word !important;
+}
+html[data-n9e-theme="dark"] .ld-mini-btn {
+  background: #202127 !important;
+  border: 1px solid #333542 !important;
+  color: #d1d5db !important;
+}
+html[data-n9e-theme="dark"] .ld-mini-btn.is-active {
+  background: rgba(148, 112, 255, 0.2) !important;
+  border-color: #9470ff !important;
+  color: #d8ccff !important;
+}

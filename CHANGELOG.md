@@ -2,6 +2,19 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.5] - 2026-12-24
+
+### 日志详情抽屉体验重构与低负载「一键翻译 / AI 排查思路」
+- **日志详情排版修复与零请求秒开（`services/log-engine/static/app.js`, `services/log-engine/static/style.css`, `services/log-engine/yxl_embed.css`, `services/log-engine/static/index.html`）**：
+  - 解决原详情抽屉将 `message` 塞入窄双列 `.pairs` 表格导致的换行符被吞、Java 堆栈类名被 `overflow-wrap: anywhere` 硬劈断问题；
+  - 将「日志正文」独立为通栏等宽代码块（默认 `white-space: pre` 横向滚动不折行），提供 `自动换行`、`堆栈高亮`（高亮异常首行与业务帧、折叠冗长框架帧）、`格式化 JSON`、`复制正文`、`加宽视图` 开关；
+  - 顶部元信息收拢为紧凑标签条（支持 `trace_id` 及字段值点击复制）；列表项字段完整时直接本地秒开抽屉（免去重复 `GET /rd/search/<id>` 点查）；
+  - 修复浅色模式下日志列表行悬停背景过深、对比度偏低的视觉问题，并升级静态资源版本戳 `?v=0.4.5`。
+- **轻量单日志 AI 中文翻译与排查思路引擎（`services/log-engine/engine/ai_log_explainer.py`, `services/log-engine/app.py`, `services/log-engine/tests/test_ai_log_explainer.py`）**：
+  - 新增 `POST /rd/ai/log-explain`（支持 `diagnose` 排查思路与 `translate` 中文翻译两种模式），复用 N9E 既有 LLM 配置与出站敏感信息脱敏；
+  - 面向 `ThreadingHTTPServer` 做了全链路降压设计：浏览器 L0 会话缓存 → 进程 L1 LRU 内存缓存 → SQLite/MySQL L2 指纹持久化缓存（`rd_ai_log_explains`，24h TTL）→ L3 `singleflight` 并发合并 → L4 `BoundedSemaphore(3)` 并发限流 + 8s 硬超时；接口置于全局 `_db_guard()` 之外执行，外部 LLM 网络 I/O 绝不阻塞日志查询与入库；
+  - 内置跨环境配置串用检测（如 `env=test` 引用 `-dev` 后缀 Topic/资源名自动警示）及无 LLM/超时场景的本地中文规则降级库（覆盖 RocketMQ `CODE: 17`、OOM、连接拒绝、超时、DNS、鉴权、SSL 证书、空指针等常见故障）。
+
 ## [v0.4.4] - 2026-12-24
 
 ### 全局告警入口重构：移至「告警通知」侧栏右侧 + 右上角 10s 自动收起（`services/n9e-extension/obshub-menu.js`）

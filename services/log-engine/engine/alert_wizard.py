@@ -141,6 +141,20 @@ INTENT_TEMPLATES: dict[str, dict] = {
         "default_severity": 2,
         "description": "监测 HTTPS 域名证书临期天数，提前预警防证书过期中断",
     },
+    "process_down": {
+        "id": "process_down",
+        "title": "业务/中间件进程停止（进程数为 0）",
+        "target_type": "service",
+        "unit": "个",
+        "operator": "==",
+        "default_threshold": 0.0,
+        "min_threshold": 0.0,
+        "max_threshold": 100.0,
+        "step": 1.0,
+        "default_duration_sec": 60,
+        "default_severity": 1,
+        "description": "基于 Categraf procstat 监测业务或中间件进程存活，进程数归零时立刻触发 P1 告警",
+    },
 }
 
 SAFE_LABEL_RE = re.compile(r"[^\x20-\x7e]")
@@ -195,10 +209,11 @@ def require_alert_write(actor: dict | None) -> None:
         logdata.fail("权限不足：当前只读账号无权创建或修改告警规则，请联系管理员授权", 403)
 
 
-def _build_base_query(intent: str, target_name: str, *, env: str = "", span_name: str = "", metric_kind: str = "cpu", keyword: str = "") -> str:
+def _build_base_query(intent: str, target_name: str, *, env: str = "", span_name: str = "", metric_kind: str = "cpu", keyword: str = "", host: str = "") -> str:
     t = _escape_prom_label(target_name)
     e = _escape_prom_label(env)
     sp = _escape_prom_label(span_name)
+    h = _escape_prom_label(host)
 
     if intent == "trace_error_rate":
         labels = []
@@ -250,6 +265,17 @@ def _build_base_query(intent: str, target_name: str, *, env: str = "", span_name
             return f'obshub_ssl_cert_days_left{{domain="{t}"}}'
         return "obshub_ssl_cert_days_left"
 
+    if intent == "process_down":
+        labels = []
+        if t and t != "*":
+            labels.append(f'service="{t}"')
+        if e and e != "all":
+            labels.append(f'env="{e}"')
+        if h and h != "*":
+            labels.append(f'agent_hostname="{h}"')
+        sel = ",".join(labels)
+        return f"procstat_lookup_count{{{sel}}}" if sel else "procstat_lookup_count"
+
     logdata.fail(f"不支持的告警意图模板: {intent}", 400)
     return ""
 
@@ -268,6 +294,9 @@ def compile_alert_intent(params: dict) -> dict:
         logdata.fail("监控对象名称过长", 400)
 
     env = str(params.get("env") or "").strip().lower()
+    host = str(params.get("host") or "").strip()[:128]
+    if intent == "process_down" and re.search(r'["\'\{\}\r\n]', target_name):
+        logdata.fail("监控对象名称包含非法字符", 400)
     span_name = str(params.get("span_name") or "").strip()[:160]
     keyword = str(params.get("keyword") or "").strip()[:120]
     metric_kind = str(params.get("metric_kind") or "cpu").strip().lower()
@@ -288,7 +317,7 @@ def compile_alert_intent(params: dict) -> dict:
     busi_group_id = logdata.integer(params.get("busi_group_id", 1), "业务组 ID", 1, 1_000_000_000)
 
     base_expr = _build_base_query(
-        intent, target_name, env=env, span_name=span_name, metric_kind=metric_kind, keyword=keyword
+        intent, target_name, env=env, span_name=span_name, metric_kind=metric_kind, keyword=keyword, host=host
     )
     op = tpl["operator"]
     prom_ql = f"{base_expr} {op} {_fmt_num(threshold)}"
@@ -301,6 +330,9 @@ def compile_alert_intent(params: dict) -> dict:
             custom_name = f"ObsHub {safe_target_lbl} {mk_label}使用率过高 (超{_fmt_num(threshold)}%)"
         elif intent == "ssl_expiry_soon":
             custom_name = f"ObsHub SSL证书临期 {safe_target_lbl} (低于{_fmt_num(threshold)}天)"
+        elif intent == "process_down":
+            host_part = f" {host}" if host else ""
+            custom_name = f"ObsHub {safe_target_lbl}{host_part} 进程停止告警 (存活数为{_fmt_num(threshold)})"
         elif intent == "trace_p95_latency":
             ep_part = f" {span_name}" if span_name else ""
             custom_name = f"ObsHub {safe_target_lbl}{ep_part} P95耗时变慢 (超{_fmt_num(threshold)}ms)"
@@ -312,7 +344,7 @@ def compile_alert_intent(params: dict) -> dict:
             custom_name = f"ObsHub {safe_target_lbl}{kw_part} 日志ERROR激增 (超{_fmt_num(threshold)}条)"
     custom_name = _sanitize_n9e_rule_name(custom_name)
 
-    extra_key = span_name or keyword or (metric_kind if intent == "host_resource_high" else "")
+    extra_key = span_name or keyword or (metric_kind if intent == "host_resource_high" else (host if intent == "process_down" else ""))
     binding_key = f"{intent}:{tpl['target_type']}:{target_name}:{env or 'all'}:{extra_key}"[:190]
 
     notify_channels = params.get("notify_channels") if isinstance(params.get("notify_channels"), list) else []
@@ -512,6 +544,8 @@ def compute_alert_baseline(
         rec = round(max(10.0, min(50000.0, p95 * 2.5)), 0)
     elif intent == "ssl_expiry_soon":
         rec = 15.0
+    elif intent == "process_down":
+        rec = 0.0
     else:
         rec = tpl["default_threshold"]
 
@@ -521,7 +555,14 @@ def compute_alert_baseline(
     points = []
     for ts in sorted_ts[::step][-24:]:
         arr = bucket_vals[ts]
-        points.append({"ts": ts, "value": round(max(arr), 2)})
+        points.append({"ts": ts, "value": round(min(arr) if intent == "process_down" else max(arr), 2)})
+
+    if intent == "process_down":
+        min_live = round(min(values), 2)
+        zero_cnt = sum(1 for v in values if v <= 0)
+        msg = f"过去 24h 最小存活进程数={_fmt_num(min_live)}，归零采样 {zero_cnt} 次，建议阈值 {_fmt_num(rec)}{tpl['unit']}（P1 立即告警）"
+    else:
+        msg = f"基于过去 24h 真实指标（P95={_fmt_num(p95)}{tpl['unit']}，峰值={_fmt_num(peak)}{tpl['unit']}），建议阈值 {_fmt_num(rec)}{tpl['unit']}"
 
     return {
         "intent": intent,
@@ -536,7 +577,7 @@ def compute_alert_baseline(
         "avg": avg,
         "sample_count": len(values),
         "points": points,
-        "message": f"基于过去 24h 真实指标（P95={_fmt_num(p95)}{tpl['unit']}，峰值={_fmt_num(peak)}{tpl['unit']}），建议阈值 {_fmt_num(rec)}{tpl['unit']}",
+        "message": msg,
     }
 
 
@@ -927,7 +968,7 @@ def inspect_uncovered_assets(
             uncovered_services.append({
                 **meta,
                 "target_type": "service",
-                "recommended_intents": ["trace_error_rate", "trace_p95_latency", "log_error_burst"],
+                "recommended_intents": ["process_down", "trace_error_rate", "trace_p95_latency", "log_error_burst"],
             })
 
     uncovered_hosts: list[dict] = []
@@ -999,6 +1040,7 @@ def apply_standard_pack(
                 vm_query_range_fn=vm_query_range_fn,
             )
             specs = [
+                {"intent": "process_down", "threshold": 0},
                 {"intent": "trace_error_rate", "threshold": 5},
                 {"intent": "trace_p95_latency", "threshold": bl_p95["recommended_threshold"]},
                 {"intent": "log_error_burst", "threshold": 20},

@@ -151,6 +151,70 @@
     border: 1px solid var(--border);
   }
 
+  /* Environment Switch Strip (aligned with Log Search .lq-env-bar) */
+  .env-strip {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 7px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .env-title { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .env-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--sub-bg);
+  }
+  .env-btn {
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .env-btn:hover { color: var(--text); background: rgba(148, 163, 184, 0.14); border-color: transparent; }
+  .env-btn.active { font-weight: 600; }
+  .env-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: #64748b; }
+  .env-btn[data-color="blue"] .env-dot { background: #3b82f6; }
+  .env-btn[data-color="red"] .env-dot { background: #ef4444; }
+  .env-btn[data-color="orange"] .env-dot { background: #f59e0b; }
+  .env-btn[data-color="green"] .env-dot { background: #10b981; }
+  .env-btn[data-color="purple"] .env-dot { background: #8b5cf6; }
+  .env-btn[data-color="slate"] .env-dot { background: #64748b; }
+  .env-btn.active[data-color="blue"] { background: rgba(59, 130, 246, 0.15); color: #2563eb; }
+  .env-btn.active[data-color="red"] { background: rgba(239, 68, 68, 0.15); color: #dc2626; }
+  .env-btn.active[data-color="orange"] { background: rgba(245, 158, 11, 0.17); color: #d97706; }
+  .env-btn.active[data-color="green"] { background: rgba(16, 185, 129, 0.16); color: #059669; }
+  .env-btn.active[data-color="purple"] { background: rgba(139, 92, 246, 0.16); color: #7c3aed; }
+  .env-btn.active[data-color="slate"] { background: rgba(100, 116, 139, 0.18); color: var(--text); }
+  html[data-n9e-theme="dark"] .env-btn.active[data-color="blue"] { color: #60a5fa; }
+  html[data-n9e-theme="dark"] .env-btn.active[data-color="red"] { color: #f87171; }
+  html[data-n9e-theme="dark"] .env-btn.active[data-color="orange"] { color: #fbbf24; }
+  html[data-n9e-theme="dark"] .env-btn.active[data-color="green"] { color: #34d399; }
+  html[data-n9e-theme="dark"] .env-btn.active[data-color="purple"] { color: #a78bfa; }
+  .env-manage-btn { height: 28px; padding: 0 10px; font-size: 12px; color: var(--muted); }
+  .env-noise-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+  .env-noise-chk input { width: 13px; height: 13px; height: auto; padding: 0; margin: 0; }
+  .env-modal-mask { position: fixed; inset: 0; background: rgba(12, 16, 24, 0.42); display: none; align-items: center; justify-content: center; z-index: 180; }
+  .env-modal-mask.open { display: flex; }
+  .env-modal { width: min(460px, 92vw); max-height: 86vh; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24); }
+  .env-modal-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; margin-bottom: 7px; background: var(--sub-bg); }
+  .env-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .env-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
+
   /* Split Workspace */
   .workspace {
     flex: 1;
@@ -537,11 +601,21 @@
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <span class="brand">
+  <div class="env-strip" id="envStrip">
+    <span class="brand" style="margin-right:2px;">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><line x1="8.7" y1="7.3" x2="15.3" y2="10.7"/><line x1="8.7" y1="16.7" x2="15.3" y2="13.3"/></svg>
       <span>调用链追踪</span>
     </span>
+    <span class="env-title">环境：</span>
+    <div id="envControlSlot" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;"></div>
+    <button type="button" class="env-manage-btn" id="envManageBtn" onclick="openEnvManageModal()" title="新增或管理自定义运行环境">⚙ 自定义</button>
+    <label class="env-noise-chk" title="默认隐藏 jaeger-all-in-one 等内部观测组件">
+      <input type="checkbox" id="hideInternalChk" checked onchange="onToggleHideInternal()" />
+      <span>隐藏内部组件</span>
+    </label>
+    <span class="tz-tag">UTC+8 · 24小时制</span>
+  </div>
+  <div class="topbar">
     <select id="svcSelect" aria-label="选择服务" style="min-width:165px" onchange="onServiceChange()">
       <option value="">加载服务中...</option>
     </select>
@@ -576,7 +650,6 @@
       <span id="searchBtnText">查询</span>
     </button>
     <button class="btn-xs" id="toolbarAlertBtn" onclick="openAlertWizardForTrace()" title="为当前服务一键配置零代码告警" style="height:30px;padding:0 10px;display:inline-flex;align-items:center;gap:5px;"><svg class="ico" style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警</span></button>
-    <span class="tz-tag">UTC+8 · 24小时制</span>
   </div>
 
   <div class="workspace">
@@ -622,15 +695,41 @@
     </div>
   </div>
 
+  <!-- Env Manage Modal -->
+  <div class="env-modal-mask" id="envModal" onclick="if(event.target===this) closeEnvModal()">
+    <div class="env-modal">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <h3 style="font-size:14.5px;font-weight:700;">自定义运行环境（与日志查询共享）</h3>
+        <button class="btn-xs" type="button" onclick="closeEnvModal()">✕</button>
+      </div>
+      <div id="envModalBody"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
 const API = "/jaeger/api";
-const PREFS_KEY = "obshub_trace_prefs_v1";
+const PREFS_KEY = "obshub_trace_prefs_v2";
+const LEGACY_PREFS_KEY = "obshub_trace_prefs_v1";
 const SVC_CACHE_KEY = "obshub_trace_svcs_v1";
+const INTERNAL_NOISE_RE = /^(jaeger-all-in-one|jaeger-query|otel-collector)$/i;
+const DEFAULT_ENV_LIST = [
+  { code: "test", name: "测试环境", color: "blue", sort_order: 1, is_default: true, configured: true },
+  { code: "prod", name: "生产环境", color: "red", sort_order: 2, is_default: false, configured: true }
+];
 const PALETTE = ["#6c53b1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#6366f1", "#14b8a6", "#f97316"];
 let serviceColors = new Map();
 let traces = [];
+let allServices = [];
+let configuredEnvs = [...DEFAULT_ENV_LIST];
+let discoveredEnvs = [];
+let defaultEnv = "test";
+let activeEnv = "test";
+let hideInternal = true;
+let bypassEnvTagOnce = false;
+let lastQueryUsedEnvTag = false;
+let currentUserRole = "";
 let selectedTraceId = null;
 let selectedSpanId = null;
 let currentView = "waterfall";
@@ -733,7 +832,9 @@ function summarizeTrace(t) {
 
 function loadPrefs() {
   try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    const raw = localStorage.getItem(PREFS_KEY) || localStorage.getItem(LEGACY_PREFS_KEY) || "{}";
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch (e) {
     return {};
   }
@@ -741,21 +842,267 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
+    const cur = loadPrefs();
+    const serviceByEnv = Object.assign({}, cur.serviceByEnv || {});
+    const curSvc = document.getElementById("svcSelect").value;
+    if (curSvc) serviceByEnv[activeEnv || "all"] = curSvc;
     localStorage.setItem(PREFS_KEY, JSON.stringify({
-      service: document.getElementById("svcSelect").value,
+      env: activeEnv,
+      service: curSvc,
+      serviceByEnv,
+      hideInternal,
       lookback: document.getElementById("lookbackSelect").value,
       limit: document.getElementById("limitSelect").value
     }));
   } catch (e) {}
 }
 
+function authHeaders() {
+  let tok = "";
+  try {
+    tok = localStorage.getItem("access_token") || (window.parent && window.parent.localStorage && window.parent.localStorage.getItem("access_token")) || "";
+  } catch (_) {}
+  return tok ? { Authorization: "Bearer " + tok } : {};
+}
+
+function allEnvOptions() {
+  const seen = new Set(configuredEnvs.map(e => e.code));
+  const extra = (discoveredEnvs || []).filter(d => d && d.code && !seen.has(d.code));
+  return [...configuredEnvs, ...extra];
+}
+
+function envLabelText(item) {
+  if (!item) return "";
+  return item.name && item.name !== item.code ? `${item.name} (${item.code})` : item.code;
+}
+
+function inferServiceEnv(svc) {
+  const s = String(svc || "").toLowerCase();
+  if (!s) return "";
+  const envs = allEnvOptions();
+  for (const item of envs) {
+    const c = String(item.code || "").toLowerCase();
+    if (!c) continue;
+    const escRe = c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|[-_])${escRe}($|[-_])`, "i").test(s)) return c;
+  }
+  if (/(^|[-_])(test|testing|qa)($|[-_])/i.test(s)) return "test";
+  if (/(^|[-_])(dev|rd|develop)($|[-_])/i.test(s)) return "dev";
+  if (/(^|[-_])(prod|production)($|[-_])/i.test(s)) return "prod";
+  if (/(^|[-_])(uat|staging|pre|gray)($|[-_])/i.test(s)) {
+    const m = s.match(/(?:^|[-_])(uat|staging|pre|gray)(?:$|[-_])/i);
+    return m ? m[1].toLowerCase() : "";
+  }
+  return "";
+}
+
+function renderEnvBar() {
+  const slot = document.getElementById("envControlSlot");
+  if (!slot) return;
+  const envs = allEnvOptions();
+  if (envs.length <= 4) {
+    slot.innerHTML = `<div class="env-seg">${envs.map(item => `
+      <button type="button" class="env-btn ${activeEnv === item.code ? "active" : ""}" data-color="${esc(item.color || "blue")}" onclick="selectEnv('${esc(item.code)}')">
+        <span class="env-dot"></span><span>${esc(envLabelText(item))}</span>
+      </button>
+    `).join("")}<button type="button" class="env-btn ${activeEnv === "all" ? "active" : ""}" data-color="slate" onclick="selectEnv('all')">全部</button></div>`;
+  } else {
+    slot.innerHTML = `<select id="envSelect" aria-label="运行环境" onchange="selectEnv(this.value)" style="min-width:140px;">
+      ${envs.map(item => `<option value="${esc(item.code)}" ${activeEnv === item.code ? "selected" : ""}>${esc(envLabelText(item))}</option>`).join("")}
+      <option value="all" ${activeEnv === "all" ? "selected" : ""}>全部环境</option>
+    </select>`;
+  }
+}
+
+async function loadEnvs() {
+  try {
+    const [envRes, meRes] = await Promise.all([
+      fetch("/rd/search/envs", { headers: authHeaders(), credentials: "same-origin" }),
+      fetch("/rd/auth/me", { headers: authHeaders(), credentials: "same-origin" }).catch(() => null)
+    ]);
+    if (meRes && meRes.ok) {
+      const me = await meRes.json().catch(() => ({}));
+      currentUserRole = me.role || "";
+    }
+    if (envRes && envRes.ok) {
+      const d = await envRes.json();
+      if (Array.isArray(d.items) && d.items.length) configuredEnvs = d.items;
+      discoveredEnvs = Array.isArray(d.discovered) ? d.discovered : [];
+      defaultEnv = d.default_env || configuredEnvs[0].code || "test";
+    }
+  } catch (_) {}
+  const validCodes = new Set(allEnvOptions().map(e => e.code));
+  if (activeEnv !== "all" && !validCodes.has(activeEnv)) {
+    activeEnv = defaultEnv || "test";
+  }
+  renderEnvBar();
+}
+
+function getFilteredServices() {
+  let list = allServices.slice();
+  if (hideInternal) {
+    list = list.filter(s => !INTERNAL_NOISE_RE.test(s));
+  }
+  if (activeEnv && activeEnv !== "all") {
+    const exact = list.filter(s => inferServiceEnv(s) === activeEnv);
+    const untagged = list.filter(s => !inferServiceEnv(s));
+    list = exact.length ? exact.concat(untagged) : untagged;
+  }
+  return list;
+}
+
 function applyServiceOptions(list, preferredSvc) {
+  allServices = Array.isArray(list) ? list : [];
+  const filtered = getFilteredServices();
   const sel = document.getElementById("svcSelect");
-  sel.innerHTML = list.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("") || '<option value="">无服务</option>';
-  if (preferredSvc && list.includes(preferredSvc)) {
+  if (!filtered.length) {
+    sel.innerHTML = `<option value="">当前环境(${esc(activeEnv)})暂无服务</option>`;
+    return "";
+  }
+  sel.innerHTML = filtered.map(s => {
+    const tag = (activeEnv !== "all" && !inferServiceEnv(s)) ? " (未标环境)" : "";
+    return `<option value="${esc(s)}">${esc(s + tag)}</option>`;
+  }).join("");
+  if (preferredSvc && filtered.includes(preferredSvc)) {
     sel.value = preferredSvc;
   }
-  return sel.value || list[0] || "";
+  return sel.value || filtered[0] || "";
+}
+
+function selectEnv(nextEnv) {
+  activeEnv = nextEnv || "all";
+  bypassEnvTagOnce = false;
+  renderEnvBar();
+  const prefs = loadPrefs();
+  const preferred = (prefs.serviceByEnv && prefs.serviceByEnv[activeEnv]) || "";
+  const chosen = applyServiceOptions(allServices, preferred);
+  savePrefs();
+  loadOperations(chosen);
+  scheduleSearch();
+}
+
+function onToggleHideInternal() {
+  hideInternal = Boolean(document.getElementById("hideInternalChk")?.checked);
+  const cur = document.getElementById("svcSelect").value;
+  const chosen = applyServiceOptions(allServices, cur);
+  savePrefs();
+  if (chosen !== cur) {
+    loadOperations(chosen);
+    scheduleSearch();
+  }
+}
+
+function closeEnvModal() {
+  document.getElementById("envModal").classList.remove("open");
+}
+
+function notifyEnvsUpdated() {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "obshub-envs-updated" }, window.location.origin);
+    }
+  } catch (_) {}
+}
+
+function renderEnvModalBody() {
+  const isAdmin = currentUserRole === "admin";
+  const box = document.getElementById("envModalBody");
+  const rowsHtml = configuredEnvs.map(it => `
+    <div class="env-modal-row">
+      <div style="display:flex;align-items:center;gap:7px;">
+        <span class="env-dot" style="background:${({blue:"#3b82f6",red:"#ef4444",orange:"#f59e0b",green:"#10b981",purple:"#8b5cf6",slate:"#64748b"}[it.color]||"#3b82f6")}"></span>
+        <strong>${esc(it.name)}</strong>
+        <code style="font-size:11px;color:var(--muted);">(${esc(it.code)})</code>
+        ${it.is_default ? '<span class="dur-pill dur-ok">默认</span>' : ""}
+      </div>
+      <div style="display:flex;gap:5px;">
+        ${isAdmin && !it.is_default ? `<button class="btn-xs" type="button" onclick="setDefaultEnv('${esc(it.code)}')">设为默认</button>` : ""}
+        ${isAdmin && configuredEnvs.length > 1 ? `<button class="btn-xs" type="button" onclick="deleteEnvCode('${esc(it.code)}')">删除</button>` : ""}
+      </div>
+    </div>
+  `).join("");
+  const formHtml = isAdmin ? `
+    <form onsubmit="submitEnvForm(event)" style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px;">
+      <div class="env-form-grid">
+        <label>环境编码 *<input id="emCode" required placeholder="如 dev / uat / gray" /></label>
+        <label>显示名称 *<input id="emName" required placeholder="如 研发环境" /></label>
+        <label>标识颜色<select id="emColor"><option value="green">绿色（研发）</option><option value="blue">蓝色（测试）</option><option value="red">红色（生产）</option><option value="orange">橙色（预发）</option><option value="purple">紫色（压测）</option><option value="slate">灰蓝（其他）</option></select></label>
+        <label>排序权重<input id="emSort" type="number" value="10" /></label>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;"><input id="emDef" type="checkbox" style="height:auto;" />设为默认环境</label>
+        <button class="primary" type="submit">保存环境</button>
+      </div>
+    </form>
+  ` : `<div style="margin-top:8px;font-size:12px;color:var(--muted);">当前账号为只读权限，仅管理员可新增或修改运行环境。</div>`;
+  box.innerHTML = rowsHtml + formHtml;
+}
+
+async function openEnvManageModal() {
+  await loadEnvs();
+  renderEnvModalBody();
+  document.getElementById("envModal").classList.add("open");
+}
+
+async function submitEnvForm(ev) {
+  ev.preventDefault();
+  const payload = {
+    code: document.getElementById("emCode").value.trim().toLowerCase(),
+    name: document.getElementById("emName").value.trim(),
+    color: document.getElementById("emColor").value,
+    sort_order: Number(document.getElementById("emSort").value || 10),
+    is_default: Boolean(document.getElementById("emDef").checked)
+  };
+  const r = await fetch("/rd/search/envs", {
+    method: "POST",
+    headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()),
+    credentials: "same-origin",
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(d.error || "保存失败"); return; }
+  configuredEnvs = d.items || configuredEnvs;
+  defaultEnv = d.default_env || defaultEnv;
+  renderEnvBar();
+  renderEnvModalBody();
+  notifyEnvsUpdated();
+  toast("环境配置已保存");
+}
+
+async function setDefaultEnv(code) {
+  const item = configuredEnvs.find(x => x.code === code);
+  if (!item) return;
+  const r = await fetch("/rd/search/envs", {
+    method: "POST",
+    headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()),
+    credentials: "same-origin",
+    body: JSON.stringify(Object.assign({}, item, { is_default: true }))
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(d.error || "设置失败"); return; }
+  configuredEnvs = d.items || configuredEnvs;
+  defaultEnv = d.default_env || defaultEnv;
+  renderEnvBar();
+  renderEnvModalBody();
+  notifyEnvsUpdated();
+}
+
+async function deleteEnvCode(code) {
+  const r = await fetch("/rd/search/envs/" + encodeURIComponent(code), {
+    method: "DELETE",
+    headers: authHeaders(),
+    credentials: "same-origin"
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(d.error || "删除失败"); return; }
+  configuredEnvs = d.items || configuredEnvs;
+  defaultEnv = d.default_env || defaultEnv;
+  if (activeEnv === code) activeEnv = defaultEnv;
+  renderEnvBar();
+  applyServiceOptions(allServices, "");
+  renderEnvModalBody();
+  notifyEnvsUpdated();
+  toast("已删除环境");
 }
 
 async function loadServices(preferredSvc) {
@@ -874,7 +1221,15 @@ async function searchTraces(autoExpandIfEmpty = false) {
       });
       if (op) params.set("operation", op);
       if (minDur > 0) params.set("minDuration", `${minDur}ms`);
-      if (status === "error") params.set("tags", JSON.stringify({ error: "true" }));
+      const tagObj = {};
+      if (status === "error") tagObj.error = "true";
+      lastQueryUsedEnvTag = false;
+      if (activeEnv && activeEnv !== "all" && !inferServiceEnv(svc) && !bypassEnvTagOnce) {
+        tagObj["deployment.environment"] = activeEnv;
+        lastQueryUsedEnvTag = true;
+      }
+      bypassEnvTagOnce = false;
+      if (Object.keys(tagObj).length) params.set("tags", JSON.stringify(tagObj));
 
       const res = await fetch(`${API}/traces?${params.toString()}`, { signal });
       const d = await res.json();
@@ -909,7 +1264,9 @@ function renderTraceList() {
   document.getElementById("listSummary").textContent = `共 ${sorted.length} 条链路`;
   const listEl = document.getElementById("traceList");
   if (!sorted.length) {
-    listEl.innerHTML = '<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围</div>';
+    listEl.innerHTML = lastQueryUsedEnvTag
+      ? `<div class="empty-state">当前服务未命中 <code>deployment.environment=${esc(activeEnv)}</code> 标签的链路<div style="margin-top:10px;"><button class="btn-xs primary" onclick="bypassEnvTagOnce=true;searchTraces()">按该服务全量查询</button></div></div>`
+      : '<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围</div>';
     document.getElementById("detailHead").style.display = "none";
     document.getElementById("detailBody").innerHTML = '<div class="empty-state">暂无可展示的调用链</div>';
     selectedTraceId = null;
@@ -1209,6 +1566,9 @@ async function fetchStoresSafe() {
 }
 
 function detectEnvFromService(svc) {
+  if (activeEnv && activeEnv !== "all") return activeEnv;
+  const inferred = inferServiceEnv(svc);
+  if (inferred) return inferred;
   return /(^|[-_])(test|dev|qa|uat|staging)($|[-_])/i.test(svc || "") ? "test" : "prod";
 }
 
@@ -1441,27 +1801,36 @@ async function init() {
   const prefs = loadPrefs();
   if (prefs.lookback) document.getElementById("lookbackSelect").value = prefs.lookback;
   if (prefs.limit) document.getElementById("limitSelect").value = prefs.limit;
+  if (typeof prefs.hideInternal === "boolean") {
+    hideInternal = prefs.hideInternal;
+    const chk = document.getElementById("hideInternalChk");
+    if (chk) chk.checked = hideInternal;
+  }
+  if (prefs.env) activeEnv = prefs.env;
+  renderEnvBar();
+
+  await loadEnvs();
+  const preferredSvc = (prefs.serviceByEnv && prefs.serviceByEnv[activeEnv]) || prefs.service || "";
 
   if (tid) {
-    const svcPromise = loadServices(prefs.service);
+    const svcPromise = loadServices(preferredSvc);
     await searchTraces(false);
     const chosenSvc = await svcPromise;
     if (chosenSvc) loadOperations(chosenSvc);
     return;
   }
 
-  if (prefs.service) {
-    const sel = document.getElementById("svcSelect");
-    sel.innerHTML = `<option value="${esc(prefs.service)}" selected>${esc(prefs.service)}</option>`;
-    loadOperations(prefs.service);
-    await Promise.all([loadServices(prefs.service), searchTraces(false)]);
-    return;
-  }
-
-  const chosenSvc = await loadServices(prefs.service);
-  if (chosenSvc) loadOperations(chosenSvc); // parallel, non-blocking
-  await searchTraces(false); // single query (no 1h->2h double waterfall)
+  const chosenSvc = await loadServices(preferredSvc);
+  if (chosenSvc) loadOperations(chosenSvc);
+  await searchTraces(false);
 }
+
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== window.location.origin || !ev.data) return;
+  if (ev.data.type === "obshub-envs-updated") {
+    loadEnvs().then(() => applyServiceOptions(allServices, document.getElementById("svcSelect").value));
+  }
+});
 
 init();
 </script>

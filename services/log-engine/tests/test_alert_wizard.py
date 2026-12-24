@@ -120,8 +120,19 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
         )
         self.assertEqual(c5["prom_ql"], 'obshub_ssl_cert_days_left{domain="api.example.com"} < 14')
 
+        c6 = alert_wizard.compile_alert_intent(
+            {"intent": "process_down", "target_name": "demo-gateway-prod", "env": "prod"}
+        )
+        self.assertEqual(c6["prom_ql"], 'procstat_lookup_count{service="demo-gateway-prod",env="prod"} == 0')
+        self.assertEqual(c6["params"]["severity"], 1)
+        self.assertEqual(c6["params"]["duration_sec"], 60)
+
+        with self.assertRaises(logdata.Problem) as bad_ctx:
+            alert_wizard.compile_alert_intent({"intent": "process_down", "target_name": 'bad"svc'})
+        self.assertEqual(bad_ctx.exception.status, 400)
+
         # Ensure Nightingale rule names never contain forbidden characters (< > [ ] / *)
-        for compiled in (c1, c2, c3, c4, c5):
+        for compiled in (c1, c2, c3, c4, c5, c6):
             for bad_ch in ("<", ">", "[", "]", "/", "*"):
                 self.assertNotIn(bad_ch, compiled["name"])
 
@@ -179,7 +190,7 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
         self.assertIn("app-node-01", host_names)
         self.assertIn("prod-node-02", host_names)
 
-        # Apply standard protection pack for payment-service -> creates 3 rules
+        # Apply standard protection pack for payment-service -> creates 4 rules (incl. process_down P1)
         pack1 = alert_wizard.apply_standard_pack(
             self.db,
             ADMIN_ACTOR,
@@ -187,11 +198,11 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
             n9e_req_fn=self.n9e.request,
             vm_query_range_fn=lambda q, d, s: [],
         )
-        self.assertEqual(pack1["created"], 3)
+        self.assertEqual(pack1["created"], 4)
         self.assertEqual(pack1["updated"], 0)
-        self.assertEqual(len(self.n9e.rules), 3)
+        self.assertEqual(len(self.n9e.rules), 4)
 
-        # Clicking again MUST be idempotent (0 created, 3 updated, still 3 rules in N9E!)
+        # Clicking again MUST be idempotent (0 created, 4 updated, still 4 rules in N9E!)
         pack2 = alert_wizard.apply_standard_pack(
             self.db,
             ADMIN_ACTOR,
@@ -200,8 +211,8 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
             vm_query_range_fn=lambda q, d, s: [],
         )
         self.assertEqual(pack2["created"], 0)
-        self.assertEqual(pack2["updated"], 3)
-        self.assertEqual(len(self.n9e.rules), 3)
+        self.assertEqual(pack2["updated"], 4)
+        self.assertEqual(len(self.n9e.rules), 4)
 
         # Re-inspect uncovered assets -> payment-service is now covered!
         insp2 = alert_wizard.inspect_uncovered_assets(

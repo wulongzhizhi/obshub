@@ -30,6 +30,7 @@ _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, tuple[float, dict]] = {}
 _KEY_LOCKS: dict[str, threading.Lock] = {}
 CACHE_TTL_SEC = 22.0
+CACHE_TTL_ALERTS_LIVE = 10.0
 
 _VM_POOL = ThreadPoolExecutor(max_workers=24)
 
@@ -41,14 +42,25 @@ if requests is not None:
 else:
     _HTTP_SESSION = None
 
+_ENV_SAFE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
 
-def _cached_compute(cache_key: str, force: bool, compute_fn):
+
+def _normalize_env(env: str, default: str = "prod") -> str:
+    e = (env or default).strip().lower()
+    if e in ("", "all", "*"):
+        return "all"
+    if not _ENV_SAFE_RE.match(e):
+        return default
+    return e
+
+
+def _cached_compute(cache_key: str, force: bool, compute_fn, ttl_sec: float = CACHE_TTL_SEC):
     """Single-flight cached computation preventing concurrent cache-miss stampedes."""
     now = time.time()
     if not force:
         with _CACHE_LOCK:
             cached = _CACHE.get(cache_key)
-            if cached and (now - cached[0]) < CACHE_TTL_SEC:
+            if cached and (now - cached[0]) < ttl_sec:
                 payload = dict(cached[1])
                 payload["cached"] = True
                 return payload
@@ -62,15 +74,15 @@ def _cached_compute(cache_key: str, force: bool, compute_fn):
             now2 = time.time()
             with _CACHE_LOCK:
                 cached = _CACHE.get(cache_key)
-                if cached and (now2 - cached[0]) < CACHE_TTL_SEC:
+                if cached and (now2 - cached[0]) < ttl_sec:
                     payload = dict(cached[1])
                     payload["cached"] = True
                     return payload
         result = compute_fn()
         ts = time.time()
         with _CACHE_LOCK:
-            if len(_CACHE) > 64:
-                expired = [k for k, (t, _) in _CACHE.items() if (ts - t) >= CACHE_TTL_SEC * 2]
+            if len(_CACHE) > 96:
+                expired = [k for k, (t, _) in _CACHE.items() if (ts - t) >= max(ttl_sec, CACHE_TTL_SEC) * 2]
                 for k in expired:
                     _CACHE.pop(k, None)
             _CACHE[cache_key] = (ts, result)
@@ -237,7 +249,7 @@ def _fetch_ssl_summary() -> dict:
         })
     expired = sum(1 for c in certs if c["days_left"] <= 0)
     expiring = sum(1 for c in certs if 0 < c["days_left"] <= 30)
-    urgent = sorted([c for c in certs if c["days_left"] <= 30], key=lambda x: x["days_left"])[:8]
+    urgent = sorted([c for c in certs if c["days_left"] <= 30], key=lambda x: x["days_left"])
     return {
         "total": len(certs),
         "expired": expired,
@@ -318,9 +330,7 @@ def _build_series_list(raw_series: list[dict], label_key: str = "agent_hostname"
 
 
 def get_overview(env: str, range_key: str, auth_header: str, force: bool = False, probe_window: str = "3m") -> dict:
-    env_norm = (env or "prod").strip().lower()
-    if env_norm not in ("prod", "test", "all"):
-        env_norm = "prod"
+    env_norm = _normalize_env(env, "prod")
     rng = range_key if range_key in RANGE_SPECS else "1h"
     pw = probe_window if probe_window in PROBE_WINDOWS else "3m"
     duration_sec, step_sec = RANGE_SPECS[rng]
@@ -946,9 +956,7 @@ def _single_named_series_stats(raw_list: list[dict], label: str) -> dict | None:
 
 def get_infra_detail(env: str, host: str, range_key: str, auth_header: str, force: bool = False) -> dict:
     """Dedicated Grafana-parity Linux Infrastructure telemetry aggregation."""
-    env_norm = (env or "prod").strip().lower()
-    if env_norm not in ("prod", "test", "all"):
-        env_norm = "prod"
+    env_norm = _normalize_env(env, "prod")
     safe_host = re.sub(r"[^A-Za-z0-9._-]", "", host or "")
     if safe_host in ("", "all", "*"):
         safe_host = "all"
@@ -1279,6 +1287,156 @@ def _compute_infra_detail(env_norm: str, safe_host: str, rng: str, auth_header: 
     return result
 
 
+def get_live_alerts(env: str, auth_header: str, force: bool = False) -> dict:
+    """Lightweight real-time critical alert aggregation (10s single-flight cache) for global shell popups."""
+    env_norm = _normalize_env(env, "prod")
+    cache_key = f"alerts_live:{env_norm}"
+    return _cached_compute(
+        cache_key,
+        force,
+        lambda: _compute_live_alerts(env_norm, auth_header),
+        ttl_sec=CACHE_TTL_ALERTS_LIVE,
+    )
+
+
+def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
+    now = time.time()
+    env_sel = _env_matcher(env_norm)
+    q_proc_down = _with_matcher("procstat_lookup_count", "", env_sel) + " == 0"
+    q_probe_fail = _with_matcher("http_response_result_code", "", env_sel) + " != 0"
+
+    vm_degraded = False
+    n9e_degraded = False
+    proc_down_res: list[dict] = []
+    probe_fail_res: list[dict] = []
+    alerts_data: dict = {"total": 0, "p1": 0, "p2": 0, "p3": 0, "items": [], "available": False}
+
+    with nullcontext(_VM_POOL) as pool:
+        f_proc = pool.submit(_vm_query, q_proc_down)
+        f_probe = pool.submit(_vm_query, q_probe_fail)
+        f_alerts = pool.submit(_fetch_n9e_alerts, auth_header)
+        try:
+            proc_down_res = f_proc.result() or []
+        except Exception:
+            vm_degraded = True
+        try:
+            probe_fail_res = f_probe.result() or []
+        except Exception:
+            vm_degraded = True
+        try:
+            alerts_data = f_alerts.result() or alerts_data
+            if auth_header and not alerts_data.get("available"):
+                n9e_degraded = True
+        except Exception:
+            n9e_degraded = True
+
+    items: list[dict] = []
+    seen_fp: set[str] = set()
+
+    # 1) Stopped business / middleware processes (procstat_lookup_count == 0)
+    for row in proc_down_res:
+        m = row.get("metric") or {}
+        host = (m.get("agent_hostname") or "").strip()
+        service = (m.get("service") or m.get("search_value") or "").strip()
+        if not host or not service or service == "java-total-summary":
+            continue
+        item_env = (m.get("env") or env_norm or "prod").strip().lower()
+        is_mw, mw_kind = _classify_middleware({"service": service, "layer": m.get("layer") or "", "project": m.get("project") or ""})
+        fp = f"proc_down:{item_env}:{host}:{service}"
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
+        role_lbl = "中间件" if is_mw else "业务服务"
+        items.append({
+            "fingerprint": fp,
+            "kind": "process_down",
+            "level": "crit",
+            "title": f"{role_lbl} {service} 已停止",
+            "detail": f"主机 {host} 进程数为 0（{mw_kind or m.get('project') or '业务应用'}），疑似异常停止",
+            "service": service,
+            "host": host,
+            "env": item_env,
+            "is_middleware": is_mw,
+            "action_tab": "middleware" if is_mw else "business",
+            "action_filter": service,
+            "first_seen": int(now),
+        })
+
+    # 2) Failing HTTP / CDN / site probes
+    for row in probe_fail_res:
+        m = row.get("metric") or {}
+        host = (m.get("agent_hostname") or "").strip()
+        target = (m.get("target") or m.get("server") or "").strip()
+        if not target:
+            continue
+        item_env = (m.get("env") or env_norm or "prod").strip().lower()
+        pname = m.get("probe") or m.get("probe_name") or target
+        fp = f"probe_fail:{item_env}:{host}:{target}"
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
+        items.append({
+            "fingerprint": fp,
+            "kind": "probe_fail",
+            "level": "crit",
+            "title": f"站点拨测异常：{pname}",
+            "detail": f"探测目标 {target}（节点 {host or '-'}）不可达或返回异常状态码",
+            "service": str(pname),
+            "host": host,
+            "env": item_env,
+            "is_middleware": False,
+            "action_tab": "business",
+            "action_filter": "",
+            "first_seen": int(now),
+        })
+
+    # 3) Nightingale active alert events (P1 -> crit, P2/P3 -> warn)
+    for ev in (alerts_data.get("items") or [])[:20]:
+        sev = int(ev.get("severity") or 3)
+        tags = ev.get("tags") or []
+        ev_env = ""
+        ev_host = (ev.get("target_ident") or "").strip()
+        for tg in tags:
+            if isinstance(tg, str) and tg.startswith("env="):
+                ev_env = tg.split("=", 1)[1].strip().lower()
+            elif isinstance(tg, str) and tg.startswith("agent_hostname=") and not ev_host:
+                ev_host = tg.split("=", 1)[1].strip()
+        if env_norm != "all" and ev_env and ev_env != env_norm:
+            continue
+        eid = ev.get("id") or ev.get("rule_name") or "alert"
+        fp = f"n9e_alert:{eid}:{ev_host or ev.get('group_name') or ''}"
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
+        items.append({
+            "fingerprint": fp,
+            "kind": "n9e_alert",
+            "level": "crit" if sev == 1 else "warn",
+            "severity": sev,
+            "title": f"[P{sev}] {ev.get('rule_name') or '未命名告警'}",
+            "detail": f"对象 {ev_host or ev.get('group_name') or '-'} · 触发值 {ev.get('trigger_value') or '-'}",
+            "service": "",
+            "host": ev_host,
+            "env": ev_env or env_norm,
+            "is_middleware": False,
+            "action_tab": "overview",
+            "action_filter": "",
+            "first_seen": int(ev.get("trigger_time") or now),
+        })
+
+    items.sort(key=lambda x: (0 if x["level"] == "crit" else 1, 0 if x["kind"] == "process_down" else 1, -int(x.get("first_seen") or 0)))
+    crit_cnt = sum(1 for x in items if x["level"] == "crit")
+    warn_cnt = len(items) - crit_cnt
+    return {
+        "env": env_norm,
+        "generated_at": int(now),
+        "cached": False,
+        "degraded": {"vm": vm_degraded, "n9e": n9e_degraded},
+        "counts": {"crit": crit_cnt, "warn": warn_cnt, "total": len(items)},
+        "items": items[:30],
+    }
+
+
 def dispatch(method: str, path: str, query: dict, headers) -> tuple[int, dict] | None:
     if not path.startswith("/rd/cockpit"):
         return None
@@ -1291,6 +1449,10 @@ def dispatch(method: str, path: str, query: dict, headers) -> tuple[int, dict] |
         pw = query.get("probe_window", "3m")
         force = query.get("refresh") in ("1", "true")
         return 200, get_overview(env, rng, auth_header, force=force, probe_window=pw)
+    if path == "/rd/cockpit/alerts-live":
+        env = query.get("env", "prod")
+        force = query.get("refresh") in ("1", "true")
+        return 200, get_live_alerts(env, auth_header, force=force)
     if path == "/rd/cockpit/infra":
         env = query.get("env", "prod")
         host = query.get("host", "all")

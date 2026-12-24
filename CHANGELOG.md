@@ -21,6 +21,9 @@
   - 加载态去除内部角色文案，升级为「旋转图标 + 实时计时 + 分阶段自然状态 + 骨架占位」；
   - 详情抽屉默认固定加宽视图（`min(1140px, 78vw)`）并记住宽度与自动换行偏好，单行超长日志自动开启换行，宽屏下字段区自动 2 列并排，顶部新增 `‹ 上一条 / 下一条 ›` 按钮并支持键盘 `↑ / ↓` 连续翻阅。
 
+- **Vector 文件采集指纹策略加固（`services/log-engine/engine/collector_hub.py`）**：
+  - 将自动生成的 `vector.toml` 文件源 `fingerprint.strategy` 从 `device_and_inode` 升级为 `checksum`，根治业务以 `nohup > xxx.log` 或 `copytruncate` 原地截断日志后因 Inode 不变导致的位点卡死与长期漏采问题。
+
 ## [v0.4.5] - 2026-12-24
 
 ### 日志详情抽屉体验重构与低负载「一键翻译 / AI 排查思路」

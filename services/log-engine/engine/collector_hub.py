@@ -4,7 +4,7 @@
   1. 节点心跳与自动发现：目标服务器运行轻量同步器（tools/yxl_collector_sync.py）并携带
      接入 Token 上报心跳后，自动出现在 YXL 节点列表与「目标主机」下拉框中。
   2. Vector 可视化采集任务管理：按主机（或 * 全部节点）+ 目标日志库配置宿主机文件 Glob
-     与 Docker 容器前缀；后端自动渲染低 CPU 最佳实践 vector.toml（device_and_inode、
+     与 Docker 容器前缀；后端自动渲染最佳实践 vector.toml（checksum 防原地截断断采、
      10s 目录扫描冷却、低开销多行合并、空白行短路、首行级别判定、批量 gzip 与磁盘缓冲）。
   3. Categraf 指标插件可视化配置：按主机（或 *）勾选 cpu/mem/disk/net/docker/mysql/redis
      等插件及采集间隔、VictoriaMetrics 上报地址，自动渲染标准 TOML 配置包。
@@ -592,7 +592,9 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 # 优化（yxl-0.020-ha-rc.1）：放宽单行读取上限至 256KB/512KB，避免长 JSON 报文与堆栈被静默丢弃
                 "max_line_bytes = 262144",
                 "max_read_bytes = 524288",
-                'fingerprint.strategy = "device_and_inode"',
+                # v0.4.6.5: 改用 checksum 指纹（默认前 256 字节内容摘要），避免 nohup > app.log 或 copytruncate
+                # 原地截断日志后 Inode 不变导致 Vector 卡死在旧偏移量、长期漏采业务日志
+                'fingerprint.strategy = "checksum"',
                 'data_dir = "/data/software/yxl/vector-data"',
                 f"multiline.start_pattern = '{ml_pat}'",
                 'multiline.mode = "halt_before"',

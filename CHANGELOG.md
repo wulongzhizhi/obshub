@@ -21,8 +21,10 @@
   - 加载态去除内部角色文案，升级为「旋转图标 + 实时计时 + 分阶段自然状态 + 骨架占位」；
   - 详情抽屉默认固定加宽视图（`min(1140px, 78vw)`）并记住宽度与自动换行偏好，单行超长日志自动开启换行，宽屏下字段区自动 2 列并排，顶部新增 `‹ 上一条 / 下一条 ›` 按钮并支持键盘 `↑ / ↓` 连续翻阅。
 
-- **Vector 文件采集指纹策略加固（`services/log-engine/engine/collector_hub.py`）**：
-  - 将自动生成的 `vector.toml` 文件源 `fingerprint.strategy` 从 `device_and_inode` 升级为 `checksum` 并显式配置 `fingerprint.lines = 3`，既根治业务以 `nohup > xxx.log` 或 `copytruncate` 原地截断日志后因 Inode 不变导致的位点卡死与长期漏采，又避免 Vector 0.43 默认 `lines = 1` 在多份 Spring Boot 日志以空行（`\n`）开头时发生指纹碰撞。
+- **Vector 文件采集指纹策略加固与全链路采集健康自检（`services/log-engine/engine/collector_hub.py`, `engine/tools/yxl_collector_sync.py`, `static/operations-workspace.js`, `deploy/templates/`）**：
+  - 将自动生成的 `vector.toml` 文件源 `fingerprint.strategy` 从 `device_and_inode` 升级为 `checksum` 并显式配置 `fingerprint.lines = 3`，既根治业务以 `nohup > xxx.log` 或 `copytruncate` 原地截断日志后因 Inode 不变导致的位点卡死与长期漏采，又避免 Vector 0.43 默认 `lines = 1` 在多份 Spring Boot 日志以空行（`\n`）开头时发生指纹碰撞；
+  - 新增只读采集健康巡检接口 `GET /rd/collectors/health-audit` 及采集管理页「采集健康自检」卡片，并在节点同步器 `yxl_collector_sync.py` 新增每 60s 轻量只读探测（指纹碰撞次数、`(deleted)` 悬空日志句柄、>200MB 超大单文件），同时在后端自动识别 `*.log.last` 冗余匹配与 Docker+File 双重重复采集风险；
+  - 完善默认 `DEFAULT_VECTOR_EXCLUDES` 并新增标准化零断采模板 `deploy/templates/java-service-deploy.sh.tpl` 与 `deploy/templates/logback-spring-rolling.xml`。
 
 ## [v0.4.5] - 2026-12-24
 

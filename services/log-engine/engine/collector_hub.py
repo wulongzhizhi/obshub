@@ -114,6 +114,11 @@ NODE_ONLINE_TTL = 90
 DEFAULT_VECTOR_EXCLUDES = [
     "**/*.gz",
     "**/*.bak",
+    "**/*.log.last",
+    "**/bak/**",
+    "**/backup*/**",
+    "**/rollback/**",
+    "**/*.202*-*.log",
     "**/rtc-sdk/**",
     "**/agora-rtc-sdk*.log",
     "**/agoraapi.log",
@@ -1025,6 +1030,150 @@ def render_categraf_bundle(db, host):
 
 
 # ---------------------------------------------------------------------------
+# v0.4.6.6: 采集健康巡检（只读）：检测重复采集、冗余轮转匹配、指纹碰撞、悬空句柄与超大单文件
+# ---------------------------------------------------------------------------
+def _container_excluded_in_files(container_name, excludes):
+    """粗略判断某个容器名是否已在文件 exclude 规则中被排除（用于识别 Docker+File 双重采集）。"""
+    token = re.sub(r"[-_](?:1|2|3|iam-1|api-1|backend)$", "", str(container_name or "").strip().lower())
+    if not token or len(token) < 4:
+        return False
+    norm_token = token.replace("_", "-")
+    for pat in (excludes or []):
+        p = str(pat or "").lower().replace("_", "-")
+        if norm_token in p:
+            return True
+    return False
+
+
+def audit_collector_health(db):
+    """只读巡检所有采集节点与 Vector 任务配置，输出分级风险与零中断优化建议。"""
+    nodes = list_nodes(db)
+    tasks = list_vector_tasks(db)
+    findings = []
+
+    def _add(severity, host, category, title, detail, suggestion):
+        findings.append({
+            "severity": severity,  # error | warn | info
+            "host": host,
+            "category": category,
+            "title": title,
+            "detail": detail,
+            "suggestion": suggestion,
+        })
+
+    # 1. 节点在线态、校验报错与同步器上报的轻量只读健康指标
+    for n in nodes:
+        host = n["host"]
+        if not n["online"]:
+            _add(
+                "error", host, "node_offline", "采集节点心跳超时离线",
+                f"最后心跳时间：{n.get('last_seen') or 0}，当前 Vector 状态={n.get('vector_status')}",
+                "登录节点检查 obshub-probe-sync 服务与网络连通性。",
+            )
+        if n.get("vector_error"):
+            _add(
+                "error", host, "vector_error", "Vector 配置同步/校验失败",
+                str(n["vector_error"])[:240],
+                "检查该节点关联的 Vector 采集任务配置并点击「预览 Vector 配置」排查语法。",
+            )
+        vh = (n.get("meta") or {}).get("vector_health")
+        if isinstance(vh, dict):
+            collisions = int(vh.get("fingerprint_collisions") or 0)
+            if collisions > 0:
+                _add(
+                    "error", host, "fingerprint_collision",
+                    f"Vector 出现 {collisions} 次文件指纹碰撞",
+                    "多份日志文件前几行内容一致导致 Vector 相互抢占采集句柄、引发漏采。",
+                    "确认节点已热同步最新的 fingerprint.strategy=checksum 且 fingerprint.lines>=3。",
+                )
+            deleted_fds = vh.get("deleted_open_logs") or []
+            if deleted_fds:
+                sample = "; ".join(
+                    f"PID {x.get('pid')}({x.get('size_mb', 0)}MB)->{x.get('path', '')}"
+                    for x in deleted_fds[:3]
+                )
+                _add(
+                    "warn", host, "deleted_open_fd",
+                    f"检测到 {len(deleted_fds)} 个已删除但仍被业务占用的日志句柄",
+                    sample,
+                    "严禁同时配置 -Dlogging.file.name=X 与 > X 2>&1；随下次正常发版修正启动脚本释放句柄。",
+                )
+            oversized = vh.get("oversized_logs") or []
+            if oversized:
+                sample = "; ".join(
+                    f"{x.get('path', '')}({x.get('size_mb', 0)}MB)"
+                    for x in oversized[:3]
+                )
+                _add(
+                    "warn", host, "oversized_log",
+                    f"存在 {len(oversized)} 个超大单文件日志（>200MB）",
+                    sample,
+                    "建议为业务启用 Logback 按天/按大小滚动切割，避免磁盘膨胀与截断断采风险。",
+                )
+
+    # 2. Vector 采集任务静态配置防呆（无业务中断，可在线热改）
+    for t in tasks:
+        if not t.get("enabled"):
+            continue
+        host = t["host"]
+        name = t["name"]
+        inc = t.get("include") or []
+        exc = t.get("exclude") or []
+        ctrs = t.get("containers") or []
+        kind = t.get("source_kind") or "file"
+
+        if not t.get("key_bound"):
+            _add(
+                "error", host, "missing_store_key",
+                f"任务「{name}」未绑定日志库写入密钥",
+                f"目标日志库 #{t.get('store_id')} ({t.get('store_name')}) 尚未绑定 API Key，节点无法下发 sink。",
+                "在「Vector 日志采集」中编辑该任务并填写日志库 API Key。",
+            )
+
+        bad_inc = [p for p in inc if p.endswith(".log.last") or p.endswith(".bak")]
+        if bad_inc:
+            _add(
+                "warn", host, "redundant_include",
+                f"任务「{name}」包含冗余轮转备份路径",
+                "include 中包含：" + ", ".join(bad_inc),
+                "移除 *.log.last / *.bak，避免 mv 轮转后的历史备份文件被重复监听。",
+            )
+
+        # 检测 both 模式下容器挂载日志到 /data/application 且未被 exclude 的典型重复采集风险
+        has_app_glob = any("/data/application" in str(p) for p in inc)
+        if kind == "both" and has_app_glob and ctrs:
+            # 重点检查常见的挂载落盘型容器名（如 iam、ten-agent 等），避免无意义误报
+            suspect = [
+                c for c in ctrs
+                if any(k in c.lower() for k in ("iam", "ten-agent", "ten_agent"))
+                and not _container_excluded_in_files(c, exc)
+            ]
+            if suspect:
+                _add(
+                    "warn", host, "duplicate_collection",
+                    f"任务「{name}」疑似存在容器与宿主机文件双重重复采集",
+                    f"容器 {', '.join(suspect)} 同时走 docker_logs 与 /data/application 文件采集且未在 exclude 中排除。",
+                    "在任务 exclude 中排除对应挂载日志文件（如 **/enterprise-iam-*/logs/enterprise-iam.log），可立刻消除双倍入库。",
+                )
+
+    err_cnt = sum(1 for f in findings if f["severity"] == "error")
+    warn_cnt = sum(1 for f in findings if f["severity"] == "warn")
+    status = "error" if err_cnt else ("warn" if warn_cnt else "ok")
+    return {
+        "status": status,
+        "checked_at": _now(),
+        "summary": {
+            "nodes_total": len(nodes),
+            "nodes_online": sum(1 for n in nodes if n["online"]),
+            "tasks_enabled": sum(1 for t in tasks if t.get("enabled")),
+            "error_count": err_cnt,
+            "warn_count": warn_cnt,
+        },
+        "findings": findings,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 统一总览与 HTTP 路由分发
 # ---------------------------------------------------------------------------
 def overview(db, actor):
@@ -1040,6 +1189,7 @@ def overview(db, actor):
         "http_probes": list_http_probes(db),
         "tokens": tokens,
         "stores": stores,
+        "health_audit": audit_collector_health(db),
         "available_plugins": list(CATEGRAF_PLUGINS),
         "default_excludes": list(DEFAULT_VECTOR_EXCLUDES),
         "default_ingest_uri": os.environ.get("YXL_COLLECTOR_INGEST_URI", "http://127.0.0.1:19881/rd/ingest"),
@@ -1086,6 +1236,9 @@ def dispatch(db, method, path, query, body, actor):
     tail = [p for p in path[len("/rd/collectors"):].split("/") if p]
     if tail == ["overview"] and method == "GET":
         return 200, overview(db, actor)
+    if tail == ["health-audit"] and method == "GET":
+        logdata.require_admin(actor)
+        return 200, audit_collector_health(db)
     if tail == ["tokens"] and method == "POST":
         return 201, create_token(db, actor, body)
     if len(tail) == 2 and tail[0] == "tokens" and method == "DELETE":

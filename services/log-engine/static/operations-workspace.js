@@ -487,6 +487,7 @@ async function collectorHubWorkspace(area, page) {
   const httpProbes = data.http_probes || [];
   const tokens = data.tokens || [];
   const stores = data.stores || [];
+  const healthAudit = data.health_audit || { status: "ok", summary: {}, findings: [] };
   const hostChoices = [
     { value: "*", name: "*（全部已接入节点）" },
     ...nodes.map((n) => ({ value: n.host, name: `${n.host}（${n.online ? "在线" : "离线"}${n.ip ? " · " + n.ip : ""}）` })),
@@ -586,7 +587,7 @@ async function collectorHubWorkspace(area, page) {
     kindSel.value = task.source_kind || "file";
 
     const incArea = el("textarea"); incArea.rows = 3;
-    incArea.value = (task.include || ["/data/application/**/*.log", "/data/application/**/*.log.last"]).join("\n");
+    incArea.value = (task.include || ["/data/application/**/*.log"]).join("\n");
     const excArea = el("textarea"); excArea.rows = 4;
     excArea.value = (task.exclude || data.default_excludes || []).join("\n");
     const ctrArea = el("textarea"); ctrArea.rows = 4;
@@ -823,6 +824,48 @@ async function collectorHubWorkspace(area, page) {
   let activeTab = tabDefs.some(([k]) => k === collectorHubActiveTab) ? collectorHubActiveTab : "nodes";
   const tabButtons = [];
 
+  // v0.4.6.6: 采集健康巡检卡片（展示重复采集、指纹碰撞、悬空句柄、超大单文件等只读体检结果）
+  function buildHealthAuditCard() {
+    const findings = healthAudit.findings || [];
+    const sum = healthAudit.summary || {};
+    const statusText = healthAudit.status === "error"
+      ? `发现 ${sum.error_count || 0} 项严重异常、${sum.warn_count || 0} 项优化建议`
+      : healthAudit.status === "warn"
+        ? `全部节点正常，发现 ${sum.warn_count || 0} 项配置/磁盘优化建议`
+        : `全量采集健康（${sum.nodes_online ?? nodes.length}/${sum.nodes_total ?? nodes.length} 节点在线，0 异常）`;
+    const banner = el("div", "modal-info-banner");
+    banner.style.display = "flex";
+    banner.style.justifyContent = "space-between";
+    banner.style.alignItems = "center";
+    banner.style.gap = "12px";
+    banner.style.marginBottom = findings.length ? "10px" : "0";
+    append(banner,
+      el("span", "", `采集健康巡检：${statusText}`),
+      opBadge(healthAudit.status === "ok" ? "健康" : (healthAudit.status === "error" ? "异常" : "待优化"), healthAudit.status === "ok"));
+    if (!findings.length) {
+      return panel("采集健康自检", banner);
+    }
+    const fCols = [
+      ["级别", (f) => opBadge(f.severity === "error" ? "严重" : "提醒", f.severity !== "error")],
+      ["主机", (f) => f.host],
+      ["问题项", (f) => f.title],
+      ["实测详情", (f) => f.detail],
+      ["零中断优化建议", (f) => f.suggestion],
+    ];
+    return panel("采集健康自检（只读巡检）", banner, opGrid(findings, fCols));
+  }
+
+  function formatNodeHealthHint(n) {
+    const msgs = [];
+    if (n.vector_error) msgs.push(n.vector_error);
+    if (n.categraf_error) msgs.push(n.categraf_error);
+    const vh = (n.meta && n.meta.vector_health) || {};
+    if (vh.fingerprint_collisions > 0) msgs.push(`指纹碰撞 ${vh.fingerprint_collisions} 次`);
+    if (Array.isArray(vh.deleted_open_logs) && vh.deleted_open_logs.length) msgs.push(`悬空日志句柄 ${vh.deleted_open_logs.length} 个`);
+    if (Array.isArray(vh.oversized_logs) && vh.oversized_logs.length) msgs.push(`超大日志 ${vh.oversized_logs.length} 个`);
+    return msgs.length ? msgs.join(" · ") : "正常";
+  }
+
   function drawTab() {
     for (const [key, b] of tabButtons) b.setAttribute("aria-pressed", String(key === activeTab));
     if (activeTab === "nodes") {
@@ -834,13 +877,16 @@ async function collectorHubWorkspace(area, page) {
         ["Vector（日志）", (n) => opBadge(n.vector_status + (n.vector_rev ? ` · r${n.vector_rev}` : ""), n.vector_status === "online")],
         ["Categraf（指标）", (n) => opBadge(n.categraf_status + (n.categraf_rev ? ` · r${n.categraf_rev}` : ""), n.categraf_status === "online")],
         ["最后心跳", (n) => n.last_seen ? timestamp(new Date(n.last_seen * 1000).toISOString()) : "—"],
-        ["告警/校验错误", (n) => n.vector_error || n.categraf_error || "正常"],
+        ["告警/健康状态", (n) => formatNodeHealthHint(n)],
       ];
-      body.replaceChildren(panel("已接入采集节点（Vector + Categraf）", top,
-        nodes.length ? opGrid(nodes, cols, (n) => [
-          btn("预览 Vector 配置", () => previewVector(n.host)),
-          btn("预览 Categraf 配置", () => previewCategraf(n.host)),
-        ]) : note("暂无已上报心跳的节点，点击「生成节点接入命令」在目标服务器执行即可自动上线。")));
+      body.replaceChildren(
+        buildHealthAuditCard(),
+        panel("已接入采集节点（Vector + Categraf）", top,
+          nodes.length ? opGrid(nodes, cols, (n) => [
+            btn("预览 Vector 配置", () => previewVector(n.host)),
+            btn("预览 Categraf 配置", () => previewCategraf(n.host)),
+          ]) : note("暂无已上报心跳的节点，点击「生成节点接入命令」在目标服务器执行即可自动上线。"))
+      );
       return;
     }
     if (activeTab === "vector") {

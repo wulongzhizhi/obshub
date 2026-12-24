@@ -57,6 +57,96 @@ def _probe_vector(container):
     return status, (ver.splitlines()[0] if rc_v == 0 and ver else "")
 
 
+def _probe_vector_health(container, app_root="/data/application", oversize_mb=200):
+    """v0.4.6.6: 轻量只读采集健康探测（低开销，绝不修改业务进程或日志文件）。
+
+    检测三类高频断采/磁盘风险并通过 heartbeat.meta.vector_health 上报控制面：
+      1. Vector 近 5 分钟日志中的指纹碰撞（same fingerprint）与过小文件告警计数；
+      2. /proc/*/fd 中指向 app_root 且已删除（deleted）的悬空打开日志句柄；
+      3. app_root 下超过 oversize_mb 的超大单文件日志（排除历史归档目录）。
+    """
+    info = {
+        "fingerprint_collisions": 0,
+        "too_small_files": 0,
+        "deleted_open_logs": [],
+        "oversized_logs": [],
+    }
+    if container:
+        cli = _container_cli()
+        rc, out, err = _run([cli, "logs", "--since", "5m", container], timeout=5)
+        if rc == 0:
+            merged = (out + "\n" + err)
+            info["fingerprint_collisions"] = merged.count("More than one file has the same fingerprint")
+            info["too_small_files"] = merged.count("Currently ignoring file too small to fingerprint")
+
+    # 只读扫描 /proc/*/fd，发现指向 app_root 的 (deleted) 悬空日志句柄（如同时配置 logging.file.name 与 > 重定向）
+    seen_deleted = set()
+    if os.path.isdir("/proc"):
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            fd_dir = "/proc/%s/fd" % pid
+            try:
+                fds = os.listdir(fd_dir)
+            except Exception:
+                continue
+            for fd in fds:
+                try:
+                    target = os.readlink("%s/%s" % (fd_dir, fd))
+                except Exception:
+                    continue
+                if "(deleted)" not in target or not target.startswith(app_root):
+                    continue
+                if not any(ext in target for ext in (".log", ".out", ".tmp")):
+                    continue
+                key = (pid, target)
+                if key in seen_deleted:
+                    continue
+                seen_deleted.add(key)
+                size_mb = 0
+                try:
+                    size_mb = round(os.stat("%s/%s" % (fd_dir, fd)).st_size / (1024.0 * 1024.0), 1)
+                except Exception:
+                    pass
+                info["deleted_open_logs"].append({
+                    "pid": int(pid),
+                    "path": target.replace(" (deleted)", "")[:180],
+                    "size_mb": size_mb,
+                })
+                if len(info["deleted_open_logs"]) >= 5:
+                    break
+            if len(info["deleted_open_logs"]) >= 5:
+                break
+
+    # 只读扫描 app_root（最多 3 层目录），标记超过 oversize_mb 的单文件日志
+    threshold = int(oversize_mb) * 1024 * 1024
+    skip_dirs = {"releases", "current", "node_modules", ".git", "xxl-job", "rollback", "bak"}
+    if os.path.isdir(app_root):
+        base_depth = app_root.rstrip("/").count("/")
+        for root, dirs, files in os.walk(app_root):
+            depth = root.rstrip("/").count("/") - base_depth
+            dirs[:] = [d for d in dirs if d not in skip_dirs and depth < 3]
+            for fn in files:
+                if not (fn.endswith(".log") or fn.endswith(".out")):
+                    continue
+                fpath = os.path.join(root, fn)
+                try:
+                    st = os.lstat(fpath)
+                    if st.st_size >= threshold:
+                        info["oversized_logs"].append({
+                            "path": fpath[:180],
+                            "size_mb": round(st.st_size / (1024.0 * 1024.0), 1),
+                        })
+                        if len(info["oversized_logs"]) >= 5:
+                            break
+                except Exception:
+                    continue
+            if len(info["oversized_logs"]) >= 5:
+                break
+
+    return info
+
+
 def _probe_categraf(service):
     if not service:
         return "disabled", ""
@@ -174,10 +264,19 @@ def main():
     applied_c_rev = 0
     v_err = ""
     c_err = ""
+    last_health_ts = 0
+    vector_health = {}
 
     while True:
         v_status, v_ver = _probe_vector(args.vector_container)
         c_status, c_ver = _probe_categraf(args.categraf_service)
+        now_ts = int(time.time())
+        if now_ts - last_health_ts >= 60:
+            try:
+                vector_health = _probe_vector_health(args.vector_container)
+            except Exception:
+                vector_health = {}
+            last_health_ts = now_ts
 
         try:
             q = {"host": args.host, "api_addr": args.vector_api_addr, "prom_addr": args.vector_prom_addr}
@@ -221,6 +320,7 @@ def main():
                 "categraf_version": c_ver,
                 "categraf_rev": applied_c_rev,
                 "categraf_error": c_err,
+                "meta": {"vector_health": vector_health} if vector_health else {},
             })
         except Exception as exc:
             print(f"[yxl-collector-sync] heartbeat failed: {exc}", file=sys.stderr, flush=True)

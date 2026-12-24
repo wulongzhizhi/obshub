@@ -97,6 +97,68 @@ class TestCollectorHubMultiline(unittest.TestCase):
         self.assertFalse(pat.match("\t... 20 more"))
         self.assertFalse(pat.match(" Consume Time：3 ms 2026-12-22 10:27:53"))
 
+    def test_audit_collector_health_detects_duplicates_collisions_and_deleted_fds(self):
+        import time
+
+        now = int(time.time())
+        # 注入 1 个在线节点，携带指纹碰撞 + 悬空句柄 + 超大文件告警
+        self.db.execute(
+            """
+            INSERT INTO collector_nodes
+            (host, ip, host_group, vector_status, vector_version, vector_rev, vector_error,
+             categraf_status, categraf_version, categraf_rev, categraf_error, last_seen, meta_json)
+            VALUES ('jn-erp01', '172.17.0.69', 'prod', 'online', '0.43.1', 1, '',
+                    'online', '0.5.4', 1, '', ?, ?)
+            """,
+            (
+                now,
+                json.dumps({
+                    "vector_health": {
+                        "fingerprint_collisions": 2,
+                        "deleted_open_logs": [{"pid": 32571, "path": "/data/application/a/a.log.tmp", "size_mb": 111.4}],
+                        "oversized_logs": [{"path": "/data/application/b/b.log", "size_mb": 390.5}],
+                    }
+                }),
+            ),
+        )
+        # 注入 1 个含 .log.last 与 Docker+File 重复采集风险的任务
+        self.db.execute(
+            """
+            INSERT INTO collector_vector_tasks
+            (name, host, store_id, source_kind, include_json, exclude_json, containers_json, enabled, revision, updated_at)
+            VALUES ('dup-task', 'jn-erp01', 1, 'both', ?, '[]', ?, 1, 1, ?)
+            """,
+            (
+                json.dumps(["/data/application/**/*.log", "/data/application/**/*.log.last"]),
+                json.dumps(["enterprise-iam-prod-iam-1"]),
+                now,
+            ),
+        )
+        self.db.commit()
+
+        report = collector_hub.audit_collector_health(self.db)
+        self.assertEqual(report["status"], "error")
+        cats = {f["category"] for f in report["findings"]}
+        self.assertIn("fingerprint_collision", cats)
+        self.assertIn("deleted_open_fd", cats)
+        self.assertIn("oversized_log", cats)
+        self.assertIn("redundant_include", cats)
+        self.assertIn("duplicate_collection", cats)
+
+        # 修复排除规则与健康指标后应恢复 ok
+        self.db.execute(
+            "UPDATE collector_vector_tasks SET include_json=?, exclude_json=? WHERE name='dup-task'",
+            (
+                json.dumps(["/data/application/**/*.log"]),
+                json.dumps(["**/enterprise-iam-prod/logs/enterprise-iam.log"]),
+            ),
+        )
+        self.db.execute("UPDATE collector_nodes SET meta_json='{}' WHERE host='jn-erp01'")
+        self.db.commit()
+        clean = collector_hub.audit_collector_health(self.db)
+        self.assertEqual(clean["status"], "ok")
+        self.assertEqual(clean["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

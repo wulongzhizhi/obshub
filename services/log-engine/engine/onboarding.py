@@ -1,11 +1,15 @@
-"""ObsHub Guided Service Onboarding Orchestrator (v0.4.0 · Phase 1B).
+"""ObsHub Guided Service Onboarding Orchestrator.
 
-Provides a zero-barrier 3-step onboarding workflow:
-  1. Strict log path normalization & sensitive path blacklist guard.
-  2. Built-in 5 log parsing presets (SpringBoot / Nginx / Python / Go / Plain).
-  3. Atomic idempotent store provisioning + ES index pattern sync +
-     online-node 15s Vector hot dispatch OR new-node one-liner + OTel snippets.
-  4. Real end-to-end first-log & first-trace arrival verification (zero fake success).
+Version History:
+  - v0.4.2 (2026-12-24): 快速接入体验与 P0 运维闭环升级（OpenSpec: guided-onboarding-layout-and-capabilities）。
+    解决问题：
+      1) 新增 `POST /rd/wizard/onboarding/preflight`：提交前校验路径合法性（防穿越/敏感目录拦截）、
+         检测节点与路径重叠冲突，并在硬超时 ≤3s / 读取 ≤4KB 限制内提供样本解析 Dry-run 字段预览；
+      2) 新增 `POST /rd/wizard/onboarding/:id/disable`：受控业务下线/停用（仅停用关联 Vector 采集任务，
+         生产护栏严禁删除 ES 历史日志库与夜莺告警规则）；
+      3) 扩展 `create_onboarding` 支持可选 HTTP 可用性拨测（Categraf `collector_http_probes`）与
+         HTTPS 域名 SSL 证书到期监控（`obshub-ssl-monitor`）一键联动，子项失败优雅降级不回滚主流程。
+  - v0.4.0 (2026-12-23): 初版三步业务接入向导、5 类解析预设、6 语言 OTel 片段、3 层防重与真实探活。
 """
 
 from __future__ import annotations
@@ -719,7 +723,276 @@ def get_meta(db, actor, request_host: str = "") -> dict:
     }
 
 
-def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
+def _validate_probe_url(raw_url: str) -> tuple[str, str, int]:
+    """Validate optional HTTP/HTTPS health-check URL; returns (clean_url, hostname, port)."""
+    url = str(raw_url or "").strip()
+    if not url:
+        return "", "", 0
+    if len(url) > 512 or FORBIDDEN_CHARS_RE.search(url):
+        raise ValidationProblem("拨测地址包含非法字符或超长", field="probe_url", code="INVALID_PROBE_URL")
+    parsed = urllib.parse.urlsplit(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise ValidationProblem("拨测地址必须以 http:// 或 https:// 开头并包含有效域名/IP", field="probe_url", code="INVALID_PROBE_URL")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return url, parsed.hostname.lower(), int(port)
+
+
+def _register_ssl_domain(
+    hostname: str,
+    port: int,
+    *,
+    service_name: str,
+    env: str,
+    auth_header: str = "",
+) -> dict:
+    """Idempotently register HTTPS domain in obshub-ssl-monitor with strict 3s timeout."""
+    ssl_base = os.environ.get("OBSHUB_SSL_MONITOR_URL", "http://obshub-ssl-monitor:19690").strip().rstrip("/")
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if auth_header:
+        headers["Authorization"] = auth_header
+    payload = json.dumps(
+        {
+            "hostname": hostname,
+            "port": port,
+            "sni_name": hostname,
+            "name": f"{service_name} ({env})",
+            "note": f"ObsHub 快速接入自动注册 ({env}/{service_name})",
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(f"{ssl_base}/api/v1/ssl/probe", data=payload, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+            return {"ok": True, "domain": hostname, "port": port, "id": body.get("id"), "days_left": body.get("days_left")}
+    except Exception as exc:
+        return {"ok": False, "domain": hostname, "port": port, "error": str(exc)}
+
+
+PRESET_SAMPLE_LINES: dict[str, list[str]] = {
+    "springboot": [
+        "2026-12-24 10:20:01.412 INFO  [http-nio-8080-exec-3] [trace_id=4bf92f3577b34da6a3ce929d0e0e4736] c.e.OrderController - create order ok cost_ms=42",
+        "2026-12-24 10:20:03.908 ERROR [http-nio-8080-exec-7] [trace_id=8a21c041e7f24d1098bc1102a74d9211] c.e.PayService - upstream timeout status=504",
+    ],
+    "nginx-access": [
+        '10.10.2.15 - - [24/Dec/2026:10:20:01 +0800] "GET /api/v1/orders HTTP/1.1" 200 1842 "-" "curl/8.4.0" rt=0.031',
+        '10.10.2.18 - - [24/Dec/2026:10:20:04 +0800] "POST /api/v1/pay HTTP/1.1" 502 559 "-" "Mozilla/5.0" rt=5.002',
+    ],
+    "python-traceback": [
+        "2026-12-24 10:20:01,210 INFO uvicorn.access 10.10.2.9 - POST /api/infer 200 185ms",
+        "2026-12-24 10:20:05,882 ERROR app.worker ValueError: invalid payload field=user_id",
+    ],
+    "go-zap-json": [
+        '{"ts":"2026-12-24T10:20:01.102+08:00","level":"info","caller":"api/handler.go:88","msg":"request ok","trace_id":"7f21ab90c3e4","latency_ms":19}',
+        '{"ts":"2026-12-24T10:20:04.511+08:00","level":"error","caller":"repo/db.go:142","msg":"connection reset","status":500}',
+    ],
+    "plain-multiline": [
+        "2026-12-24 10:20:01 [INFO] worker started pid=12401 queue=default",
+        "2026-12-24 10:20:04 [WARN] retry attempt=2 target=redis-primary",
+    ],
+}
+
+_SENSITIVE_MASK_RE = re.compile(
+    r"(?i)(Bearer\s+[A-Za-z0-9._\-]{8,}|(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*[^\s,;\"']{4,})"
+)
+
+
+def _redact_sample_line(line: str) -> str:
+    return _SENSITIVE_MASK_RE.sub("[REDACTED]", line)[:400]
+
+
+def _extract_preview_fields(log_preset: str, line: str) -> dict:
+    clean = line.strip()
+    if log_preset == "go-zap-json" or (clean.startswith("{") and clean.endswith("}")):
+        try:
+            obj = json.loads(clean)
+            if isinstance(obj, dict):
+                return {str(k): str(v)[:120] for k, v in list(obj.items())[:8]}
+        except Exception:
+            pass
+    out: dict[str, str] = {}
+    m_ts = re.search(r"(\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)", clean)
+    if m_ts:
+        out["timestamp"] = m_ts.group(1)
+    m_lvl = re.search(r"\b(ERROR|WARN|WARNING|INFO|DEBUG|FATAL)\b", clean, re.I)
+    if m_lvl:
+        out["level"] = m_lvl.group(1).upper()
+    m_tid = re.search(r"(?:trace_?id|traceId)[=:\s\"]+([a-fA-F0-9]{8,32})", clean)
+    if m_tid:
+        out["trace_id"] = m_tid.group(1)
+    m_http = re.search(r'"(GET|POST|PUT|DELETE|PATCH|HEAD)\s+([^"\s]+)\s+HTTP/[\d.]+"\s+(\d{3})', clean)
+    if m_http:
+        out["http_method"] = m_http.group(1)
+        out["http_path"] = m_http.group(2)
+        out["http_status"] = m_http.group(3)
+    if not out:
+        out["message"] = clean[:160]
+    else:
+        out["message"] = clean[:120]
+    return out
+
+
+def preflight_onboarding(db, actor, body: dict) -> dict:
+    """v0.4.2: Pre-submission log path security guard, overlap check & <=4KB sample parse dry-run."""
+    started = time.monotonic()
+    log_preset = str(body.get("log_preset") or "springboot").strip().lower()
+    if log_preset not in LOG_PRESETS:
+        raise ValidationProblem(f"不支持的日志解析模板: {log_preset}", field="log_preset", code="INVALID_LOG_PRESET")
+
+    normalized_paths = validate_log_paths(body.get("log_paths"))
+    node_mode = str(body.get("node_mode") or "online").strip().lower()
+    raw_hosts = body.get("hosts")
+    if isinstance(raw_hosts, str):
+        hosts = [h.strip() for h in re.split(r"[\r\n,]+", raw_hosts) if h.strip()]
+    elif isinstance(raw_hosts, list):
+        hosts = [str(h).strip() for h in raw_hosts if str(h).strip()]
+    else:
+        hosts = []
+
+    edit_record_id = int(body.get("edit_record_id") or 0) if str(body.get("edit_record_id") or "").isdigit() else 0
+    own_task_ids: set[int] = set()
+    if edit_record_id > 0:
+        ex = db.execute("SELECT vector_task_ids_json FROM rd_onboarding_records WHERE id=?", (edit_record_id,)).fetchone()
+        if ex is not None:
+            try:
+                own_task_ids = {int(x) for x in json.loads(ex["vector_task_ids_json"] or "[]")}
+            except Exception:
+                own_task_ids = set()
+
+    conflicts = (
+        _detect_host_path_conflicts(
+            db,
+            hosts=hosts,
+            log_paths=normalized_paths,
+            exclude_task_ids=own_task_ids,
+            exclude_task_names=set(),
+        )
+        if node_mode == "online" and hosts
+        else []
+    )
+
+    node_map = {n["host"]: n for n in collector_hub.list_nodes(db)}
+    node_checks: list[dict] = []
+    for h in hosts:
+        n = node_map.get(h)
+        node_checks.append(
+            {
+                "host": h,
+                "online": bool(n and n.get("online")),
+                "vector_status": (n or {}).get("vector_status", "unknown"),
+                "ip": (n or {}).get("ip", ""),
+            }
+        )
+
+    # Local readable file tail probe (strictly <= 4KB, <= 5 lines, <= 3s budget)
+    sampled_lines: list[str] = []
+    probe_mode = "static_preset_preview"
+    sample_source = "preset_example"
+    user_sample = str(body.get("sample_line") or "").strip()
+    if user_sample:
+        sampled_lines = [_redact_sample_line(ln) for ln in user_sample.splitlines()[:5] if ln.strip()]
+        probe_mode = "custom_sample_dryrun"
+        sample_source = "user_input"
+    else:
+        import glob as _glob
+
+        for p in normalized_paths:
+            if time.monotonic() - started > 2.5:
+                break
+            try:
+                matched_files = [f for f in _glob.glob(p) if os.path.isfile(f)]
+                if matched_files:
+                    target_file = matched_files[0]
+                    with open(target_file, "rb") as fp:
+                        fp.seek(0, os.SEEK_END)
+                        size = fp.tell()
+                        fp.seek(max(0, size - 4096), os.SEEK_SET)
+                        chunk = fp.read(4096).decode("utf-8", errors="replace")
+                    lines = [_redact_sample_line(ln) for ln in chunk.splitlines() if ln.strip()][-5:]
+                    if lines:
+                        sampled_lines = lines
+                        probe_mode = "live_file_sample"
+                        sample_source = target_file
+                        break
+            except Exception:
+                continue
+
+    if not sampled_lines:
+        sampled_lines = PRESET_SAMPLE_LINES.get(log_preset, PRESET_SAMPLE_LINES["plain-multiline"])
+
+    parsed_preview = [
+        {"raw": ln, "fields": _extract_preview_fields(log_preset, ln)}
+        for ln in sampled_lines[:3]
+    ]
+
+    note = (
+        f"已在本地读取目标文件尾部样本（≤4KB）并完成 {LOG_PRESETS[log_preset]['name']} 试跑解析"
+        if probe_mode == "live_file_sample"
+        else (
+            "已基于自定义日志样本完成字段试跑解析"
+            if probe_mode == "custom_sample_dryrun"
+            else "路径安全守卫与语法校验已通过；远程/新节点文件将在 Vector 15 秒热加载后开始采集，下方为所选模板的标准字段解析预览"
+        )
+    )
+
+    return {
+        "ok": True,
+        "mode": probe_mode,
+        "sample_source": sample_source,
+        "log_preset": log_preset,
+        "normalized_paths": normalized_paths,
+        "node_checks": node_checks,
+        "conflicts": conflicts,
+        "parsed_preview": parsed_preview,
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+        "note": note,
+    }
+
+
+def disable_onboarding(db, actor, record_id) -> dict:
+    """v0.4.2: Controlled service offboarding — disables Vector tasks only, NEVER deletes ES store or alert rules."""
+    logdata.require_admin(actor)
+    rid = logdata.integer(record_id, "接入记录 ID", 1)
+    row = db.execute("SELECT * FROM rd_onboarding_records WHERE id=?", (rid,)).fetchone()
+    if row is None:
+        logdata.fail("接入记录不存在", 404)
+
+    rec = _format_record(row)
+    now_ts = _now()
+    disabled_task_ids: list[int] = []
+    for tid in rec.get("vector_task_ids") or []:
+        try:
+            itid = int(tid)
+        except Exception:
+            continue
+        db.execute(
+            "UPDATE collector_vector_tasks SET enabled=0, revision=revision+1, updated_at=? WHERE id=?",
+            (now_ts, itid),
+        )
+        disabled_task_ids.append(itid)
+
+    db.execute(
+        "UPDATE rd_onboarding_records SET status='disabled', updated_at=? WHERE id=?",
+        (now_ts, rid),
+    )
+    updated_row = db.execute("SELECT * FROM rd_onboarding_records WHERE id=?", (rid,)).fetchone()
+    return {
+        "ok": True,
+        "id": rid,
+        "record": _format_record(updated_row),
+        "disabled_task_ids": disabled_task_ids,
+        "preserved": {
+            "store_id": int(rec.get("store_id") or 0),
+            "store_name": rec.get("store_name") or "",
+            "historical_logs_kept": True,
+            "alert_rules_kept": True,
+        },
+        "message": f"已停用 {rec['service_name']} ({rec['env']}) 关联的 {len(disabled_task_ids)} 条 Vector 采集任务；历史日志库与告警规则已安全保留。",
+    }
+
+
+def create_onboarding(db, actor, body: dict, *, request_host: str = "", auth_header: str = "") -> dict:
     logdata.require_admin(actor)
     envs_info = logdata.list_envs(db, actor, include_discovered=False)
     default_env = envs_info.get("default_env") or "test"
@@ -959,6 +1232,51 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         )
         rec_id = int(cur.lastrowid)
 
+    # v0.4.2: Optional HTTP Probe (Categraf) & HTTPS SSL Certificate linkage (partial-success degradation)
+    probe_url_raw = str(body.get("probe_url") or "").strip()
+    enable_http_probe = bool(body.get("enable_http_probe")) and bool(probe_url_raw)
+    enable_ssl_monitor = bool(body.get("enable_ssl_monitor")) and bool(probe_url_raw)
+    http_probe_result = None
+    ssl_monitor_result = None
+    if probe_url_raw:
+        clean_probe_url, probe_host, probe_port = _validate_probe_url(probe_url_raw)
+        if enable_http_probe:
+            try:
+                probe_name = f"onb-{env}-{service_name}"[:96]
+                existing_probe = db.execute(
+                    "SELECT id FROM collector_http_probes WHERE name=? LIMIT 1",
+                    (probe_name,),
+                ).fetchone()
+                probe_payload = {
+                    "name": probe_name,
+                    "host": hosts[0] if (node_mode == "online" and hosts) else "*",
+                    "category": "frontend",
+                    "targets": [clean_probe_url],
+                    "method": "GET",
+                    "interval_sec": 30,
+                    "timeout_sec": 5,
+                    "expect_code": 200,
+                    "follow_redirects": True,
+                    "insecure_skip_verify": False,
+                    "headers": {"User-Agent": "ObsHub-Probe/1.0"},
+                    "labels": {"env": env, "service": service_name, "source": "onboarding"},
+                    "enabled": True,
+                }
+                if existing_probe is not None:
+                    probe_payload["id"] = int(existing_probe["id"])
+                p_res = collector_hub.save_http_probe(db, actor, probe_payload)
+                http_probe_result = {"ok": True, "name": probe_name, "url": clean_probe_url, "id": p_res.get("id")}
+            except Exception as exc:
+                http_probe_result = {"ok": False, "url": clean_probe_url, "error": str(exc)}
+        if enable_ssl_monitor and clean_probe_url.lower().startswith("https://"):
+            ssl_monitor_result = _register_ssl_domain(
+                probe_host,
+                probe_port,
+                service_name=service_name,
+                env=env,
+                auth_header=auth_header,
+            )
+
     rec_row = db.execute("SELECT * FROM rd_onboarding_records WHERE id=?", (rec_id,)).fetchone()
     return {
         "id": rec_id,
@@ -969,6 +1287,8 @@ def create_onboarding(db, actor, body: dict, *, request_host: str = "") -> dict:
         "sync_hint": "已写入采集控制面，在线节点将在 15 秒内自动拉取并热加载 Vector 配置" if node_mode == "online" else "请复制下方单行命令到新服务器执行",
         "new_node_setup": new_node_setup,
         "otel_snippet": otel_snippet,
+        "http_probe": http_probe_result,
+        "ssl_monitor": ssl_monitor_result,
         "verify_url": f"/rd/wizard/onboarding/{rec_id}/verify",
         "log_link": _build_log_link(sid, env, service_name),
         "trace_link": f"/trace-console?service={urllib.parse.quote(service_name)}" if trace_enabled else "",
@@ -1220,13 +1540,18 @@ def verify_onboarding(db, actor, record_id, *, vm_query_fn=None, jaeger_probe_fn
     }
 
 
-def dispatch(db, method: str, path: str, qs: dict, body: dict, actor, *, request_host: str = ""):
+def dispatch(db, method: str, path: str, qs: dict, body: dict, actor, *, request_host: str = "", auth_header: str = ""):
     if method == "GET" and path == "/rd/wizard/onboarding/meta":
         return (200, get_meta(db, actor, request_host=request_host))
     if method == "GET" and path == "/rd/wizard/onboarding":
         return (200, {"items": list_records(db, actor)})
+    if method == "POST" and path == "/rd/wizard/onboarding/preflight":
+        return (200, preflight_onboarding(db, actor, body if isinstance(body, dict) else {}))
     if method == "POST" and path == "/rd/wizard/onboarding":
-        return (200, create_onboarding(db, actor, body, request_host=request_host))
+        return (200, create_onboarding(db, actor, body, request_host=request_host, auth_header=auth_header))
+    m_dis = re.fullmatch(r"/rd/wizard/onboarding/(\d+)/disable", path)
+    if method == "POST" and m_dis:
+        return (200, disable_onboarding(db, actor, int(m_dis.group(1))))
     m = re.fullmatch(r"/rd/wizard/onboarding/(\d+)/verify", path)
     if method == "GET" and m:
         return (200, verify_onboarding(db, actor, int(m.group(1))))

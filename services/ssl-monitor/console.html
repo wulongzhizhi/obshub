@@ -405,7 +405,8 @@
 
   <div class="card">
     <div class="card-head">
-      <h3>受管 SSL 证书清单 <span style="font-weight:400;color:var(--muted);font-size:12px">（已暴露指标 <code>obshub_ssl_cert_days_left</code> 等供夜莺告警）</span></h3>
+      <!-- v0.4.2: 统一面向用户的品牌文案为 ObsHub（观澜） -->
+      <h3>受管 SSL 证书清单 <span style="font-weight:400;color:var(--muted);font-size:12px">（已暴露指标 <code>obshub_ssl_cert_days_left</code> 等供 ObsHub 告警）</span></h3>
       <div class="filter-bar">
         <input id="filterQ" name="filterQ" aria-label="搜索域名、名称或签发机构" placeholder="搜索域名 / 名称 / 签发机构..." style="width:220px" oninput="renderTable()" />
         <select id="filterStatus" name="filterStatus" aria-label="按状态筛选" onchange="renderTable()">
@@ -807,7 +808,7 @@ async function loadCerts() {
   try {
     const res = await fetch(API + "/api/v1/ssl/certs", { headers: authHeaders() });
     const d = await res.json();
-    if (!res.ok) return toast(d.error || "请先登录夜莺");
+    if (!res.ok) return toast(d.error || "请先登录 ObsHub");
     applyData(d);
   } catch (e) {
     toast("加载失败：" + (e.message || "网络异常"));

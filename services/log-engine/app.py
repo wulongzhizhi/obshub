@@ -35,6 +35,7 @@ if str(ENGINE_DIR) not in sys.path:
 
 import agent_setup  # noqa: E402
 import ai_alert_diagnoser  # noqa: E402
+import ai_chat_archive  # noqa: E402  # v0.4.2: AI 会话超 30 条自动归档与删除审计 BFF
 import alert_wizard  # noqa: E402
 import catalog  # noqa: E402
 import collector_hub  # noqa: E402
@@ -152,6 +153,8 @@ def init_db() -> None:
                     conn.execute_native(onboarding.MYSQL_SCHEMA)
                     conn.execute_native(alert_wizard.MYSQL_SCHEMA)
                     conn.execute_native(ai_alert_diagnoser.MYSQL_SCHEMA)
+                    for arch_ddl in ai_chat_archive.MYSQL_SCHEMAS:
+                        conn.execute_native(arch_ddl)
                     for heal_ddl in self_healing.MYSQL_SCHEMAS:
                         conn.execute_native(heal_ddl)
                 else:
@@ -159,6 +162,8 @@ def init_db() -> None:
                     conn.execute(onboarding.MYSQL_SCHEMA)
                     conn.execute(alert_wizard.MYSQL_SCHEMA)
                     conn.execute(ai_alert_diagnoser.MYSQL_SCHEMA)
+                    for arch_ddl in ai_chat_archive.MYSQL_SCHEMAS:
+                        conn.execute(arch_ddl)
                     for heal_ddl in self_healing.MYSQL_SCHEMAS:
                         conn.execute(heal_ddl)
                 try:
@@ -177,7 +182,7 @@ def init_db() -> None:
         conn = open_db()
         try:
             conn.executescript(MINIMAL_CORE_SCHEMA)
-            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser, self_healing):
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser, ai_chat_archive, self_healing):
                 if hasattr(mod, "SCHEMA"):
                     conn.executescript(mod.SCHEMA)
             if hasattr(dataflow, "ensure_schema"):
@@ -505,6 +510,9 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if status == 200 and isinstance(payload, dict) and "script" in payload:
                                     self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
                                     return
+                        if dispatched is None and path.startswith("/rd/ai/chat-archives"):
+                            # v0.4.2: AI 会话归档与删除审计接口（按 JWT 登录用户强隔离）
+                            dispatched = ai_chat_archive.dispatch(conn, method, path, qs, body, actor)
                         if dispatched is None and path.startswith("/rd/ai/"):
                             auth_hdr = self.headers.get("Authorization", "")
                             host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
@@ -570,7 +578,7 @@ class SlimHandler(BaseHTTPRequestHandler):
                             auth_hdr = self.headers.get("Authorization", "")
                             host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
                             dispatched = onboarding.dispatch(
-                                conn, method, path, qs, body, actor, request_host=host_hdr
+                                conn, method, path, qs, body, actor, request_host=host_hdr, auth_header=auth_hdr
                             )
                             if (
                                 dispatched is not None

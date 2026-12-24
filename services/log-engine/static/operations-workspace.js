@@ -705,9 +705,10 @@ async function collectorHubWorkspace(area, page) {
       "# 4. HTTP 状态码返回 5xx（边缘或回源故障）",
       'http_response_http_response_code >= 500',
     ].join("\n");
-    modal("夜莺延迟与可用性告警参考（可直接复制）",
+    // v0.4.2: 统一对外品牌文案为 ObsHub（观澜），消除面向用户的“夜莺”残留
+    modal("ObsHub 延迟与可用性告警参考（可直接复制）",
       el("div", "modal-info-banner",
-        "保存拨测任务后，Categraf 会自动生成 input.http_response/http_response.toml 并将指标写入 VictoriaMetrics。前往夜莺「告警规则」粘贴下方 PromQL 即可完成告警配置。"),
+        "保存拨测任务后，Categraf 会自动生成 input.http_response/http_response.toml 并将指标写入 VictoriaMetrics。前往 ObsHub「告警规则」粘贴下方 PromQL 即可完成告警配置。"),
       makeCodePreview(promql, "复制告警 PromQL"));
   }
 
@@ -754,7 +755,7 @@ async function collectorHubWorkspace(area, page) {
     headerArea.value = defaultHeaders;
 
     const labelArea = el("textarea"); labelArea.rows = 2;
-    labelArea.placeholder = "可选，每行一条 key=value，用于夜莺看板按业务/环境筛选：\nenv=prod\nbiz=mall";
+    labelArea.placeholder = "可选，每行一条 key=value，用于 ObsHub 看板按业务/环境筛选：\nenv=prod\nbiz=mall";
     labelArea.value = Object.entries(probe.labels || {}).map(([k, v]) => `${k}=${v}`).join("\n");
 
     const followBox = el("input"); followBox.type = "checkbox";
@@ -891,7 +892,7 @@ async function collectorHubWorkspace(area, page) {
       const top = append(el("div", "toolbar"),
         btn("新增 CDN / ESA / 前端拨测", () => openHttpProbeModal()),
         btn("预览下发配置", () => previewCategraf(nodes[0]?.host || "app-node-01")),
-        btn("夜莺告警 PromQL 参考", openProbeAlertGuide));
+        btn("ObsHub 告警 PromQL 参考", openProbeAlertGuide));
       const cols = [
         ["任务名称", (p) => p.name],
         ["分类", (p) => probeCategoryNames[p.category] || p.category],

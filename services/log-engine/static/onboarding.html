@@ -1,4 +1,15 @@
 <!doctype html>
+<!--
+  ObsHub（观澜）快速接入业务向导
+  Version History:
+    - v0.4.2 (2026-12-24): OpenSpec `guided-onboarding-layout-and-capabilities`
+      1) 解决宽屏排版浪费：容器放宽至 max-width: 1520px，新增顶部 4 格 KPI 概览条，将原 3 步合并为 2 步高密流
+         （Step 1 服务名与环境横排 + 日志采集；Step 2 链路追踪 + HTTP 拨测/SSL 证书联动 + 保底告警）；
+      2) 盘活右侧面板：升级为「实时配置预览 ↔ 实时探活控制台」双态切换，不再空置等待提交；
+      3) 新增 P0 运维闭环：日志路径安全预检与样本解析试跑（Dry-run）、跨环境一键克隆（清空测试节点防误配）、
+         业务受控停用（二次确认，严禁删除 ES 历史日志与告警规则）、HTTP 拨测与 HTTPS SSL 证书一键联动。
+    - v0.4.0 (2026-12-23): 初版三步快速接入向导、3 层防重守卫、标准库复用与首条数据实时探活。
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -65,21 +76,40 @@
     color: var(--text);
     font-size: 13px;
     line-height: 1.55;
-    padding: 20px 24px 48px;
+    padding: 18px 24px 44px;
   }
-  .wrap { max-width: 1120px; margin: 0 auto; }
+  .wrap { width: 100%; max-width: 1520px; margin: 0 auto; }
   .header {
     display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
-    margin-bottom: 18px; flex-wrap: wrap;
+    margin-bottom: 14px; flex-wrap: wrap;
   }
   .header h1 { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-  .header p { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .header p { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+
+  /* v0.4.2: Top 4-card compact KPI strip */
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px;
+  }
+  @media (max-width: 960px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); }
+  .kpi-val { font-size: 20px; font-weight: 700; line-height: 1.25; margin-top: 2px; }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); }
+  .kpi-ico {
+    width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center;
+    justify-content: center; background: var(--primary-soft); color: var(--primary); flex-shrink: 0;
+  }
+
+  /* v0.4.2: 2-Step Compact Stepper */
   .stepper {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px;
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 14px;
   }
   .step-pill {
     background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 11px 14px; display: flex; align-items: center; gap: 10px; cursor: pointer;
+    padding: 10px 14px; display: flex; align-items: center; gap: 10px; cursor: pointer;
     transition: border-color 150ms, background 150ms;
   }
   .step-pill.active { border-color: var(--primary); background: var(--primary-soft); }
@@ -94,24 +124,28 @@
   .step-title { font-weight: 600; font-size: 13px; }
   .step-sub { font-size: 11.5px; color: var(--muted); }
 
-  .grid-main { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start; }
-  @media (max-width: 920px) { .grid-main { grid-template-columns: 1fr; } .stepper { grid-template-columns: 1fr; } }
+  /* v0.4.2: Adaptive widescreen split layout */
+  .grid-main { display: grid; grid-template-columns: minmax(0, 1.52fr) minmax(380px, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1080px) { .grid-main { grid-template-columns: 1fr; } .stepper { grid-template-columns: 1fr; } }
 
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-    padding: 18px 20px; margin-bottom: 16px; transition: box-shadow 220ms, border-color 220ms;
+    padding: 16px 18px; margin-bottom: 16px; transition: box-shadow 220ms, border-color 220ms;
   }
   .card.is-highlight {
     border-color: var(--primary);
     box-shadow: 0 0 0 3px var(--primary-soft);
   }
   .card-title {
-    font-size: 14.5px; font-weight: 700; margin-bottom: 14px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 14.5px; font-weight: 700; margin-bottom: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   }
-  .field { margin-bottom: 14px; }
-  .field label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 6px; }
-  .field .hint { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+  .row-split { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 720px) { .row-split { grid-template-columns: 1fr; } }
+
+  .field { margin-bottom: 13px; }
+  .field label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 5px; }
+  .field .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
   .field .err-msg {
     font-size: 12px; color: var(--err); background: var(--err-bg); border-radius: 6px;
     padding: 7px 10px; margin-top: 6px; display: none;
@@ -119,19 +153,19 @@
   .field.has-error input, .field.has-error textarea { border-color: var(--err); }
   .field.has-error .err-msg { display: block; }
 
-  input[type="text"], select, textarea {
+  input[type="text"], input[type="url"], select, textarea {
     width: 100%; border: 1px solid var(--border); border-radius: 8px;
     background: var(--input-bg); color: var(--text); font-size: 13px;
     padding: 8px 11px; outline: none; font-family: inherit;
     transition: border-color 120ms;
   }
-  input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--primary); }
-  textarea { resize: vertical; min-height: 76px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  input[type="text"]:focus, input[type="url"]:focus, select:focus, textarea:focus { border-color: var(--primary); }
+  textarea { resize: vertical; min-height: 68px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 
-  .chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
   .chip {
     border: 1px solid var(--border); background: var(--sub-bg); color: var(--text);
-    border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+    border-radius: 8px; padding: 6px 11px; font-size: 12.5px; cursor: pointer;
     display: inline-flex; align-items: center; gap: 6px; user-select: none;
     transition: all 120ms;
   }
@@ -141,16 +175,18 @@
   .dot.on { background: var(--ok); }
   .dot.off { background: var(--muted); }
 
-  .preset-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-  @media (max-width: 600px) { .preset-grid { grid-template-columns: 1fr; } }
+  /* 3-column compact preset grid on wide screens */
+  .preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 820px) { .preset-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .preset-grid { grid-template-columns: 1fr; } }
   .preset-card {
-    border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; cursor: pointer;
     background: var(--sub-bg); transition: all 120ms;
   }
   .preset-card:hover { border-color: var(--primary); }
   .preset-card.selected { border-color: var(--primary); background: var(--primary-soft); }
   .preset-name { font-weight: 600; font-size: 12.5px; }
-  .preset-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+  .preset-desc { font-size: 11.2px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
 
   .toggle-row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -158,9 +194,14 @@
   }
   .toggle-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 
+  .sub-panel {
+    border: 1px solid var(--border); border-radius: 10px; padding: 12px 13px;
+    background: var(--sub-bg); margin-bottom: 12px;
+  }
+
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    height: 36px; padding: 0 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    height: 35px; padding: 0 15px; border-radius: 8px; font-size: 13px; font-weight: 600;
     cursor: pointer; border: 1px solid transparent; transition: all 120ms;
   }
   .btn-primary { background: var(--primary); color: #fff; }
@@ -168,12 +209,32 @@
   .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
   .btn-ghost { background: var(--sub-bg); color: var(--text); border-color: var(--border); }
   .btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
-  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
+  .btn-danger-ghost { background: transparent; color: var(--err); border-color: rgba(220, 38, 38, 0.35); }
+  .btn-danger-ghost:hover { background: var(--err); color: #fff; border-color: var(--err); }
+  .btn-sm { height: 27px; padding: 0 9px; font-size: 12px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
 
-  .form-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .form-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+  /* Right panel dual-mode tabs */
+  .mode-tabs { display: inline-flex; background: var(--sub-bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
+  .mode-tab { border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  .mode-tab.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+
+  .preview-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; font-size: 12.2px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+  .preview-kv:last-child { border-bottom: none; }
+  .preview-k { color: var(--muted); font-weight: 500; }
+  .preview-v { color: var(--text); font-weight: 600; word-break: break-word; }
+
+  .preflight-box {
+    display: none; margin-top: 8px; border: 1px solid var(--border); border-radius: 9px;
+    padding: 10px 12px; background: var(--sub-bg); font-size: 12px;
+  }
+  .preflight-box.is-open { display: block; }
+  .pf-fields { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .pf-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; background: var(--card); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 
   .probe-box {
-    border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
+    border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; margin-bottom: 11px;
     background: var(--sub-bg);
   }
   .probe-row {
@@ -187,16 +248,17 @@
   }
   .badge-ok { background: var(--ok-bg); color: var(--ok); }
   .badge-wait { background: var(--warn-bg); color: var(--warn); }
+  .badge-err { background: var(--err-bg); color: var(--err); }
   .badge-muted { background: var(--sub-bg); color: var(--muted); border: 1px solid var(--border); }
 
   .code-block {
     background: var(--code-bg); color: var(--code-text); border-radius: 9px;
-    padding: 11px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11.8px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+    padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.6px; line-height: 1.48; white-space: pre-wrap; word-break: break-all;
     position: relative; margin-top: 6px;
   }
   .code-head {
-    display: flex; align-items: center; justify-content: space-between; margin-top: 12px;
+    display: flex; align-items: center; justify-content: space-between; margin-top: 10px;
     font-size: 12px; font-weight: 600;
   }
 
@@ -210,6 +272,8 @@
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .ops-cell { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; white-space: nowrap; }
+
   .toast {
     position: fixed; right: 20px; bottom: 20px; z-index: 999;
     background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: 8px;
@@ -218,21 +282,38 @@
   }
   .alert-warn-banner {
     background: var(--warn-bg); color: var(--text); border-radius: 8px;
-    padding: 9px 12px; font-size: 12.5px; margin-bottom: 14px; display: none;
+    padding: 9px 12px; font-size: 12.5px; margin-bottom: 12px; display: none;
   }
   .dup-banner {
-    display: none; margin-bottom: 14px; padding: 11px 13px; border-radius: 9px;
+    display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 9px;
     background: var(--warn-bg); border: 1px solid rgba(217, 119, 6, 0.35);
-    color: var(--text); font-size: 12.5px;
+    color: var(--text); font-size: 12.2px;
   }
   .dup-banner-head { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--warn); margin-bottom: 4px; }
-  .dup-banner-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .dup-banner-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
   .edit-mode-bar {
     display: none; align-items: center; justify-content: space-between; gap: 8px;
     padding: 8px 12px; border-radius: 8px; margin-bottom: 12px;
     background: var(--primary-soft); border: 1px solid rgba(108, 83, 177, 0.3);
     color: var(--primary); font-size: 12px; font-weight: 600;
   }
+
+  /* Two-step confirmation modal for controlled service offboarding */
+  .modal-mask {
+    position: fixed; inset: 0; z-index: 1000; background: rgba(15, 18, 28, 0.54);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-mask.is-open { display: flex; }
+  .modal-box {
+    width: min(440px, 95vw); background: var(--card); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.28);
+  }
+  .modal-guard {
+    background: var(--ok-bg); color: var(--ok); border-radius: 8px; padding: 9px 11px;
+    font-size: 12px; margin: 10px 0 14px; line-height: 1.5;
+  }
+
   .ico {
     width: 14px; height: 14px; display: inline-block; flex-shrink: 0; vertical-align: -2px;
     stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
@@ -257,7 +338,7 @@
         </span>
         <span>快速接入业务</span>
       </h1>
-      <p>只需填写业务名与日志目录，自动关联或创建规范日志库、15 秒热下发 Vector 采集策略并实时探活首条日志与调用链。</p>
+      <p>两步完成日志采集、分布式链路追踪、HTTP 拨测、SSL 证书监控与保底告警五位一体接入，提交前支持路径预检与样本解析试跑。</p>
     </div>
     <div style="display:flex;gap:8px;align-items:center;">
       <button class="btn btn-ghost" id="btnOpenAlertWizard" type="button">
@@ -267,70 +348,106 @@
     </div>
   </div>
 
-  <div class="alert-warn-banner" id="readonlyBanner">
-    当前账号为只读权限，可浏览已接入记录与探活状态；如需新建或修改采集任务，请使用管理员账号登录。
+  <!-- Top 4-Card KPI Summary Strip -->
+  <div class="kpi-strip">
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">已接入业务</div>
+        <div class="kpi-val" id="kpiTotal">0</div>
+        <div class="kpi-sub" id="kpiTotalSub">活跃 0 · 停用 0</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">探活就绪率</div>
+        <div class="kpi-val" id="kpiReadyRate">-</div>
+        <div class="kpi-sub" id="kpiReadySub">已就绪 0 项</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">在线采集节点</div>
+        <div class="kpi-val" id="kpiOnlineNodes">0</div>
+        <div class="kpi-sub" id="kpiNodesSub">总注册 0 节点</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">链路追踪覆盖</div>
+        <div class="kpi-val" id="kpiTraceCov">0</div>
+        <div class="kpi-sub" id="kpiTraceSub">已启用 OTel 服务数</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><line x1="8.7" y1="7.3" x2="15.3" y2="10.7"/><line x1="8.7" y1="16.7" x2="15.3" y2="13.3"/></svg></div>
+    </div>
   </div>
 
+  <div class="alert-warn-banner" id="readonlyBanner">
+    当前账号为只读权限，可浏览已接入记录与探活状态；如需新建、修改或停用采集任务，请使用管理员账号登录。
+  </div>
+
+  <!-- 2-Step Compact Stepper -->
   <div class="stepper">
     <div class="step-pill active" data-step="1" onclick="goStep(1)">
       <span class="step-num">1</span>
-      <div><div class="step-title">业务标识</div><div class="step-sub">名称与运行环境</div></div>
+      <div><div class="step-title">业务标识与日志采集</div><div class="step-sub">服务名、运行环境、采集节点、模板预设与路径预检</div></div>
     </div>
     <div class="step-pill" data-step="2" onclick="goStep(2)">
       <span class="step-num">2</span>
-      <div><div class="step-title">日志目录与模板</div><div class="step-sub">选择节点与解析预设</div></div>
-    </div>
-    <div class="step-pill" data-step="3" onclick="goStep(3)">
-      <span class="step-num">3</span>
-      <div><div class="step-title">链路与默认防护</div><div class="step-sub">OTel 接入与保底告警</div></div>
+      <div><div class="step-title">链路追踪、拨测证书与默认防护</div><div class="step-sub">OTel 零代码挂载、HTTP 拨测 / SSL 到期监控与保底告警包</div></div>
     </div>
   </div>
 
   <div class="grid-main">
-    <!-- Left: 3-Step Form -->
+    <!-- Left: 2-Step High-Density Form -->
     <div class="card">
       <div class="edit-mode-bar" id="editModeBar">
         <span id="editModeLabel">编辑模式：正在修改已有业务接入配置</span>
         <button class="btn btn-ghost btn-sm" type="button" onclick="exitEditMode()">退出编辑（新建）</button>
       </div>
-      <div id="stepPane1">
-        <div class="card-title"><span>Step 1 · 业务标识</span><span style="font-size:12px;color:var(--muted)" id="storePreview">日志库：-</span></div>
-        <div class="field" id="fieldService">
-          <label for="inpService">业务服务名称 *</label>
-          <input type="text" id="inpService" placeholder="例如 order-service、payment-api" autocomplete="off" />
-          <div class="hint">使用 2~63 位小写字母、数字、连字符(-)或下划线(_)，将同时作为日志库前缀与 OTel service.name。</div>
-          <div class="err-msg" id="errService"></div>
-        </div>
-        <div class="field">
-          <label>运行环境 *</label>
-          <div class="chip-row" id="envChips"></div>
-        </div>
-        <div class="dup-banner" id="dupServiceBanner"></div>
-        <div class="form-footer">
-          <span style="font-size:12px;color:var(--muted)">填写后继续配置日志目录</span>
-          <button class="btn btn-primary" type="button" onclick="goStep(2)">下一步：配置日志采集 →</button>
-        </div>
-      </div>
 
-      <div id="stepPane2" style="display:none;">
-        <div class="card-title"><span>Step 2 · 日志采集目录与解析模板</span></div>
-        <div class="field">
-          <label>采集节点来源</label>
-          <div class="chip-row" id="nodeModeChips">
-            <div class="chip selected" data-mode="online" onclick="setNodeMode('online')">已在线节点（15 秒自动热下发）</div>
-            <div class="chip" data-mode="new" onclick="setNodeMode('new')">新服务器（生成单行安装命令）</div>
+      <div id="stepPane1">
+        <div class="card-title">
+          <span>Step 1 · 业务标识与日志采集</span>
+          <span style="font-size:12px;color:var(--muted)" id="storePreview">目标日志库：-</span>
+        </div>
+        <div class="row-split">
+          <div class="field" id="fieldService">
+            <label for="inpService">业务服务名称 *</label>
+            <input type="text" id="inpService" placeholder="例如 order-service、payment-api" autocomplete="off" />
+            <div class="hint">2~63 位小写字母、数字、连字符(-)或下划线(_)，同时作为 OTel <code>service.name</code>。</div>
+            <div class="err-msg" id="errService"></div>
+          </div>
+          <div class="field">
+            <label>运行环境 *</label>
+            <div class="chip-row" id="envChips"></div>
           </div>
         </div>
-        <div class="field" id="fieldHosts">
-          <label>选择目标在线节点 *</label>
-          <div class="chip-row" id="hostChips"></div>
-          <div class="hint" id="hostHint">勾选后系统自动下发 Vector 采集任务，节点 15 秒内热加载生效。</div>
-          <div class="err-msg" id="errHosts"></div>
+
+        <div class="dup-banner" id="dupServiceBanner"></div>
+
+        <div class="row-split">
+          <div class="field">
+            <label>采集节点来源</label>
+            <div class="chip-row" id="nodeModeChips">
+              <div class="chip selected" data-mode="online" onclick="setNodeMode('online')">已在线节点（15s 热下发）</div>
+              <div class="chip" data-mode="new" onclick="setNodeMode('new')">新服务器（单行安装）</div>
+            </div>
+          </div>
+          <div class="field" id="fieldHosts">
+            <label>目标在线节点 *</label>
+            <div class="chip-row" id="hostChips"></div>
+            <div class="err-msg" id="errHosts"></div>
+          </div>
         </div>
+
         <div class="field">
           <label>日志框架预设模板</label>
           <div class="preset-grid" id="presetGrid"></div>
         </div>
+
         <div class="field" id="fieldStoreTarget">
           <label>目标日志库归属（推荐复用标准库，避免 ES 分片膨胀）</label>
           <div class="chip-row" id="storeModeChips" style="margin-bottom:8px;">
@@ -343,24 +460,34 @@
           </div>
           <div id="newStoreWrap" style="display:none;">
             <input type="text" id="inpNewStoreName" placeholder="例如 test-order-service 或 prod-payment" autocomplete="off" />
-            <div class="hint">统一采用 <code>{env}-{domain/service}</code> 命名规范（自动去重环境词）；仅建议用于超高吞吐、独立保留期或权限强隔离场景。</div>
+            <div class="hint">统一采用 <code>{env}-{domain/service}</code> 命名规范；仅建议用于超高吞吐或权限强隔离场景。</div>
           </div>
           <div class="err-msg" id="errStore"></div>
         </div>
+
         <div class="field" id="fieldPaths">
-          <label for="inpPaths">日志目录或文件路径（每行一条绝对路径）*</label>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+            <label for="inpPaths" style="margin:0;">日志目录或文件路径（每行一条绝对路径）*</label>
+            <button class="btn btn-ghost btn-sm" id="btnPreflight" type="button" onclick="runPreflight()">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              <span>校验路径并试跑解析</span>
+            </button>
+          </div>
           <textarea id="inpPaths" placeholder="/data/app/order-service/logs/*.log"></textarea>
           <div class="hint">支持目录（自动追加 <code>*.log</code>）与通配符 Glob；安全守卫自动拒绝相对路径、<code>..</code> 穿越及系统敏感目录。</div>
           <div class="err-msg" id="errPaths"></div>
+          <div class="preflight-box" id="preflightBox"></div>
         </div>
+
         <div class="form-footer">
-          <button class="btn btn-ghost" type="button" onclick="goStep(1)">← 上一步</button>
-          <button class="btn btn-primary" type="button" onclick="goStep(3)">下一步：链路与防护 →</button>
+          <span style="font-size:12px;color:var(--muted)">完成日志配置后进入链路、拨测与防护</span>
+          <button class="btn btn-primary" type="button" onclick="goStep(2)">下一步：链路、拨测与防护 →</button>
         </div>
       </div>
 
-      <div id="stepPane3" style="display:none;">
-        <div class="card-title"><span>Step 3 · 链路追踪与默认保底防护</span></div>
+      <div id="stepPane2" style="display:none;">
+        <div class="card-title"><span>Step 2 · 链路追踪、拨测证书与默认防护</span></div>
+
         <div class="toggle-row">
           <div>
             <div style="font-weight:600;">开启分布式链路追踪（OTel）</div>
@@ -373,18 +500,43 @@
           <label>选择应用技术栈（自动生成零代码挂载命令）</label>
           <div class="chip-row" id="traceLangChips"></div>
         </div>
+
+        <!-- v0.4.2: Optional HTTP Probe & SSL Certificate Monitoring Linkage -->
+        <div class="sub-panel">
+          <div style="font-weight:600;font-size:12.5px;margin-bottom:6px;display:flex;align-items:center;gap:6px;">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>可用性拨测与 SSL 证书监控联动（可选）</span>
+          </div>
+          <div class="field" id="fieldProbeUrl" style="margin-bottom:8px;">
+            <input type="url" id="inpProbeUrl" placeholder="可选，输入业务健康检查 URL，例如 https://api.example.com/health" autocomplete="off" />
+            <div class="err-msg" id="errProbeUrl"></div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+              <input type="checkbox" id="chkHttpProbe" checked style="accent-color:var(--primary);" />
+              <span>同步开启 Categraf HTTP 拨测（30s 周期）</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+              <input type="checkbox" id="chkSslMonitor" checked style="accent-color:var(--primary);" />
+              <span>HTTPS 域名自动加入 SSL 证书到期监控</span>
+            </label>
+          </div>
+        </div>
+
         <div class="toggle-row">
           <div>
             <div style="font-weight:600;">同步开启基础保底告警包</div>
-            <div style="font-size:11.5px;color:var(--muted);">幂等创建接口错误率（>5%）、P95 慢响应与日志 ERROR 激增三条标准告警规则。</div>
+            <div style="font-size:11.5px;color:var(--muted);">幂等创建接口错误率（&gt;5%）、P95 慢响应与日志 ERROR 激增三条标准告警规则。</div>
           </div>
           <input type="checkbox" id="chkAlerts" checked />
         </div>
+
         <div class="field" id="fieldGeneralErr" style="margin-bottom:0;">
           <div class="err-msg" id="errGeneral"></div>
         </div>
+
         <div class="form-footer">
-          <button class="btn btn-ghost" type="button" onclick="goStep(2)">← 上一步</button>
+          <button class="btn btn-ghost" type="button" onclick="goStep(1)">← 上一步：日志采集</button>
           <button class="btn btn-primary" id="btnSubmit" type="button" onclick="submitOnboarding()">
             <svg class="ico" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
             <span id="btnSubmitText">立即生成并下发</span>
@@ -393,75 +545,91 @@
       </div>
     </div>
 
-    <!-- Right: Live Verification & Generated Snippets -->
+    <!-- Right: Dual-Mode Console (Live Config Preview <-> Live Verification) -->
     <div class="card" id="resultCard">
       <div class="card-title">
         <span class="card-title-left">
           <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>接入状态与实时探活</span>
+          <span id="rightPanelTitle">实时配置预览</span>
         </span>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span id="lastCheckedAt" style="font-size:11.5px;color:var(--muted);font-weight:400;"></span>
+          <div class="mode-tabs">
+            <button type="button" class="mode-tab active" id="tabPreview" onclick="setRightTab('preview')">配置预览</button>
+            <button type="button" class="mode-tab" id="tabVerify" onclick="setRightTab('verify')">实时探活</button>
+          </div>
           <button class="btn btn-ghost btn-sm" id="btnRefreshVerify" type="button" style="display:none;" onclick="pollVerify(true)">刷新探活</button>
         </div>
       </div>
-      <div id="resultEmpty" style="color:var(--muted);font-size:12.5px;padding:12px 0;">
-        完成左侧 3 步并提交后，这里将展示：
-        <ul style="padding-left:18px;margin-top:8px;line-height:1.8;">
-          <li>关联或创建的日志库与 Vector 15 秒热下发回执</li>
-          <li>新服务器单行接入命令 / OTel 挂载参数（一键复制）</li>
-          <li>真实首条日志与首条调用链到达探活状态（绝不假报成功）</li>
-        </ul>
+
+      <!-- Mode A: Live Configuration Preview (Active before submit) -->
+      <div id="previewPane">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">随左侧表单实时计算拟下发策略与可观测闭环清单，确认无误后一键下发：</div>
+        <div class="probe-box" id="livePreviewKv"></div>
+        <div id="liveOtelPreviewWrap" style="display:none;">
+          <div class="code-head">
+            <span>OTel 环境变量预览</span>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="copyText(document.getElementById('liveOtelPreviewCode').textContent)">复制预览</button>
+          </div>
+          <pre class="code-block" id="liveOtelPreviewCode"></pre>
+        </div>
       </div>
-      <div id="resultBody" style="display:none;">
-        <div style="font-size:12.5px;margin-bottom:10px;" id="resultSummary"></div>
-        <div class="probe-box">
-          <div class="probe-row">
-            <div>
-              <div style="font-weight:600;">1. 采集配置与节点下发</div>
-              <div style="font-size:11.5px;color:var(--muted);" id="probeDispatchDetail">正在校验节点同步状态…</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
+
+      <!-- Mode B: Live Verification & Generated Snippets -->
+      <div id="verifyPane" style="display:none;">
+        <div id="resultEmpty" style="color:var(--muted);font-size:12.5px;padding:12px 0;">
+          提交左侧配置或点击下方列表中的「探活」按钮后，将实时展示采集下发回执、首条日志与首条调用链到达状态。
+        </div>
+        <div id="resultBody" style="display:none;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+            <div style="font-size:12.5px;" id="resultSummary"></div>
+            <span id="lastCheckedAt" style="font-size:11.5px;color:var(--muted);white-space:nowrap;"></span>
+          </div>
+          <div class="probe-box">
+            <div class="probe-row">
+              <div>
+                <div style="font-weight:600;">1. 采集配置与节点下发</div>
+                <div style="font-size:11.5px;color:var(--muted);" id="probeDispatchDetail">正在校验节点同步状态…</div>
+              </div>
               <span class="badge badge-ok" id="probeDispatchBadge">已配置</span>
             </div>
+            <div class="probe-row">
+              <div>
+                <div style="font-weight:600;">2. 日志首条数据探活（近 5 分钟）</div>
+                <div style="font-size:11.5px;color:var(--muted);" id="probeLogDetail">检测中…</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="badge badge-wait" id="probeLogBadge">等待接入</span>
+                <button class="btn btn-ghost btn-sm" id="btnJumpLog" type="button" style="display:none;">查看日志</button>
+              </div>
+            </div>
+            <div class="probe-row" id="probeTraceRow">
+              <div>
+                <div style="font-weight:600;">3. 调用链首条数据探活（近 5 分钟）</div>
+                <div style="font-size:11.5px;color:var(--muted);" id="probeTraceDetail">检测中…</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="badge badge-wait" id="probeTraceBadge">等待接入</span>
+                <button class="btn btn-ghost btn-sm" id="btnJumpTrace" type="button" style="display:none;">查看瀑布图</button>
+              </div>
+            </div>
           </div>
-          <div class="probe-row">
-            <div>
-              <div style="font-weight:600;">2. 日志首条数据探活（近 5 分钟）</div>
-              <div style="font-size:11.5px;color:var(--muted);" id="probeLogDetail">检测中…</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="badge badge-wait" id="probeLogBadge">等待接入</span>
-              <button class="btn btn-ghost btn-sm" id="btnJumpLog" type="button" style="display:none;">查看日志</button>
-            </div>
+          <div class="trouble-list" id="troubleBox" style="display:none;">
+            <strong>暂未检测到数据，可按以下要点排查：</strong>
+            <ul id="troubleList"></ul>
           </div>
-          <div class="probe-row" id="probeTraceRow">
-            <div>
-              <div style="font-weight:600;">3. 调用链首条数据探活（近 5 分钟）</div>
-              <div style="font-size:11.5px;color:var(--muted);" id="probeTraceDetail">检测中…</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="badge badge-wait" id="probeTraceBadge">等待接入</span>
-              <button class="btn btn-ghost btn-sm" id="btnJumpTrace" type="button" style="display:none;">查看瀑布图</button>
-            </div>
+          <div id="snippetsArea"></div>
+          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="btnConfigAlertForSvc" type="button">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>为此业务定制告警</span>
+            </button>
           </div>
-        </div>
-        <div class="trouble-list" id="troubleBox" style="display:none;">
-          <strong>暂未检测到数据，可按以下要点排查：</strong>
-          <ul id="troubleList"></ul>
-        </div>
-        <div id="snippetsArea"></div>
-        <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary btn-sm" id="btnConfigAlertForSvc" type="button">
-            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-            <span>为此业务定制告警</span>
-          </button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- History Table -->
+  <!-- Onboarded Services Table -->
   <div class="card">
     <div class="card-title">
       <span class="card-title-left">
@@ -479,14 +647,29 @@
             <th>日志库</th>
             <th>日志模板 / 路径</th>
             <th>链路</th>
-            <th>探活状态</th>
+            <th>状态</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody id="recordsTbody">
-          <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 3 步向导快速接入首个业务</td></tr>
+          <tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 2 步向导快速接入首个业务</td></tr>
         </tbody>
       </table>
+    </div>
+  </div>
+</div>
+
+<!-- Controlled Disable Two-Step Confirmation Modal -->
+<div class="modal-mask" id="disableModalMask">
+  <div class="modal-box" role="alertdialog" aria-modal="true" aria-label="确认停用业务接入">
+    <div style="font-size:15px;font-weight:700;margin-bottom:6px;" id="disableModalTitle">确认停用业务采集？</div>
+    <div style="font-size:12.5px;color:var(--muted);" id="disableModalDesc"></div>
+    <div class="modal-guard">
+      <strong>安全保护承诺：</strong>本操作仅停用该业务关联的 Vector 采集任务（15 秒内停止新日志采集），<strong>绝不会删除 ES 历史日志库与已有告警规则</strong>。后续如需恢复，点击「编辑」重新下发即可。
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn btn-ghost btn-sm" style="height:33px;padding:0 13px;" onclick="closeDisableModal()">取消</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btnConfirmDisable" style="height:33px;padding:0 14px;background:var(--err);">确认停用采集</button>
     </div>
   </div>
 </div>
@@ -509,6 +692,7 @@
 
   const state = {
     step: 1,
+    rightTab: "preview",
     meta: null,
     env: "test",
     nodeMode: "online",
@@ -526,6 +710,7 @@
     activeResult: null,
     verifyTimer: null,
     canWrite: true,
+    pendingDisableRec: null,
   };
 
   function authToken() {
@@ -550,7 +735,7 @@
     el.textContent = msg;
     el.style.display = "block";
     clearTimeout(el._t);
-    el._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+    el._t = setTimeout(() => { el.style.display = "none"; }, 2800);
   }
 
   function esc(s) {
@@ -558,7 +743,7 @@
   }
 
   function clearErrors() {
-    ["fieldService", "fieldHosts", "fieldStoreTarget", "fieldPaths", "fieldGeneralErr"].forEach((id) => {
+    ["fieldService", "fieldHosts", "fieldStoreTarget", "fieldPaths", "fieldProbeUrl", "fieldGeneralErr"].forEach((id) => {
       const f = document.getElementById(id);
       if (f) f.classList.remove("has-error");
     });
@@ -569,6 +754,35 @@
     const m = document.getElementById(msgId);
     if (f) f.classList.add("has-error");
     if (m) m.textContent = text;
+  }
+
+  window.setRightTab = function (tab) {
+    state.rightTab = tab === "verify" ? "verify" : "preview";
+    document.getElementById("tabPreview").classList.toggle("active", state.rightTab === "preview");
+    document.getElementById("tabVerify").classList.toggle("active", state.rightTab === "verify");
+    document.getElementById("previewPane").style.display = state.rightTab === "preview" ? "block" : "none";
+    document.getElementById("verifyPane").style.display = state.rightTab === "verify" ? "block" : "none";
+    document.getElementById("rightPanelTitle").textContent = state.rightTab === "preview" ? "实时配置预览" : "接入状态与实时探活";
+    document.getElementById("btnRefreshVerify").style.display = (state.rightTab === "verify" && state.activeRecordId) ? "inline-flex" : "none";
+  };
+
+  function updateKpiStrip() {
+    const records = (state.meta && state.meta.records) || [];
+    const nodes = (state.meta && state.meta.nodes) || [];
+    const activeRecs = records.filter((r) => r.status !== "disabled");
+    const disabledCnt = records.length - activeRecs.length;
+    const readyCnt = activeRecs.filter((r) => r.status === "ready").length;
+    const traceCnt = activeRecs.filter((r) => r.trace_enabled).length;
+    const onlineCnt = nodes.filter((n) => n.online).length;
+
+    document.getElementById("kpiTotal").textContent = String(records.length);
+    document.getElementById("kpiTotalSub").textContent = `活跃 ${activeRecs.length} · 已停用 ${disabledCnt}`;
+    document.getElementById("kpiReadyRate").textContent = activeRecs.length ? Math.round((readyCnt / activeRecs.length) * 100) + "%" : "-";
+    document.getElementById("kpiReadySub").textContent = `已就绪 ${readyCnt} / ${activeRecs.length} 项`;
+    document.getElementById("kpiOnlineNodes").textContent = String(onlineCnt);
+    document.getElementById("kpiNodesSub").textContent = `总注册 ${nodes.length} 节点`;
+    document.getElementById("kpiTraceCov").textContent = String(traceCnt);
+    document.getElementById("kpiTraceSub").textContent = activeRecs.length ? `覆盖率 ${Math.round((traceCnt / activeRecs.length) * 100)}%` : "已启用 OTel 服务数";
   }
 
   function suggestNewStoreName() {
@@ -661,10 +875,8 @@
     document.querySelectorAll("#storeModeChips .chip").forEach((c) => {
       c.classList.toggle("selected", c.dataset.smode === mode);
     });
-    const exWrap = document.getElementById("existingStoreWrap");
-    const nwWrap = document.getElementById("newStoreWrap");
-    if (exWrap) exWrap.style.display = mode === "existing" ? "block" : "none";
-    if (nwWrap) nwWrap.style.display = mode === "create" ? "block" : "none";
+    document.getElementById("existingStoreWrap").style.display = mode === "existing" ? "block" : "none";
+    document.getElementById("newStoreWrap").style.display = mode === "create" ? "block" : "none";
     updateStorePreview();
   };
 
@@ -676,26 +888,79 @@
     updateStorePreview();
   };
 
+  function resolveCurrentStoreDisplay() {
+    const suggested = suggestNewStoreName();
+    const stores = (state.meta && state.meta.stores) || [];
+    const newInp = document.getElementById("inpNewStoreName");
+    if (state.storeMode === "existing") {
+      const chosen = stores.find((s) => Number(s.id) === Number(state.selectedStoreId));
+      const recId = pickRecommendedStoreId();
+      if (chosen) {
+        return {
+          name: chosen.name,
+          badge: Number(chosen.id) === recId ? "推荐复用" : "复用已有库",
+        };
+      }
+    }
+    const nv = (newInp && newInp.value.trim().toLowerCase()) || suggested;
+    return { name: nv, badge: "新建专属库" };
+  }
+
+  function renderLivePreview() {
+    const svc = (document.getElementById("inpService").value || "").trim().toLowerCase() || "<待填写服务名>";
+    const stInfo = resolveCurrentStoreDisplay();
+    const paths = (document.getElementById("inpPaths").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const presetObj = ((state.meta && state.meta.presets) || []).find((x) => x.id === state.preset);
+    const traceOn = document.getElementById("chkTrace").checked;
+    const alertsOn = document.getElementById("chkAlerts").checked;
+    const probeUrl = (document.getElementById("inpProbeUrl").value || "").trim();
+    const httpProbeOn = probeUrl && document.getElementById("chkHttpProbe").checked;
+    const sslOn = probeUrl.toLowerCase().startsWith("https://") && document.getElementById("chkSslMonitor").checked;
+
+    const nodesTxt = state.nodeMode === "new"
+      ? "新服务器模式（提交后生成单行安装命令）"
+      : (state.selectedHosts.size ? Array.from(state.selectedHosts).join(", ") + "（15s 热下发）" : "<待选择在线节点>");
+
+    const guardTags = [];
+    if (traceOn) guardTags.push('<span class="badge badge-ok">OTel ' + esc(state.traceLang) + "</span>");
+    if (alertsOn) guardTags.push('<span class="badge badge-ok">保底告警包</span>');
+    if (httpProbeOn) guardTags.push('<span class="badge badge-ok">HTTP 拨测</span>');
+    if (sslOn) guardTags.push('<span class="badge badge-ok">SSL 证书监控</span>');
+    if (!guardTags.length) guardTags.push('<span class="badge badge-muted">仅日志采集</span>');
+
+    document.getElementById("livePreviewKv").innerHTML = `
+      <div class="preview-kv"><div class="preview-k">业务与环境</div><div class="preview-v">${esc(svc)} <span class="badge badge-muted">${esc(state.env)}</span></div></div>
+      <div class="preview-kv"><div class="preview-k">目标日志库</div><div class="preview-v"><code>${esc(stInfo.name)}</code> <span class="badge badge-ok">${esc(stInfo.badge)}</span></div></div>
+      <div class="preview-kv"><div class="preview-k">检索隔离标签</div><div class="preview-v"><code>fields.service_name="${esc(svc)}"</code> · <code>env="${esc(state.env)}"</code></div></div>
+      <div class="preview-kv"><div class="preview-k">采集节点策略</div><div class="preview-v">${esc(nodesTxt)}</div></div>
+      <div class="preview-kv"><div class="preview-k">解析预设</div><div class="preview-v">${esc(presetObj ? presetObj.name : state.preset)}</div></div>
+      <div class="preview-kv"><div class="preview-k">采集路径 (${paths.length})</div><div class="preview-v" style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;">${paths.length ? paths.map(esc).join("<br/>") : "<待填写绝对路径>"}</div></div>
+      <div class="preview-kv"><div class="preview-k">联动防护闭环</div><div class="preview-v" style="display:flex;flex-wrap:wrap;gap:5px;">${guardTags.join("")}</div></div>
+    `;
+
+    const otelWrap = document.getElementById("liveOtelPreviewWrap");
+    const otelCode = document.getElementById("liveOtelPreviewCode");
+    const eps = (state.meta && state.meta.otlp_endpoints) || {};
+    if (traceOn && svc !== "<待填写服务名>") {
+      otelWrap.style.display = "block";
+      otelCode.textContent = [
+        `OTEL_SERVICE_NAME=${svc}`,
+        `OTEL_RESOURCE_ATTRIBUTES=deployment.environment=${state.env}`,
+        `OTEL_EXPORTER_OTLP_ENDPOINT=${eps.http || eps.grpc || "http://<obshub-host>:4318"}`,
+      ].join("\n");
+    } else {
+      otelWrap.style.display = "none";
+    }
+  }
+
   function updateStorePreview() {
     const suggested = suggestNewStoreName();
     const newInp = document.getElementById("inpNewStoreName");
     if (newInp && !state.newStoreNameTouched) {
       newInp.value = suggested.includes("<service>") ? "" : suggested;
     }
-    const stores = (state.meta && state.meta.stores) || [];
-    let previewName = suggested;
-    if (state.storeMode === "existing") {
-      const chosen = stores.find((s) => Number(s.id) === Number(state.selectedStoreId));
-      const recId = pickRecommendedStoreId();
-      if (chosen) {
-        previewName = Number(chosen.id) === recId
-          ? chosen.name + "（推荐复用）"
-          : chosen.name + "（默认复用，下一步可切换或新建）";
-      }
-    } else if (newInp && newInp.value.trim()) {
-      previewName = newInp.value.trim().toLowerCase() + "（新建）";
-    }
-    document.getElementById("storePreview").textContent = "目标日志库：" + previewName;
+    const stInfo = resolveCurrentStoreDisplay();
+    document.getElementById("storePreview").textContent = "目标日志库：" + stInfo.name + "（" + stInfo.badge + "）";
     if (!state.pathTouched && state.meta) {
       const p = (state.meta.presets || []).find((x) => x.id === state.preset);
       if (p) {
@@ -703,18 +968,20 @@
         document.getElementById("inpPaths").value = p.default_glob.replace("{service}", cleanSvc);
       }
     }
+    renderLivePreview();
   }
 
   window.goStep = function (n) {
-    state.step = n;
-    [1, 2, 3].forEach((i) => {
-      document.getElementById("stepPane" + i).style.display = i === n ? "block" : "none";
+    state.step = n === 2 ? 2 : 1;
+    [1, 2].forEach((i) => {
+      document.getElementById("stepPane" + i).style.display = i === state.step ? "block" : "none";
       const pill = document.querySelector('.step-pill[data-step="' + i + '"]');
       if (pill) {
-        pill.classList.toggle("active", i === n);
-        pill.classList.toggle("done", i < n);
+        pill.classList.toggle("active", i === state.step);
+        pill.classList.toggle("done", i < state.step);
       }
     });
+    renderLivePreview();
   };
 
   window.setNodeMode = function (mode) {
@@ -723,6 +990,7 @@
       c.classList.toggle("selected", c.dataset.mode === mode);
     });
     document.getElementById("fieldHosts").style.display = mode === "online" ? "block" : "none";
+    renderLivePreview();
   };
 
   function updateTraceAutoHint() {
@@ -762,11 +1030,14 @@
     state.traceTouched = false;
     state.newStoreNameTouched = false;
     document.getElementById("inpService").value = "";
+    document.getElementById("inpProbeUrl").value = "";
+    document.getElementById("preflightBox").classList.remove("is-open");
     updateEditModeUI();
     checkDuplicateService();
     syncStoreSelector();
     updateStorePreview();
     goStep(1);
+    setRightTab("preview");
   };
 
   function checkDuplicateService() {
@@ -796,6 +1067,57 @@
     const on = document.getElementById("chkTrace").checked;
     document.getElementById("traceLangField").style.display = on ? "block" : "none";
     updateTraceAutoHint();
+    renderLivePreview();
+  };
+
+  window.runPreflight = async function () {
+    clearErrors();
+    const logPaths = (document.getElementById("inpPaths").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (!logPaths.length) {
+      setFieldError("fieldPaths", "errPaths", "请先填写至少一条绝对日志路径再执行预检");
+      return;
+    }
+    const btn = document.getElementById("btnPreflight");
+    const box = document.getElementById("preflightBox");
+    btn.disabled = true;
+    box.classList.add("is-open");
+    box.innerHTML = '<span style="color:var(--muted);">正在执行路径安全校验、重叠检测与解析试跑…</span>';
+    try {
+      const { ok, status, data } = await api("/rd/wizard/onboarding/preflight", {
+        method: "POST",
+        body: JSON.stringify({
+          node_mode: state.nodeMode,
+          hosts: Array.from(state.selectedHosts),
+          log_paths: logPaths,
+          log_preset: state.preset,
+          edit_record_id: state.editRecordId || 0,
+        }),
+      });
+      if (!ok) {
+        box.classList.remove("is-open");
+        setFieldError("fieldPaths", "errPaths", data.error || ("预检失败 (HTTP " + status + ")"));
+        return;
+      }
+      const conflicts = data.conflicts || [];
+      const conflictHtml = conflicts.length
+        ? '<div style="color:var(--warn);margin-top:6px;">' + ICO.warn + ' 检测到与已有任务路径重叠：' + conflicts.map((c) => esc(c.host + ":" + c.existing_path)).join("、") + "</div>"
+        : "";
+      const previewItems = (data.parsed_preview || []).slice(0, 2).map((item) => {
+        const fTags = Object.entries(item.fields || {}).map(([k, v]) => `<span class="pf-tag"><strong>${esc(k)}</strong>=${esc(v)}</span>`).join("");
+        return `<div style="margin-top:6px;"><div style="font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);word-break:break-all;">${esc(item.raw)}</div><div class="pf-fields">${fTags}</div></div>`;
+      }).join("");
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="color:var(--ok);font-weight:600;">${ICO.check} 预检通过（${data.elapsed_ms || 0}ms）</span>
+          <span class="badge badge-muted">${data.mode === "live_file_sample" ? "实机样本试跑" : "合规校验 + 模板试跑"}</span>
+        </div>
+        <div style="color:var(--muted);margin-top:4px;">${esc(data.note || "")}</div>
+        ${conflictHtml}
+        ${previewItems}
+      `;
+    } finally {
+      btn.disabled = false;
+    }
   };
 
   function renderMeta(meta) {
@@ -811,6 +1133,7 @@
     (meta.envs || []).forEach((e) => {
       const c = document.createElement("div");
       c.className = "chip" + (e.code === state.env ? " selected" : "");
+      c.dataset.envCode = e.code;
       c.textContent = e.name + " (" + e.code + ")";
       c.onclick = () => {
         state.env = e.code;
@@ -828,18 +1151,20 @@
     const hostEl = document.getElementById("hostChips");
     hostEl.innerHTML = "";
     if (!nodes.length) {
-      hostEl.innerHTML = '<span style="color:var(--muted);font-size:12px;">当前尚无已注册在线采集节点，已自动切换为「新服务器」模式。</span>';
+      hostEl.innerHTML = '<span style="color:var(--muted);font-size:12px;">尚无在线节点，已切为「新服务器」模式。</span>';
       setNodeMode("new");
     } else {
       nodes.forEach((n) => {
         const c = document.createElement("div");
         const isSel = state.selectedHosts.has(n.host);
         c.className = "chip" + (isSel ? " selected" : "");
+        c.dataset.host = n.host;
         c.innerHTML = '<span class="dot ' + (n.online ? "on" : "off") + '"></span>' + esc(n.host) + (n.ip ? " (" + esc(n.ip) + ")" : "");
         c.onclick = () => {
           if (state.selectedHosts.has(n.host)) state.selectedHosts.delete(n.host);
           else state.selectedHosts.add(n.host);
           c.classList.toggle("selected", state.selectedHosts.has(n.host));
+          renderLivePreview();
         };
         hostEl.appendChild(c);
       });
@@ -857,7 +1182,6 @@
         state.pathTouched = false;
         presetEl.querySelectorAll(".preset-card").forEach((x) => x.classList.remove("selected"));
         card.classList.add("selected");
-        // Smart preset -> OTel trace linkage (Nginx/Plain default off; SpringBoot/Python/Go/Nginx match stack)
         const traceChk = document.getElementById("chkTrace");
         const langMap = { "springboot": "java", "python-traceback": "python", "go-zap-json": "go", "nginx-access": "nginx" };
         if (!state.traceTouched) {
@@ -888,11 +1212,13 @@
         state.traceLang = l.id;
         langEl.querySelectorAll(".chip").forEach((x) => x.classList.remove("selected"));
         c.classList.add("selected");
+        renderLivePreview();
       };
       langEl.appendChild(c);
     });
 
     renderRecords(meta.records || []);
+    updateKpiStrip();
     syncStoreSelector();
     updateStorePreview();
   }
@@ -901,30 +1227,47 @@
     document.getElementById("recordsCount").textContent = records.length + " 项";
     const tbody = document.getElementById("recordsTbody");
     if (!records.length) {
-      tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 3 步向导快速接入首个业务</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">暂无记录，使用上方 2 步向导快速接入首个业务</td></tr>';
       return;
     }
     tbody.innerHTML = records.map((r) => {
-      const badge = r.status === "ready"
-        ? '<span class="badge badge-ok">' + ICO.check + '已就绪</span>'
-        : r.status === "partial"
-          ? '<span class="badge badge-wait">' + ICO.clock + '部分到达</span>'
-          : '<span class="badge badge-wait">' + ICO.clock + '等待数据</span>';
+      const isDisabled = r.status === "disabled";
+      const badge = isDisabled
+        ? '<span class="badge badge-muted">已停用</span>'
+        : r.status === "ready"
+          ? '<span class="badge badge-ok">' + ICO.check + '已就绪</span>'
+          : r.status === "partial"
+            ? '<span class="badge badge-wait">' + ICO.clock + '部分到达</span>'
+            : '<span class="badge badge-wait">' + ICO.clock + '等待数据</span>';
       const pathsText = (r.log_paths || []).join(", ");
-      return `<tr>
+      const disableBtn = (!isDisabled && state.canWrite)
+        ? `<button class="btn btn-danger-ghost btn-sm" onclick="promptDisableRecord(${r.id})">停用</button>`
+        : "";
+      return `<tr ${isDisabled ? 'style="opacity:0.65;"' : ""}>
         <td><strong>${esc(r.service_name)}</strong></td>
         <td><span class="badge badge-muted">${esc(r.env)}</span></td>
         <td>${esc(r.store_name)}</td>
-        <td style="max-width:260px;word-break:break-all;color:var(--muted);font-size:12px;">${esc(r.log_preset)} · ${esc(pathsText)}</td>
+        <td style="max-width:340px;word-break:break-all;color:var(--muted);font-size:12px;">${esc(r.log_preset)} · ${esc(pathsText)}</td>
         <td>${r.trace_enabled ? esc(r.trace_lang || "OTel") : "未启用"}</td>
         <td>${badge}</td>
-        <td style="white-space:nowrap;">
-          <button class="btn btn-ghost btn-sm" onclick="editRecord(${r.id})">编辑</button>
-          <button class="btn btn-ghost btn-sm" onclick="inspectRecord(${r.id})">探活</button>
-          <button class="btn btn-ghost btn-sm" onclick="openAlertDrawer('${esc(r.service_name)}', '${esc(r.env)}')">${ICO.bell}告警</button>
+        <td>
+          <div class="ops-cell">
+            <button class="btn btn-ghost btn-sm" onclick="editRecord(${r.id})">${isDisabled ? "恢复/编辑" : "编辑"}</button>
+            <button class="btn btn-ghost btn-sm" onclick="inspectRecord(${r.id})">探活</button>
+            <button class="btn btn-ghost btn-sm" onclick="cloneRecord(${r.id})" title="克隆配置到另一环境（自动清空主机防误配）">克隆</button>
+            <button class="btn btn-ghost btn-sm" onclick="openAlertDrawer('${esc(r.service_name)}', '${esc(r.env)}')">${ICO.bell}告警</button>
+            ${disableBtn}
+          </div>
         </td>
       </tr>`;
     }).join("");
+  }
+
+  function applyEnvSelection(targetEnv) {
+    state.env = targetEnv;
+    document.querySelectorAll("#envChips .chip").forEach((c) => {
+      c.classList.toggle("selected", c.dataset.envCode === targetEnv || c.textContent.indexOf("(" + targetEnv + ")") !== -1);
+    });
   }
 
   window.editRecord = function (id) {
@@ -932,15 +1275,11 @@
     if (!rec) return;
     state.editRecordId = Number(rec.id);
     document.getElementById("inpService").value = rec.service_name || "";
-    state.env = rec.env || state.env;
-    document.querySelectorAll("#envChips .chip").forEach((c) => {
-      c.classList.toggle("selected", c.textContent.indexOf("(" + state.env + ")") !== -1);
-    });
+    applyEnvSelection(rec.env || state.env);
     setNodeMode(rec.node_mode || "online");
     state.selectedHosts = new Set(rec.hosts || []);
     document.querySelectorAll("#hostChips .chip").forEach((c) => {
-      const h = c.textContent.trim().split(" ")[0];
-      c.classList.toggle("selected", state.selectedHosts.has(h));
+      c.classList.toggle("selected", state.selectedHosts.has(c.dataset.host));
     });
     state.preset = rec.log_preset || "springboot";
     document.querySelectorAll("#presetGrid .preset-card").forEach((card, idx) => {
@@ -969,10 +1308,88 @@
     updateEditModeUI();
     checkDuplicateService();
     updateStorePreview();
-    goStep(2);
+    goStep(1);
+    setRightTab("preview");
     window.scrollTo({ top: 0, behavior: "smooth" });
-    showToast("已回填 " + rec.service_name + " 配置，修改后点击「保存并更新下发」即可生效");
+    showToast("已回填 " + rec.service_name + " 配置，修改后提交即可生效");
   };
+
+  /* v0.4.2: Cross-environment one-click clone (test <-> prod), forces host re-selection */
+  window.cloneRecord = function (id) {
+    const rec = ((state.meta && state.meta.records) || []).find((x) => Number(x.id) === Number(id));
+    if (!rec) return;
+    const envs = (state.meta && state.meta.envs) || [];
+    const targetEnv = rec.env === "prod" ? "test" : (envs.some((e) => e.code === "prod") ? "prod" : (envs.find((e) => e.code !== rec.env)?.code || "prod"));
+    state.editRecordId = 0;
+    document.getElementById("inpService").value = rec.service_name || "";
+    applyEnvSelection(targetEnv);
+    setNodeMode(rec.node_mode || "online");
+    // Safety guardrail: always clear host selection on cross-env clone so test hosts are never accidentally dispatched to prod
+    state.selectedHosts = new Set();
+    document.querySelectorAll("#hostChips .chip").forEach((c) => c.classList.remove("selected"));
+    state.preset = rec.log_preset || "springboot";
+    document.querySelectorAll("#presetGrid .preset-card").forEach((card, idx) => {
+      const p = (state.meta && state.meta.presets || [])[idx];
+      if (p) card.classList.toggle("selected", p.id === state.preset);
+    });
+    state.pathTouched = true;
+    state.traceTouched = true;
+    state.storeTouched = false;
+    state.newStoreNameTouched = false;
+    document.getElementById("inpPaths").value = (rec.log_paths || []).join("\n");
+    document.getElementById("chkTrace").checked = Boolean(rec.trace_enabled);
+    if (rec.trace_lang) {
+      state.traceLang = rec.trace_lang;
+      document.querySelectorAll("#traceLangChips .chip").forEach((c) => {
+        c.classList.toggle("selected", c.dataset.lang === state.traceLang);
+      });
+    }
+    toggleTraceLang(false);
+    document.getElementById("chkAlerts").checked = Boolean(rec.default_alerts_enabled);
+    updateEditModeUI();
+    syncStoreSelector();
+    checkDuplicateService();
+    updateStorePreview();
+    goStep(1);
+    setRightTab("preview");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast("已克隆至 " + targetEnv + " 环境并重新推荐标准库，请重新勾选目标环境主机");
+  };
+
+  window.promptDisableRecord = function (id) {
+    const rec = ((state.meta && state.meta.records) || []).find((x) => Number(x.id) === Number(id));
+    if (!rec) return;
+    state.pendingDisableRec = rec;
+    document.getElementById("disableModalTitle").textContent = `确认停用 ${rec.service_name} (${rec.env}) 的日志采集？`;
+    document.getElementById("disableModalDesc").textContent = `目标日志库：${rec.store_name || "-"} · 关联采集任务：${(rec.vector_task_ids || []).length} 条`;
+    document.getElementById("disableModalMask").classList.add("is-open");
+  };
+
+  window.closeDisableModal = function () {
+    state.pendingDisableRec = null;
+    document.getElementById("disableModalMask").classList.remove("is-open");
+  };
+
+  document.getElementById("btnConfirmDisable").addEventListener("click", async () => {
+    const rec = state.pendingDisableRec;
+    if (!rec) return;
+    const btn = document.getElementById("btnConfirmDisable");
+    btn.disabled = true;
+    btn.textContent = "停用中…";
+    try {
+      const { ok, status, data } = await api("/rd/wizard/onboarding/" + rec.id + "/disable", { method: "POST" });
+      if (!ok) {
+        showToast("停用失败：" + (data.error || ("HTTP " + status)));
+        return;
+      }
+      closeDisableModal();
+      showToast(data.message || "已停用采集任务并保留历史日志");
+      refreshRecordsOnly();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "确认停用采集";
+    }
+  });
 
   window.openAlertDrawer = function (serviceName, env) {
     const payload = {
@@ -1003,6 +1420,7 @@
   function renderResultPanel(res, manualToast) {
     state.activeRecordId = res.id;
     state.activeResult = res;
+    setRightTab("verify");
     document.getElementById("resultEmpty").style.display = "none";
     document.getElementById("resultBody").style.display = "block";
     document.getElementById("btnRefreshVerify").style.display = "inline-flex";
@@ -1010,6 +1428,16 @@
     const rec = res.record || {};
     let sumHtml = `<strong>${esc(rec.service_name)}</strong> (${esc(rec.env)}) · 日志库 <code id="resultStoreCode">${esc(rec.store_name || "-")}</code>`;
     if (res.sync_hint) sumHtml += `<div style="color:var(--muted);margin-top:3px;">${esc(res.sync_hint)}</div>`;
+    if (res.http_probe) {
+      sumHtml += res.http_probe.ok
+        ? `<div style="color:var(--ok);margin-top:3px;">${ICO.check} HTTP 拨测已注册：<code>${esc(res.http_probe.url)}</code></div>`
+        : `<div style="color:var(--warn);margin-top:3px;">${ICO.warn} HTTP 拨测未同步：${esc(res.http_probe.error || "请稍后重试")}</div>`;
+    }
+    if (res.ssl_monitor) {
+      sumHtml += res.ssl_monitor.ok
+        ? `<div style="color:var(--ok);margin-top:3px;">${ICO.check} SSL 证书监控已注册：<code>${esc(res.ssl_monitor.domain)}</code></div>`
+        : `<div style="color:var(--warn);margin-top:3px;">${ICO.warn} SSL 证书监控暂未同步（${esc(res.ssl_monitor.domain)}）：${esc(res.ssl_monitor.error || "服务暂不可达")}</div>`;
+    }
     if (res.alert_pack) {
       sumHtml += res.alert_pack.ok
         ? `<div style="color:var(--ok);margin-top:3px;">${ICO.check} 保底告警包已生效（新建 ${res.alert_pack.created || 0} 条，更新 ${res.alert_pack.updated || 0} 条）</div>`
@@ -1116,10 +1544,7 @@
 
       function fmtEpoch(sec) {
         if (!sec) return "";
-        try {
-          const d = new Date(sec * 1000);
-          return d.toLocaleString("zh-CN", { hour12: false });
-        } catch (_) { return ""; }
+        try { return new Date(sec * 1000).toLocaleString("zh-CN", { hour12: false }); } catch (_) { return ""; }
       }
 
       const logInfo = data.log || {};
@@ -1140,9 +1565,7 @@
         btnLog.onclick = () => {
           if (window.parent && window.parent !== window) {
             window.parent.postMessage({ type: "obshub-open-logs", href: logInfo.link }, window.location.origin);
-          } else {
-            window.location.href = logInfo.link;
-          }
+          } else { window.location.href = logInfo.link; }
         };
       } else {
         logBadge.className = "badge badge-wait";
@@ -1172,9 +1595,7 @@
           btnTr.onclick = () => {
             if (window.parent && window.parent !== window) {
               window.parent.postMessage({ type: "obshub-open-logs", href: trInfo.link }, window.location.origin);
-            } else {
-              window.location.href = trInfo.link;
-            }
+            } else { window.location.href = trInfo.link; }
           };
         } else {
           trBadge.className = "badge badge-wait";
@@ -1220,18 +1641,19 @@
     clearErrors();
     const serviceName = (document.getElementById("inpService").value || "").trim().toLowerCase();
     const logPaths = (document.getElementById("inpPaths").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    const probeUrl = (document.getElementById("inpProbeUrl").value || "").trim();
     if (!serviceName) {
       goStep(1);
       setFieldError("fieldService", "errService", "请填写业务服务名称（例如 order-service）");
       return;
     }
     if (state.nodeMode === "online" && state.selectedHosts.size === 0) {
-      goStep(2);
+      goStep(1);
       setFieldError("fieldHosts", "errHosts", "请至少选择一个在线采集节点，或切换为「新服务器」模式");
       return;
     }
     if (!logPaths.length) {
-      goStep(2);
+      goStep(1);
       setFieldError("fieldPaths", "errPaths", "请至少填写一条绝对日志路径");
       return;
     }
@@ -1257,18 +1679,19 @@
           trace_enabled: document.getElementById("chkTrace").checked,
           trace_lang: state.traceLang,
           default_alerts_enabled: document.getElementById("chkAlerts").checked,
+          probe_url: probeUrl,
+          enable_http_probe: Boolean(probeUrl) && document.getElementById("chkHttpProbe").checked,
+          enable_ssl_monitor: Boolean(probeUrl) && document.getElementById("chkSslMonitor").checked,
         }),
       });
       if (!ok) {
         const msg = data.error || ("提交失败 (HTTP " + status + ")");
-        if (data.code === "DUPLICATE_SERVICE_ONBOARDING") {
-          goStep(1);
-          checkDuplicateService();
-          setFieldError("fieldService", "errService", msg);
-        } else if (data.field === "service_name") { goStep(1); setFieldError("fieldService", "errService", msg); }
-        else if (data.field === "hosts") { goStep(2); setFieldError("fieldHosts", "errHosts", msg); }
-        else if (data.field === "store_id" || data.field === "store_name" || data.field === "store_mode") { goStep(2); setFieldError("fieldStoreTarget", "errStore", msg); }
-        else if (data.field === "log_paths") { goStep(2); setFieldError("fieldPaths", "errPaths", msg); }
+        if (data.code === "DUPLICATE_SERVICE_ONBOARDING" || data.field === "service_name") {
+          goStep(1); checkDuplicateService(); setFieldError("fieldService", "errService", msg);
+        } else if (data.field === "hosts") { goStep(1); setFieldError("fieldHosts", "errHosts", msg); }
+        else if (data.field === "store_id" || data.field === "store_name" || data.field === "store_mode") { goStep(1); setFieldError("fieldStoreTarget", "errStore", msg); }
+        else if (data.field === "log_paths") { goStep(1); setFieldError("fieldPaths", "errPaths", msg); }
+        else if (data.field === "probe_url") { goStep(2); setFieldError("fieldProbeUrl", "errProbeUrl", msg); }
         else { setFieldError("fieldGeneralErr", "errGeneral", msg); }
         return;
       }
@@ -1288,6 +1711,7 @@
     if (ok && data && Array.isArray(data.items)) {
       if (state.meta) state.meta.records = data.items;
       renderRecords(data.items);
+      updateKpiStrip();
       checkDuplicateService();
     }
   }
@@ -1301,11 +1725,12 @@
     updateStorePreview();
     checkDuplicateService();
   });
-  document.getElementById("inpPaths").addEventListener("input", () => { state.pathTouched = true; });
-  const inpNewStoreEl = document.getElementById("inpNewStoreName");
-  if (inpNewStoreEl) {
-    inpNewStoreEl.addEventListener("input", () => { state.newStoreNameTouched = true; updateStorePreview(); });
-  }
+  document.getElementById("inpPaths").addEventListener("input", () => { state.pathTouched = true; renderLivePreview(); });
+  document.getElementById("inpNewStoreName").addEventListener("input", () => { state.newStoreNameTouched = true; updateStorePreview(); });
+  document.getElementById("inpProbeUrl").addEventListener("input", renderLivePreview);
+  document.getElementById("chkHttpProbe").addEventListener("change", renderLivePreview);
+  document.getElementById("chkSslMonitor").addEventListener("change", renderLivePreview);
+  document.getElementById("chkAlerts").addEventListener("change", renderLivePreview);
   document.getElementById("btnOpenAlertWizard").addEventListener("click", () => {
     const svc = (document.getElementById("inpService").value || "").trim().toLowerCase();
     openAlertDrawer(svc, state.env);

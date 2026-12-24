@@ -102,17 +102,18 @@ def _n9e_get_json(url: str, bearer: str, timeout: float = 4.0) -> dict:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
+        # v0.4.2: 统一面向用户的鉴权错误文案为 ObsHub（观澜）
         if exc.code in (401, 403):
-            raise AuthError("夜莺登录态已失效，请重新登录夜莺", 401) from exc
-        raise AuthError(f"校验夜莺登录态失败 (HTTP {exc.code})", 502) from exc
+            raise AuthError("ObsHub 登录态已失效，请重新登录", 401) from exc
+        raise AuthError(f"校验 ObsHub 登录态失败 (HTTP {exc.code})", 502) from exc
     except Exception as exc:
-        raise AuthError(f"无法连接夜莺认证服务: {exc}", 502) from exc
+        raise AuthError(f"无法连接 ObsHub 认证服务: {exc}", 502) from exc
 
 
 def _authenticate_n9e_bearer(token: str) -> UnifiedActor:
     base_url = os.environ.get("N9E_BASE_URL", "").rstrip("/")
     if not base_url:
-        raise AuthError("未配置 N9E_BASE_URL，无法校验夜莺 Bearer Token", 401)
+        raise AuthError("未配置 N9E_BASE_URL，无法校验 ObsHub Bearer Token", 401)
 
     key = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = time.time()
@@ -123,12 +124,12 @@ def _authenticate_n9e_bearer(token: str) -> UnifiedActor:
 
     prof = _n9e_get_json(f"{base_url}/api/n9e/self/profile", token)
     if prof.get("err"):
-        raise AuthError(f"夜莺认证失败: {prof.get('err')}", 401)
+        raise AuthError(f"ObsHub 认证失败: {prof.get('err')}", 401)
     dat = prof.get("dat") or {}
     user_id = int(dat.get("id") or 0)
     username = str(dat.get("username") or "").strip()
     if not username or user_id <= 0:
-        raise AuthError("无法识别夜莺用户身份", 401)
+        raise AuthError("无法识别 ObsHub 用户身份", 401)
 
     roles = dat.get("roles") or []
     is_admin = "Admin" in roles or username == "root"
@@ -179,7 +180,7 @@ def authenticate_request(
     sig = norm.get("x-n9e-signature", "")
 
     if not username or not uid_raw:
-        raise AuthError("请先登录夜莺（缺少 Authorization: Bearer Token 或 X-N9E-User 头）", 401)
+        raise AuthError("请先登录 ObsHub（缺少 Authorization: Bearer Token 或 X-N9E-User 头）", 401)
 
     if shared_secret:
         if not ts_raw or not sig:

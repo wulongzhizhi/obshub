@@ -1,11 +1,23 @@
-/* ObsHub Nightingale Sidebar Extension v0.3.23 (auto-synced with VERSION)
- * - Mounts 监控驾驶舱 (4 views), 日志管理 (9 pages), 日志采集 (7 pages), 证书管理, 链路追踪 (/trace-console) into Nightingale native sidebar
- * - Mounts inside Nightingale's [data-radix-scroll-area-viewport] so expanded menus scroll natively without clipping
- * - Supports cross-iframe Trace <-> Log navigation (obshub-open-trace / obshub-open-logs / hashchange) with active menu highlight
- * - Quad Keep-Alive iframes (Cockpit + Log SPA + SSL console + Trace console) — zero reload & instant tab switching
- * - Triple-guard injection (characterData + SPA history hook + boot fallback) so menus render on first visit/login
- * - Collapsed by default with localStorage persistence + real-time Light/Dark theme sync
- * - v0.3.18-opt: Event-driven brand sync (debounced MutationObserver + SPA hooks, zero setInterval polling, scoped to sidebar/header)
+/* ObsHub Nightingale Sidebar Extension v0.4.4 (auto-synced with VERSION)
+ * Version History:
+ * - v0.4.4 (2026-12-24): 优化全局告警入口与防遮挡体验
+ *     1) 移除右上角常驻悬浮告警胶囊，彻底归还所有页面右上角操作区（AI「分享」/仪表盘/快速接入/告警规则工具栏零遮挡）；
+ *     2) 常驻告警状态入口迁移至左侧导航栏「告警通知」菜单项右侧紧凑徽标（点击弹出侧边实时告警中心，不触发展开子菜单）；
+ *     3) 右上角浮窗改为事件驱动短暂展示：仅在「每次刷新/重新登录」或「停留在页面期间出现全新严重故障」时弹出，
+ *        10 秒自动收起（鼠标悬停暂停倒计时），并在告警中心内置「智能提醒 / 静默模式」偏好开关。
+ * - v0.4.3 (2026-12-24): 修复 AI 会话归档交互 Bug 与查看体验增强（OpenSpec: ai-session-archive-and-delete）
+ *     1) 修复 showGlobalToast 第 3 参数不支持回调函数导致点击右下角「查看归档」跳转到 /obshub-ai/chat/()=>{} 空白新建会话页的 Bug；
+ *     2) 修复手动归档后仅隐藏「...」按钮容器而整行会话未即时移除的问题，改用 btn.closest("div.group") 并自动折叠空日期分组 <section>；
+ *     3) 查看已归档会话（/obshub-ai/chat/<archivedId>）时，自动在顶部标题栏回填真实会话标题 +「已归档」徽标 + 一键「恢复到列表」按钮。
+ * - v0.4.2 (2026-12-24):
+ *     1) 修复 /obshub-ai 收纳左侧 AI 侧栏后「展开 AI 侧栏」按钮与会话标题首字重叠 20px 的 Bug（CSS :has() + 旧内核兜底类），
+ *        并同步处理右上角全局告警角标对会话标题栏右侧「分享」按钮的遮挡；
+ *     2) 新增 AI 会话归档与删除管理：拦截 /api/n9e/assistant/chat/history 默认保留最新 30 条活跃会话、超额自动归档，
+ *        活跃列表 ... 菜单新增「归档会话」，侧栏底部挂载「已归档会话 (N)」管理抽屉（搜索/查看/恢复/单删/批量清理），
+ *        彻底删除强制弹出二次确认框并调用原生 DELETE /api/n9e/assistant/chat/:chatId + 写入删除审计日志。
+ * - v0.4.1 (2026-12-23): 新增右上角全局实时严重告警弹窗与铃铛角标（/rd/cockpit/alerts-live），跨 iframe 环境同步。
+ * - v0.4.0 (2026-12-23): 新增快速接入、自愈中心入口、全局零代码告警抽屉、智能告警管家横幅与 AI 告警根因诊断抽屉。
+ * - v0.3.23 (2026-12-22): 挂载驾驶舱/日志/采集/SSL/链路 Keep-Alive iframe、事件驱动品牌同步与明暗双主题同步。
  */
 (function () {
   "use strict";
@@ -259,6 +271,100 @@
       .aid-list-item:hover { border-color: #6c53b1; }
       body.theme-dark .aid-list-item { background: #202028; border-color: #30303c; }
       body.theme-dark .aid-list-item:hover { border-color: #9470ff; }
+
+      /* Global Transient Alert Stack (top-right, 10s auto-hide) + Sidebar「告警通知」Badge & Panel (v0.4.4) */
+      #obshub-alert-corner { position: fixed; top: 14px; right: 18px; z-index: 1040; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(390px, 92vw); pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-alert-corner > * { pointer-events: auto; }
+      #obshub-sidebar-alert-badge { display: none; align-items: center; justify-content: center; gap: 4px; min-width: 19px; height: 18px; padding: 0 5px; margin-right: 4px; border-radius: 999px; border: none; background: #ef4444; color: #ffffff; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; flex-shrink: 0; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: oacPulse 2s infinite; transition: transform 120ms ease; }
+      #obshub-sidebar-alert-badge:hover { transform: scale(1.08); }
+      #obshub-sidebar-alert-badge.is-warn-only { background: #f59e0b; color: #ffffff; animation: none; box-shadow: none; }
+      .oac-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: oacPulse 1.8s infinite; }
+      @keyframes oacPulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.6); } 70% { box-shadow: 0 0 0 7px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+      #obshub-alert-stack { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+      .oac-card { width: 372px; max-width: 92vw; background: #ffffff; color: #181c25; border: 1px solid rgba(239, 68, 68, 0.45); border-left: 4px solid #ef4444; border-radius: 10px; padding: 11px 13px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18); position: relative; overflow: hidden; }
+      .oac-card.is-summary { border-color: rgba(245, 158, 11, 0.45); border-left-color: #f59e0b; }
+      body.theme-dark .oac-card { background: #1a1a22; color: #f2f2f2; border-color: rgba(239, 68, 68, 0.55); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+      body.theme-dark .oac-card.is-summary { border-color: rgba(245, 194, 10, 0.5); border-left-color: #f59e0b; }
+      .oac-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+      .oac-card-title { font-size: 13px; font-weight: 700; line-height: 1.35; display: flex; align-items: center; gap: 6px; }
+      .oac-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; background: #fee2e2; color: #dc2626; flex-shrink: 0; }
+      .oac-badge.warn { background: #fef3c7; color: #b45309; }
+      body.theme-dark .oac-badge { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+      body.theme-dark .oac-badge.warn { background: rgba(245, 194, 10, 0.2); color: #fbbf24; }
+      .oac-detail { font-size: 12px; color: #64748b; line-height: 1.45; margin-bottom: 9px; word-break: break-word; }
+      body.theme-dark .oac-detail { color: #9ca3af; }
+      .oac-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .oac-btn { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid #d5d8e0; background: #f6f7fa; color: #181c25; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+      .oac-btn:hover { border-color: #6c53b1; color: #6c53b1; }
+      .oac-btn.primary { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+      .oac-btn.primary:hover { background: #b91c1c; border-color: #b91c1c; color: #ffffff; }
+      body.theme-dark .oac-btn { background: #262630; border-color: #3a3a48; color: #f2f2f2; }
+      body.theme-dark .oac-btn.primary { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+      .oac-x { border: none; background: transparent; color: #94a3b8; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; }
+      .oac-x:hover { color: #ef4444; }
+      #obshub-alert-popover { display: none; position: fixed; left: 180px; bottom: 24px; z-index: 1055; width: 400px; max-width: calc(100vw - 200px); max-height: min(74vh, 580px); overflow-y: auto; background: #ffffff; color: #181c25; border: 1px solid #e3e5ea; border-radius: 11px; padding: 13px 14px; box-shadow: 0 16px 42px rgba(15, 23, 42, 0.24); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-alert-popover.is-open { display: block; }
+      body.theme-dark #obshub-alert-popover { background: #18181f; color: #f2f2f2; border-color: #2f2f3b; box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58); }
+      .oac-pop-item { padding: 8px 10px; border: 1px solid #e3e5ea; border-radius: 8px; margin-bottom: 7px; background: #fafbfc; }
+      body.theme-dark .oac-pop-item { background: #21212a; border-color: #30303c; }
+
+      /* v0.4.2: AI Sidebar Collapse Overlap Fix (v0.4.4 removed right-padding hack as top-right bell is moved to sidebar) */
+      body.obshub-ai-route main:has(> button.absolute.left-3.top-3) > div.flex.h-full > div.h-12.border-b,
+      body.obshub-ai-route main.obshub-ai-sidebar-collapsed > div.flex.h-full > div.h-12.border-b {
+        padding-left: 48px !important;
+        transition: padding-left 120ms ease;
+      }
+      body.obshub-ai-route main > button.absolute.left-3.top-3 {
+        top: 12px !important;
+        left: 12px !important;
+        border-radius: 6px;
+      }
+
+      /* v0.4.2: AI Session Archive Sidebar Entry, Drawer & Two-Step Delete Modal */
+      #obshub-ai-archive-wrap { padding: 8px 10px; border-top: 1px solid rgba(128, 128, 148, 0.22); flex-shrink: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-ai-archive-btn { width: 100%; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid #e3e5ea; background: #f7f8fb; color: #181c25; font-size: 12.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; transition: border-color 120ms, background 120ms; }
+      #obshub-ai-archive-btn:hover { border-color: #6c53b1; color: #6c53b1; background: #f3eefc; }
+      body.theme-dark #obshub-ai-archive-btn { background: #202028; border-color: #32323e; color: #e5e7eb; }
+      body.theme-dark #obshub-ai-archive-btn:hover { border-color: #9470ff; color: #c4b5fd; background: rgba(148, 112, 255, 0.14); }
+      .oaa-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(108, 83, 177, 0.14); color: #6c53b1; }
+      body.theme-dark .oaa-count { background: rgba(148, 112, 255, 0.22); color: #c4b5fd; }
+      #obshub-ai-archive-mask { position: fixed; inset: 0; z-index: 1065; background: rgba(15, 18, 28, 0.45); display: none; justify-content: flex-end; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-ai-archive-mask.is-open { display: flex; }
+      #obshub-ai-archive-drawer { width: min(460px, 94vw); height: 100%; background: #ffffff; color: #181c25; border-left: 1px solid #e3e5ea; display: flex; flex-direction: column; box-shadow: -12px 0 36px rgba(0, 0, 0, 0.22); }
+      body.theme-dark #obshub-ai-archive-drawer { background: #161618; color: #f2f2f2; border-left-color: #2c2c32; }
+      .oaa-toolbar { padding: 10px 16px; border-bottom: 1px solid #e3e5ea; display: flex; flex-direction: column; gap: 8px; }
+      body.theme-dark .oaa-toolbar { border-bottom-color: #2c2c32; }
+      .oaa-search { width: 100%; height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid #d5d8e0; background: #ffffff; color: #181c25; font-size: 12.5px; outline: none; box-sizing: border-box; }
+      .oaa-search:focus { border-color: #6c53b1; }
+      body.theme-dark .oaa-search { background: #222228; color: #f2f2f2; border-color: #363640; }
+      .oaa-rule-hint { font-size: 11.5px; color: #64748b; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      body.theme-dark .oaa-rule-hint { color: #9ca3af; }
+      .oaa-list { flex: 1; overflow-y: auto; padding: 12px 16px; }
+      .oaa-item { border: 1px solid #e3e5ea; border-radius: 9px; padding: 10px 12px; margin-bottom: 9px; background: #fafbfc; transition: border-color 120ms; }
+      .oaa-item:hover { border-color: #6c53b1; }
+      body.theme-dark .oaa-item { background: #1e1e26; border-color: #2f2f3b; }
+      .oaa-item-title { font-size: 13px; font-weight: 600; line-height: 1.4; margin-bottom: 4px; word-break: break-word; cursor: pointer; }
+      .oaa-item-title:hover { color: #6c53b1; }
+      body.theme-dark .oaa-item-title:hover { color: #c4b5fd; }
+      .oaa-item-meta { font-size: 11.5px; color: #64748b; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      body.theme-dark .oaa-item-meta { color: #9ca3af; }
+      .oaa-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: #e8ebf2; color: #475569; }
+      .oaa-tag.is-auto { background: #fef3c7; color: #b45309; }
+      body.theme-dark .oaa-tag { background: #2c2c38; color: #cbd5e1; }
+      body.theme-dark .oaa-tag.is-auto { background: rgba(245, 194, 10, 0.18); color: #fbbf24; }
+      .oaa-item-ops { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+      .oaa-btn-danger { height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid rgba(220, 38, 38, 0.38); background: rgba(239, 68, 68, 0.08); color: #dc2626; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+      .oaa-btn-danger:hover { background: #dc2626; color: #ffffff; border-color: #dc2626; }
+      body.theme-dark .oaa-btn-danger { color: #f87171; background: rgba(239, 68, 68, 0.14); border-color: rgba(248, 113, 113, 0.42); }
+      body.theme-dark .oaa-btn-danger:hover { background: #dc2626; color: #ffffff; }
+      #obshub-ai-del-mask { position: fixed; inset: 0; z-index: 1090; background: rgba(15, 18, 28, 0.56); display: none; align-items: center; justify-content: center; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      #obshub-ai-del-mask.is-open { display: flex; }
+      #obshub-ai-del-modal { width: min(420px, 94vw); background: #ffffff; color: #181c25; border: 1px solid #e3e5ea; border-radius: 12px; padding: 18px 20px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28); }
+      body.theme-dark #obshub-ai-del-modal { background: #1c1c22; color: #f2f2f2; border-color: #32323e; }
+      .oaa-del-warn { background: #fee2e2; color: #b91c1c; border-radius: 8px; padding: 9px 11px; font-size: 12px; margin: 10px 0 12px; line-height: 1.5; }
+      body.theme-dark .oaa-del-warn { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+      .oaa-del-target { font-size: 12.5px; font-weight: 600; padding: 8px 10px; border-radius: 7px; background: #f6f7fa; border: 1px solid #e3e5ea; word-break: break-word; max-height: 92px; overflow-y: auto; }
+      body.theme-dark .oaa-del-target { background: #262630; border-color: #353542; }
     `;
     document.head.appendChild(style);
   }
@@ -796,6 +902,13 @@
       if (window.ObsHubAlertDrawer) window.ObsHubAlertDrawer.open(e.data.payload || {});
     } else if (e.data.type === "obshub-open-ai-diagnose") {
       if (window.ObsHubAiDiagDrawer) window.ObsHubAiDiagDrawer.openDiagnose(e.data.payload || {});
+    } else if (e.data.type === "obshub-envs-updated") {
+      ["obshub-iframe-log", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
+        const f = document.getElementById(id);
+        if (f && f.contentWindow && f.contentWindow !== e.source) {
+          try { f.contentWindow.postMessage({ type: "obshub-envs-updated" }, window.location.origin); } catch (_) {}
+        }
+      });
     }
   });
 
@@ -831,7 +944,8 @@
     autoCloseTimer: null,
   };
 
-  function showGlobalToast(message, actionText, actionHref) {
+  /* v0.4.3: 支持 actionHrefOrFn 为回调函数或 URL 字符串，修复点击 Toast「查看归档」误把函数源码当 URL 跳转的 Bug */
+  function showGlobalToast(message, actionText, actionHrefOrFn) {
     ensureStyles();
     let el = document.getElementById("obshub-global-toast");
     if (!el) {
@@ -840,13 +954,17 @@
       document.body.appendChild(el);
     }
     el.innerHTML = "<span>" + escHtml(message) + "</span>" +
-      (actionText && actionHref ? '<a id="obshubToastAct">' + escHtml(actionText) + "</a>" : "");
+      (actionText && actionHrefOrFn ? '<a id="obshubToastAct">' + escHtml(actionText) + "</a>" : "");
     const act = document.getElementById("obshubToastAct");
     if (act) {
       act.onclick = (e) => {
         e.preventDefault();
+        if (typeof actionHrefOrFn === "function") {
+          try { actionHrefOrFn(); } catch (_) {}
+          return;
+        }
         hideEmbedded();
-        if (window.location.pathname !== actionHref) window.location.href = actionHref;
+        if (window.location.pathname !== actionHrefOrFn) window.location.href = actionHrefOrFn;
       };
     }
     el.style.display = "flex";
@@ -898,6 +1016,7 @@
           <div class="oad-field">
             <label for="oadIntent">1. 选择故障症状模板 *</label>
             <select id="oadIntent">
+              <option value="process_down">业务/中间件进程停止 · 进程数为 0 (P1)</option>
               <option value="trace_error_rate">业务接口异常/5xx 比例过高 (%)</option>
               <option value="trace_p95_latency">业务接口 P95 响应变慢 (ms)</option>
               <option value="log_error_burst">业务日志 ERROR / 关键词激增 (条/5m)</option>
@@ -1030,13 +1149,17 @@
 
     const syncIntentFields = (resetDefault) => {
       const intent = document.getElementById("oadIntent").value;
-      const units = { trace_error_rate: "(%)", trace_p95_latency: "(ms)", log_error_burst: "(条/5m)", host_resource_high: "(%)", ssl_expiry_soon: "(天)" };
-      const defaults = { trace_error_rate: 5, trace_p95_latency: 500, log_error_burst: 20, host_resource_high: 85, ssl_expiry_soon: 15 };
-      const labels = { trace_error_rate: "2. 业务服务名 *", trace_p95_latency: "2. 业务服务名 *", log_error_burst: "2. 业务服务 / 日志库 *", host_resource_high: "2. 服务器主机名 (ident) *", ssl_expiry_soon: "2. SSL 域名（* 表示全部）*" };
+      const units = { process_down: "(个)", trace_error_rate: "(%)", trace_p95_latency: "(ms)", log_error_burst: "(条/5m)", host_resource_high: "(%)", ssl_expiry_soon: "(天)" };
+      const defaults = { process_down: 0, trace_error_rate: 5, trace_p95_latency: 500, log_error_burst: 20, host_resource_high: 85, ssl_expiry_soon: 15 };
+      const labels = { process_down: "2. 业务/中间件服务名 *", trace_error_rate: "2. 业务服务名 *", trace_p95_latency: "2. 业务服务名 *", log_error_burst: "2. 业务服务 / 日志库 *", host_resource_high: "2. 服务器主机名 (ident) *", ssl_expiry_soon: "2. SSL 域名（* 表示全部）*" };
       document.getElementById("oadUnit").textContent = units[intent] || "";
       document.getElementById("oadTargetLbl").textContent = labels[intent] || "2. 监控对象 *";
       if (resetDefault && defaults[intent] !== undefined) {
         document.getElementById("oadThreshold").value = String(defaults[intent]);
+        if (intent === "process_down") {
+          document.getElementById("oadSeverity").value = "1";
+          document.getElementById("oadDuration").value = "60";
+        }
       }
       document.getElementById("oadExtraSpan").style.display = (intent === "trace_error_rate" || intent === "trace_p95_latency") ? "block" : "none";
       document.getElementById("oadExtraKw").style.display = intent === "log_error_burst" ? "block" : "none";
@@ -1047,6 +1170,7 @@
       intent: document.getElementById("oadIntent").value,
       target_name: document.getElementById("oadTarget").value.trim(),
       env: document.getElementById("oadEnv").value.trim(),
+      host: drawerState.hostHint || "",
       span_name: document.getElementById("oadSpanName").value.trim(),
       keyword: document.getElementById("oadKeyword").value.trim(),
       metric_kind: document.getElementById("oadMetricKind").value,
@@ -1216,6 +1340,7 @@
       msgEl.textContent = "";
 
       if (c.intent) document.getElementById("oadIntent").value = c.intent;
+      drawerState.hostHint = c.intent === "process_down" ? (c.host || "") : "";
       document.getElementById("oadTarget").value = c.target_name || c.service_name || c.host || c.domain || "";
       document.getElementById("oadEnv").value = c.env || "";
       document.getElementById("oadSpanName").value = c.span_name || "";
@@ -1787,4 +1912,1143 @@
   };
   window.addEventListener("popstate", () => setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 220));
   setTimeout(() => { checkAlertSteward(false); checkAiDiagBar(false); }, 800);
+
+  /* ========================================================================
+   * Global Real-Time Alert Center: Sidebar「告警通知」Badge + Transient Top-Right Notice — v0.4.4
+   * - 移除右上角常驻悬浮胶囊，彻底避免遮挡各业务页面右上角按钮
+   * - 在左侧导航栏「告警通知」菜单项右侧挂载紧凑徽标，随时点击打开实时告警中心
+   * - 右上角浮窗仅在「每次刷新/重新登录」或「出现全新严重故障」时展示，默认 10s 自动收起（悬停暂停）
+   * ======================================================================== */
+  const ALERT_ACK_KEY = "obshub_alert_ack_v1";
+  const ALERT_ENV_KEY = "obshub_alert_watch_env_v1";
+  const ALERT_POPUP_MODE_KEY = "obshub_alert_popup_mode_v1";
+  const TRANSIENT_ALERT_MS = 10000;
+  const alertCornerState = {
+    items: [],
+    counts: { crit: 0, warn: 0, total: 0 },
+    popoverOpen: false,
+    pollTimer: null,
+    pollIntervalMs: 25000,
+    inFlight: false,
+    initialNoticeShown: false,
+    seenCritFps: new Set(),
+    transientItems: [],
+    transientSummary: "",
+    autoHideTimer: null,
+    hoverPaused: false,
+  };
+
+  function getAlertPopupMode() {
+    try { return localStorage.getItem(ALERT_POPUP_MODE_KEY) || "smart"; } catch (_) { return "smart"; }
+  }
+
+  function setAlertPopupMode(mode) {
+    try { localStorage.setItem(ALERT_POPUP_MODE_KEY, mode === "silent" ? "silent" : "smart"); } catch (_) {}
+  }
+
+  function loadAlertAckMap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(ALERT_ACK_KEY) || "{}");
+      return raw && typeof raw === "object" ? raw : {};
+    } catch (_) { return {}; }
+  }
+
+  function saveAlertAckMap(map) {
+    try { localStorage.setItem(ALERT_ACK_KEY, JSON.stringify(map)); } catch (_) {}
+  }
+
+  function getWatchEnv() {
+    try { return localStorage.getItem(ALERT_ENV_KEY) || "prod"; } catch (_) { return "prod"; }
+  }
+
+  function setWatchEnv(env) {
+    try { localStorage.setItem(ALERT_ENV_KEY, env || "prod"); } catch (_) {}
+  }
+
+  function isItemSuppressed(fp, ackMap) {
+    const rec = ackMap[fp];
+    if (!rec) return false;
+    if (rec.mode === "dismiss") return true;
+    if (rec.snoozeUntil && Number(rec.snoozeUntil) > Date.now()) return true;
+    return false;
+  }
+
+  function reconcileAckMap(activeItems) {
+    const ackMap = loadAlertAckMap();
+    const activeSet = new Set((activeItems || []).map((i) => i.fingerprint));
+    let dirty = false;
+    const now = Date.now();
+    Object.keys(ackMap).forEach((fp) => {
+      const rec = ackMap[fp];
+      if (!rec) { delete ackMap[fp]; dirty = true; return; }
+      if (rec.mode === "dismiss" && !activeSet.has(fp)) {
+        delete ackMap[fp];
+        dirty = true;
+      } else if (rec.snoozeUntil && Number(rec.snoozeUntil) <= now) {
+        delete ackMap[fp];
+        dirty = true;
+      }
+    });
+    if (dirty) saveAlertAckMap(ackMap);
+    return ackMap;
+  }
+
+  function clearTransientAlertNotice() {
+    if (alertCornerState.autoHideTimer) {
+      clearTimeout(alertCornerState.autoHideTimer);
+      alertCornerState.autoHideTimer = null;
+    }
+    alertCornerState.transientItems = [];
+    alertCornerState.transientSummary = "";
+    const stack = document.getElementById("obshub-alert-stack");
+    if (stack) stack.innerHTML = "";
+  }
+
+  function scheduleTransientAutoHide(ms) {
+    if (alertCornerState.autoHideTimer) clearTimeout(alertCornerState.autoHideTimer);
+    if (alertCornerState.hoverPaused) return;
+    alertCornerState.autoHideTimer = setTimeout(() => {
+      alertCornerState.autoHideTimer = null;
+      clearTransientAlertNotice();
+    }, ms || TRANSIENT_ALERT_MS);
+  }
+
+  function ensureAlertCorner() {
+    ensureStyles();
+    let wrap = document.getElementById("obshub-alert-corner");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "obshub-alert-corner";
+      wrap.innerHTML = '<div id="obshub-alert-stack"></div>';
+      document.body.appendChild(wrap);
+      wrap.addEventListener("mouseenter", () => {
+        alertCornerState.hoverPaused = true;
+        if (alertCornerState.autoHideTimer) {
+          clearTimeout(alertCornerState.autoHideTimer);
+          alertCornerState.autoHideTimer = null;
+        }
+      });
+      wrap.addEventListener("mouseleave", () => {
+        alertCornerState.hoverPaused = false;
+        if (alertCornerState.transientItems.length || alertCornerState.transientSummary) {
+          scheduleTransientAutoHide(3500);
+        }
+      });
+    }
+    let pop = document.getElementById("obshub-alert-popover");
+    if (!pop) {
+      pop = document.createElement("div");
+      pop.id = "obshub-alert-popover";
+      document.body.appendChild(pop);
+    }
+    return wrap;
+  }
+
+  function findAlertMenuRow() {
+    const viewport = document.querySelector("[data-radix-scroll-area-viewport]") || document.querySelector("aside");
+    if (!viewport) return null;
+    const spans = Array.from(viewport.querySelectorAll("span"));
+    for (const sp of spans) {
+      if (sp.children.length > 0) continue;
+      const t = (sp.textContent || "").trim();
+      if (t === "告警通知" || t === "Alerting" || t === "告警通知") {
+        const row = sp.closest("div.group") || (sp.parentElement && sp.parentElement.parentElement);
+        if (row) return row;
+      }
+    }
+    return null;
+  }
+
+  function mountSidebarAlertBadge() {
+    const row = findAlertMenuRow();
+    if (!row) return null;
+    let badge = document.getElementById("obshub-sidebar-alert-badge");
+    if (!badge || !row.contains(badge)) {
+      if (badge) badge.remove();
+      badge = document.createElement("button");
+      badge.type = "button";
+      badge.id = "obshub-sidebar-alert-badge";
+      const chev = row.querySelector(":scope > span.anticon");
+      if (chev) row.insertBefore(badge, chev);
+      else row.appendChild(badge);
+      badge.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        alertCornerState.popoverOpen = !alertCornerState.popoverOpen;
+        if (alertCornerState.popoverOpen) clearTransientAlertNotice();
+        renderAlertCorner();
+      });
+    }
+    return badge;
+  }
+
+  document.addEventListener("click", (e) => {
+    if (!alertCornerState.popoverOpen) return;
+    const pop = document.getElementById("obshub-alert-popover");
+    const badge = document.getElementById("obshub-sidebar-alert-badge");
+    if (pop && pop.contains(e.target)) return;
+    if (badge && badge.contains(e.target)) return;
+    alertCornerState.popoverOpen = false;
+    renderAlertCorner();
+  });
+
+  function focusCockpitForAlert(item) {
+    const tab = item.action_tab || "business";
+    const href = "/view/cockpit?tab=" + encodeURIComponent(tab);
+    showEmbedded(href);
+    const sendFocus = () => {
+      const f = document.getElementById("obshub-iframe-cockpit");
+      if (f && f.contentWindow) {
+        try {
+          f.contentWindow.postMessage({
+            type: "obshub-cockpit-focus",
+            payload: { tab, filter: item.action_filter || "", host: item.host || "", env: item.env || "" },
+          }, window.location.origin);
+        } catch (_) {}
+      }
+    };
+    setTimeout(sendFocus, 120);
+    setTimeout(sendFocus, 650);
+  }
+
+  function handleAlertCardAction(act, item) {
+    if (!item) return;
+    if (act === "investigate") {
+      alertCornerState.popoverOpen = false;
+      clearTransientAlertNotice();
+      focusCockpitForAlert(item);
+      renderAlertCorner();
+    } else if (act === "diagnose") {
+      alertCornerState.popoverOpen = false;
+      clearTransientAlertNotice();
+      if (window.ObsHubAiDiagDrawer) {
+        window.ObsHubAiDiagDrawer.openDiagnose({
+          target_type: item.service ? "service" : "host",
+          target_name: item.service || item.host || "",
+          env: item.env || "",
+          rule_name: item.title || "",
+          auto_run: Boolean(item.service || item.host),
+        });
+      }
+      renderAlertCorner();
+    } else if (act === "wizard") {
+      alertCornerState.popoverOpen = false;
+      clearTransientAlertNotice();
+      if (window.ObsHubAlertDrawer) {
+        window.ObsHubAlertDrawer.open({
+          intent: item.kind === "process_down" ? "process_down" : (item.service ? "trace_error_rate" : "host_resource_high"),
+          target_name: item.service || item.host || "",
+          host: item.host || "",
+          env: item.env || "",
+        });
+      }
+      renderAlertCorner();
+    } else if (act === "snooze") {
+      const m = loadAlertAckMap();
+      m[item.fingerprint] = { mode: "snooze", snoozeUntil: Date.now() + 30 * 60 * 1000 };
+      saveAlertAckMap(m);
+      alertCornerState.transientItems = alertCornerState.transientItems.filter((x) => x.fingerprint !== item.fingerprint);
+      renderAlertCorner();
+    } else if (act === "dismiss") {
+      const m = loadAlertAckMap();
+      m[item.fingerprint] = { mode: "dismiss" };
+      saveAlertAckMap(m);
+      alertCornerState.transientItems = alertCornerState.transientItems.filter((x) => x.fingerprint !== item.fingerprint);
+      renderAlertCorner();
+    }
+  }
+
+  function renderAlertCorner() {
+    if (!localStorage.getItem("access_token")) return;
+    ensureAlertCorner();
+    const stack = document.getElementById("obshub-alert-stack");
+    const pop = document.getElementById("obshub-alert-popover");
+    const badge = mountSidebarAlertBadge();
+    const items = alertCornerState.items || [];
+    const ackMap = reconcileAckMap(items);
+    const critItems = items.filter((i) => i.level === "crit");
+    const warnItems = items.filter((i) => i.level !== "crit");
+
+    // 1. Update compact badge next to「告警通知」in the left sidebar (zero overlap with main page!)
+    if (badge) {
+      if (!items.length) {
+        badge.style.display = "none";
+      } else {
+        badge.style.display = "inline-flex";
+        badge.classList.toggle("is-warn-only", critItems.length === 0);
+        badge.textContent = String(items.length);
+        badge.title =
+          (critItems.length ? `严重 ${critItems.length}` : "") +
+          (critItems.length && warnItems.length ? " · " : "") +
+          (warnItems.length ? `关注 ${warnItems.length}` : "") +
+          "（点击打开实时告警中心）";
+      }
+    }
+
+    // 2. Render side-anchored Alert Center Popover when user clicks sidebar badge
+    if (alertCornerState.popoverOpen) {
+      const watchEnv = getWatchEnv();
+      const popupMode = getAlertPopupMode();
+      // Align popover nicely next to the sidebar without touching top-right buttons
+      const sidebarAside = document.querySelector("#root aside, aside");
+      const sideW = sidebarAside ? Math.round(sidebarAside.getBoundingClientRect().width) : 172;
+      pop.style.left = Math.max(64, sideW + 8) + "px";
+      pop.classList.add("is-open");
+      pop.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <strong style="font-size:13px;">实时告警中心 (${items.length})</strong>
+          <button type="button" class="oac-x" id="oacPopClose">✕</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,148,0.2);">
+          <select id="oacEnvSel" style="height:24px;font-size:11.5px;border-radius:6px;border:1px solid #d5d8e0;padding:0 6px;background:transparent;color:inherit;">
+            <option value="prod" ${watchEnv === "prod" ? "selected" : ""}>仅监控 prod</option>
+            <option value="all" ${watchEnv === "all" ? "selected" : ""}>监控全部环境</option>
+          </select>
+          <select id="oacModeSel" style="height:24px;font-size:11.5px;border-radius:6px;border:1px solid #d5d8e0;padding:0 6px;background:transparent;color:inherit;">
+            <option value="smart" ${popupMode === "smart" ? "selected" : ""}>刷新/新增严重时弹 10s</option>
+            <option value="silent" ${popupMode === "silent" ? "selected" : ""}>静默模式（仅侧栏红点）</option>
+          </select>
+          <button type="button" class="oac-btn" id="oacResetAckBtn" style="height:24px;margin-left:auto;">重置静默</button>
+        </div>
+        ${items.length ? items.map((it, idx) => `
+          <div class="oac-pop-item" data-pidx="${idx}">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+              <span class="oac-badge ${it.level === "crit" ? "" : "warn"}">${it.level === "crit" ? "严重" : "关注"}</span>
+              <strong style="font-size:12.5px;">${escHtml(it.title)}</strong>
+            </div>
+            <div class="oac-detail" style="margin-bottom:6px;">${escHtml(it.detail)}</div>
+            <div class="oac-actions">
+              <button type="button" class="oac-btn primary" data-act="investigate">立即排查</button>
+              <button type="button" class="oac-btn" data-act="diagnose">AI 诊断</button>
+              ${it.kind === "process_down" ? '<button type="button" class="oac-btn" data-act="wizard">补配告警</button>' : ""}
+            </div>
+          </div>
+        `).join("") : '<div style="text-align:center;color:#94a3b8;padding:18px 8px;font-size:12.5px;">当前监控范围内无活跃告警</div>'}
+      `;
+      document.getElementById("oacPopClose").onclick = () => { alertCornerState.popoverOpen = false; renderAlertCorner(); };
+      document.getElementById("oacEnvSel").onchange = (ev) => { setWatchEnv(ev.target.value); pollLiveAlerts(true); };
+      document.getElementById("oacModeSel").onchange = (ev) => {
+        setAlertPopupMode(ev.target.value);
+        if (ev.target.value === "silent") clearTransientAlertNotice();
+      };
+      document.getElementById("oacResetAckBtn").onclick = () => { saveAlertAckMap({}); renderAlertCorner(); };
+      pop.querySelectorAll(".oac-pop-item").forEach((el) => {
+        const it = items[Number(el.dataset.pidx)];
+        el.querySelectorAll("button[data-act]").forEach((b) => {
+          b.onclick = () => handleAlertCardAction(b.dataset.act, it);
+        });
+      });
+    } else {
+      pop.classList.remove("is-open");
+    }
+
+    // 3. Render transient top-right cards ONLY when triggered (refresh/login or brand-new crit), auto-hides in 10s
+    if (alertCornerState.popoverOpen || getAlertPopupMode() === "silent") {
+      stack.innerHTML = "";
+      return;
+    }
+
+    const activeTransient = (alertCornerState.transientItems || []).filter((i) => !isItemSuppressed(i.fingerprint, ackMap));
+    if (activeTransient.length) {
+      const shown = activeTransient.slice(0, 2);
+      const overflow = activeTransient.length - shown.length;
+      stack.innerHTML = shown.map((it, idx) => `
+        <div class="oac-card" data-cidx="${idx}">
+          <div class="oac-card-head">
+            <div class="oac-card-title">
+              <span class="oac-badge">严重</span>
+              <span>${escHtml(it.title)}</span>
+            </div>
+            <button type="button" class="oac-x" data-act="close-transient" title="收起提示（可随时在左侧「告警通知」右侧徽标查看）">✕</button>
+          </div>
+          <div class="oac-detail">${escHtml(it.detail)}</div>
+          <div class="oac-actions">
+            <button type="button" class="oac-btn primary" data-act="investigate">立即排查</button>
+            <button type="button" class="oac-btn" data-act="diagnose">AI 诊断</button>
+            <button type="button" class="oac-btn" data-act="wizard">补配告警</button>
+            <button type="button" class="oac-btn" data-act="snooze" style="margin-left:auto;">静默 30m</button>
+          </div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:6px;">10 秒后自动收起至左侧「告警通知」徽标（悬停暂停）</div>
+        </div>
+      `).join("") + (overflow > 0
+        ? `<button type="button" class="oac-btn" id="oacMoreBtn" style="align-self:flex-end;">+${overflow} 条严重告警，点击查看全部</button>`
+        : "");
+      stack.querySelectorAll(".oac-card").forEach((card) => {
+        const it = shown[Number(card.dataset.cidx)];
+        card.querySelectorAll("button[data-act]").forEach((b) => {
+          b.onclick = () => {
+            if (b.dataset.act === "close-transient") {
+              clearTransientAlertNotice();
+              return;
+            }
+            handleAlertCardAction(b.dataset.act, it);
+          };
+        });
+      });
+      const moreBtn = document.getElementById("oacMoreBtn");
+      if (moreBtn) moreBtn.onclick = () => { clearTransientAlertNotice(); alertCornerState.popoverOpen = true; renderAlertCorner(); };
+      return;
+    }
+
+    if (alertCornerState.transientSummary) {
+      stack.innerHTML = `
+        <div class="oac-card is-summary">
+          <div class="oac-card-head">
+            <div class="oac-card-title">
+              <span class="oac-badge warn">告警概览</span>
+              <span>${escHtml(alertCornerState.transientSummary)}</span>
+            </div>
+            <button type="button" class="oac-x" id="oacSummaryClose">✕</button>
+          </div>
+          <div class="oac-actions">
+            <button type="button" class="oac-btn" id="oacSummaryOpen">打开实时告警中心</button>
+            <span style="font-size:11px;color:#94a3b8;margin-left:auto;">即将自动收起至「告警通知」</span>
+          </div>
+        </div>
+      `;
+      const cBtn = document.getElementById("oacSummaryClose");
+      if (cBtn) cBtn.onclick = () => clearTransientAlertNotice();
+      const oBtn = document.getElementById("oacSummaryOpen");
+      if (oBtn) oBtn.onclick = () => { clearTransientAlertNotice(); alertCornerState.popoverOpen = true; renderAlertCorner(); };
+      return;
+    }
+
+    stack.innerHTML = "";
+  }
+
+  function pollLiveAlerts(force) {
+    if (document.hidden || alertCornerState.inFlight) return;
+    if (!localStorage.getItem("access_token")) return;
+    alertCornerState.inFlight = true;
+    const env = getWatchEnv();
+    obshubApi("/rd/cockpit/alerts-live?env=" + encodeURIComponent(env) + (force ? "&refresh=1" : "")).then(({ ok, data }) => {
+      alertCornerState.inFlight = false;
+      if (!ok || !data || !Array.isArray(data.items)) {
+        scheduleNextAlertPoll(60000);
+        return;
+      }
+      const items = data.items;
+      alertCornerState.items = items;
+      alertCornerState.counts = data.counts || { crit: 0, warn: 0, total: items.length };
+
+      const ackMap = reconcileAckMap(items);
+      const critItems = items.filter((i) => i.level === "crit");
+      const warnItems = items.filter((i) => i.level !== "crit");
+      const unsuppressedCrits = critItems.filter((i) => !isItemSuppressed(i.fingerprint, ackMap));
+      const mode = getAlertPopupMode();
+
+      if (!alertCornerState.initialNoticeShown) {
+        // Trigger once per page refresh / fresh login, then auto-hide in 10s
+        alertCornerState.initialNoticeShown = true;
+        critItems.forEach((i) => alertCornerState.seenCritFps.add(i.fingerprint));
+        if (mode !== "silent" && items.length > 0) {
+          if (unsuppressedCrits.length > 0) {
+            alertCornerState.transientItems = unsuppressedCrits;
+            alertCornerState.transientSummary = "";
+            scheduleTransientAutoHide(TRANSIENT_ALERT_MS);
+          } else {
+            alertCornerState.transientItems = [];
+            alertCornerState.transientSummary =
+              `当前共有 ${items.length} 条告警` +
+              (critItems.length ? `（严重 ${critItems.length}` + (warnItems.length ? ` · 关注 ${warnItems.length}）` : "）") : `（关注 ${warnItems.length}）`);
+            scheduleTransientAutoHide(8000);
+          }
+        }
+      } else {
+        // Only pop up again while staying on page if a BRAND-NEW critical alert appears
+        const brandNewCrits = unsuppressedCrits.filter((i) => !alertCornerState.seenCritFps.has(i.fingerprint));
+        critItems.forEach((i) => alertCornerState.seenCritFps.add(i.fingerprint));
+        if (mode !== "silent" && brandNewCrits.length > 0) {
+          alertCornerState.transientItems = brandNewCrits;
+          alertCornerState.transientSummary = "";
+          scheduleTransientAutoHide(TRANSIENT_ALERT_MS);
+        }
+      }
+
+      renderAlertCorner();
+      scheduleNextAlertPoll(25000);
+    }).catch(() => {
+      alertCornerState.inFlight = false;
+      scheduleNextAlertPoll(60000);
+    });
+  }
+
+  function scheduleNextAlertPoll(ms) {
+    if (alertCornerState.pollTimer) clearTimeout(alertCornerState.pollTimer);
+    if (document.hidden) return;
+    alertCornerState.pollIntervalMs = ms || 25000;
+    alertCornerState.pollTimer = setTimeout(() => pollLiveAlerts(false), alertCornerState.pollIntervalMs);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (alertCornerState.pollTimer) { clearTimeout(alertCornerState.pollTimer); alertCornerState.pollTimer = null; }
+    } else {
+      pollLiveAlerts(false);
+    }
+  });
+  setTimeout(() => pollLiveAlerts(false), 1800);
+
+  /* ========================================================================
+   * v0.4.2: AI Sidebar Collapse Overlap Fix + AI Session Archive & Delete
+   * - OpenSpec: ai-sidebar-collapse-layout-fix & ai-session-archive-and-delete
+   * - 1) 路由隔离同步 body.obshub-ai-route 与旧内核兜底类 .obshub-ai-sidebar-collapsed
+   * - 2) 拦截 GET /api/n9e/assistant/chat/history，默认活跃区保留最新 30 条，超额自动归档
+   * - 3) 活跃会话「...」菜单追加「归档会话」；侧栏底部挂载「已归档会话 (N)」管理抽屉
+   * - 4) 归档区内彻底删除强制二次确认，调用原生 DELETE /api/n9e/assistant/chat/:chatId + 审计清理
+   * ======================================================================== */
+  const aiArchiveState = {
+    limit: 30,
+    allChats: [],
+    activeList: [],
+    archivedList: [],
+    archivedMeta: new Map(),
+    exemptIds: new Set(),
+    hiddenChatIds: new Set(),
+    drawerOpen: false,
+    searchQuery: "",
+    pendingMenuChat: null,
+    bootstrapped: false,
+    syncLayoutTimer: null,
+  };
+
+  function isAiRoute() {
+    return /^\/obshub-ai(\/|$)/.test(window.location.pathname || "");
+  }
+
+  function currentAiChatIdFromUrl() {
+    const m = (window.location.pathname || "").match(/^\/obshub-ai\/chat\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function formatArchiveTime(ts) {
+    const n = Number(ts || 0);
+    if (!n) return "-";
+    const d = new Date(n > 1e12 ? n : n * 1000);
+    if (Number.isNaN(d.getTime())) return "-";
+    const pad = (v) => String(v).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function findAiSidebarEl() {
+    if (!isAiRoute()) return null;
+    const asides = Array.from(document.querySelectorAll("aside"));
+    for (const a of asides) {
+      if (a.querySelector('input[placeholder*="搜索会话"], input[placeholder*="Search conversations"], button[aria-label="收起 AI 侧栏"], button[aria-label="Collapse AI sidebar"]')) {
+        return a;
+      }
+    }
+    return null;
+  }
+
+  function syncAiRouteLayout() {
+    if (!document.body) return;
+    const onAi = isAiRoute();
+    document.body.classList.toggle("obshub-ai-route", onAi);
+    const main = document.querySelector("main");
+    if (main) {
+      const hasExpandBtn = onAi && Boolean(main.querySelector(":scope > button.absolute.left-3.top-3"));
+      main.classList.toggle("obshub-ai-sidebar-collapsed", hasExpandBtn);
+    }
+    if (onAi) {
+      ensureStyles();
+      mountAiArchiveSidebarEntry();
+      syncArchivedChatHeaderBanner();
+      if (!aiArchiveState.bootstrapped && localStorage.getItem("access_token")) {
+        bootstrapAiArchiveState();
+      }
+    }
+  }
+
+  /* v0.4.3: 查看已归档会话时，在原生空白标题栏回填真实会话标题 +「已归档」徽标 + 一键「恢复到列表」按钮 */
+  function syncArchivedChatHeaderBanner() {
+    const main = document.querySelector("main");
+    const header = main && main.querySelector(":scope > div.flex.h-full > div.h-12.border-b");
+    if (!header) return;
+    const oldBanner = document.getElementById("obshub-ai-archived-header-pill");
+    const curId = currentAiChatIdFromUrl();
+    const archivedItem = curId ? aiArchiveState.archivedList.find((x) => x.chat_id === curId) : null;
+    if (!archivedItem) {
+      if (oldBanner) oldBanner.remove();
+      return;
+    }
+    let pill = oldBanner;
+    if (!pill || !header.contains(pill)) {
+      pill = document.createElement("div");
+      pill.id = "obshub-ai-archived-header-pill";
+      pill.style.cssText = "display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:75%;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;";
+      const firstSpan = header.querySelector(":scope > span");
+      if (firstSpan && !(firstSpan.textContent || "").trim()) {
+        firstSpan.style.display = "none";
+      }
+      header.insertBefore(pill, header.firstChild);
+    }
+    const title = archivedItem.title || "已归档会话";
+    pill.innerHTML =
+      '<span class="oaa-tag is-auto" style="flex-shrink:0;">已归档</span>' +
+      '<span style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escHtml(title) + '">' + escHtml(title) + "</span>" +
+      '<button type="button" class="oac-btn" id="obshubRestoreCurrentArchivedBtn" style="flex-shrink:0;height:24px;padding:0 8px;">恢复到列表</button>';
+    const restoreBtn = pill.querySelector("#obshubRestoreCurrentArchivedBtn");
+    if (restoreBtn) {
+      restoreBtn.onclick = () => handleUnarchiveSingleChat(archivedItem.chat_id, title);
+    }
+  }
+
+  function scheduleSyncAiLayout() {
+    if (aiArchiveState.syncLayoutTimer) return;
+    aiArchiveState.syncLayoutTimer = setTimeout(() => {
+      aiArchiveState.syncLayoutTimer = null;
+      syncAiRouteLayout();
+      if (alertCornerState.items && alertCornerState.items.length) mountSidebarAlertBadge();
+    }, 60);
+  }
+
+  const origWindowFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : null;
+
+  async function fetchArchiveMetaFromBff() {
+    const tok = localStorage.getItem("access_token") || "";
+    if (!tok || !origWindowFetch) return null;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+    try {
+      const r = await origWindowFetch("/rd/ai/chat-archives", {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: "Bearer " + tok },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function postArchiveBff(path, payload) {
+    const tok = localStorage.getItem("access_token") || "";
+    if (!tok || !origWindowFetch) return { ok: false, data: { error: "未登录" } };
+    try {
+      const r = await origWindowFetch(path, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + tok,
+        },
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await r.json().catch(() => ({}));
+      return { ok: r.ok, status: r.status, data };
+    } catch (err) {
+      return { ok: false, status: 0, data: { error: String(err) } };
+    }
+  }
+
+  function applyArchiveMetadata(meta) {
+    if (!meta || typeof meta !== "object") return;
+    if (Number(meta.default_limit) > 0) aiArchiveState.limit = Number(meta.default_limit);
+    aiArchiveState.archivedMeta = new Map();
+    (meta.archived || []).forEach((it) => {
+      if (it && it.chat_id) aiArchiveState.archivedMeta.set(String(it.chat_id), it);
+    });
+    aiArchiveState.exemptIds = new Set((meta.exempt_ids || []).map(String));
+  }
+
+  function partitionChatHistory(rawList) {
+    const sorted = (Array.isArray(rawList) ? rawList.slice() : []).sort(
+      (a, b) => Number((b && b.last_update) || 0) - Number((a && a.last_update) || 0)
+    );
+    aiArchiveState.allChats = sorted;
+    const limit = aiArchiveState.limit || 30;
+    const active = [];
+    const archived = [];
+    const newAutoOverflow = [];
+    let countedNonExempt = 0;
+
+    sorted.forEach((c) => {
+      const cid = String((c && c.chat_id) || "");
+      if (!cid) return;
+      const meta = aiArchiveState.archivedMeta.get(cid);
+      if (meta || aiArchiveState.hiddenChatIds.has(cid)) {
+        archived.push({
+          chat_id: cid,
+          title: (c && c.title) || (meta && meta.title_snapshot) || "新会话",
+          last_update: Number((c && c.last_update) || 0),
+          reason: (meta && meta.reason) || "manual",
+          archived_at: Number((meta && meta.archived_at) || (c && c.last_update) || 0),
+        });
+        return;
+      }
+      if (aiArchiveState.exemptIds.has(cid)) {
+        active.push(c);
+        return;
+      }
+      if (countedNonExempt < limit) {
+        countedNonExempt += 1;
+        active.push(c);
+      } else {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const item = {
+          chat_id: cid,
+          title: (c && c.title) || "新会话",
+          last_update: Number((c && c.last_update) || 0),
+          reason: "auto_overflow",
+          archived_at: nowSec,
+        };
+        archived.push(item);
+        aiArchiveState.archivedMeta.set(cid, {
+          chat_id: cid,
+          reason: "auto_overflow",
+          title_snapshot: item.title,
+          archived_at: nowSec,
+        });
+        newAutoOverflow.push({ chat_id: cid, title: item.title, reason: "auto_overflow" });
+      }
+    });
+
+    aiArchiveState.activeList = active;
+    aiArchiveState.archivedList = archived;
+    if (newAutoOverflow.length) {
+      postArchiveBff("/rd/ai/chat-archives/archive", { items: newAutoOverflow });
+    }
+    setTimeout(() => {
+      mountAiArchiveSidebarEntry();
+      syncArchivedChatHeaderBanner();
+      if (aiArchiveState.drawerOpen) renderAiArchiveDrawer();
+    }, 30);
+    return active;
+  }
+
+  // Wrap window.fetch once so Nightingale's native GET /api/n9e/assistant/chat/history returns active sessions only
+  if (origWindowFetch && !window.__obshubAiFetchHooked) {
+    window.__obshubAiFetchHooked = true;
+    window.fetch = async function (input, init) {
+      const urlStr = typeof input === "string" ? input : (input && input.url) || "";
+      const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+      let pathname = "";
+      try {
+        pathname = new URL(urlStr, window.location.origin).pathname;
+      } catch (_) {}
+
+      const resp = await origWindowFetch(input, init);
+      if (method === "GET" && pathname === "/api/n9e/assistant/chat/history" && resp.ok) {
+        try {
+          const cloned = resp.clone();
+          const json = await cloned.json();
+          if (json && Array.isArray(json.dat)) {
+            aiArchiveState.bootstrapped = true;
+            const meta = await fetchArchiveMetaFromBff();
+            if (meta) {
+              applyArchiveMetadata(meta);
+              const active = partitionChatHistory(json.dat);
+              const outBody = JSON.stringify(Object.assign({}, json, { dat: active }));
+              const headers = new Headers(resp.headers);
+              headers.set("Content-Type", "application/json; charset=utf-8");
+              headers.delete("content-length");
+              return new Response(outBody, { status: resp.status, statusText: resp.statusText, headers });
+            }
+          }
+        } catch (_) {
+          // Graceful degradation: fall back to unmodified native response
+        }
+      }
+      return resp;
+    };
+  }
+
+  async function bootstrapAiArchiveState() {
+    if (aiArchiveState.bootstrapped || !origWindowFetch) return;
+    aiArchiveState.bootstrapped = true;
+    const tok = localStorage.getItem("access_token") || "";
+    if (!tok) return;
+    try {
+      const [hResp, meta] = await Promise.all([
+        origWindowFetch("/api/n9e/assistant/chat/history", {
+          headers: { Accept: "application/json", Authorization: "Bearer " + tok },
+        }),
+        fetchArchiveMetaFromBff(),
+      ]);
+      if (!hResp.ok || !meta) return;
+      const hJson = await hResp.json();
+      if (hJson && Array.isArray(hJson.dat)) {
+        applyArchiveMetadata(meta);
+        partitionChatHistory(hJson.dat);
+        hideArchivedRowsInDom();
+      }
+    } catch (_) {}
+  }
+
+  /* v0.4.3: 定位完整聊天行 div.group，并在该日期分组 <section> 全部隐藏时同步折叠空日期标题 */
+  function hideChatRowAndEmptySection(rowEl) {
+    if (!rowEl) return;
+    rowEl.style.display = "none";
+    rowEl.dataset.obshubArchivedHidden = "1";
+    const section = rowEl.closest("section");
+    if (section) {
+      const rows = Array.from(section.querySelectorAll("div.group"));
+      const anyVisible = rows.some((r) => r.style.display !== "none" && r.dataset.obshubArchivedHidden !== "1");
+      if (!anyVisible) section.style.display = "none";
+    }
+  }
+
+  function hideArchivedRowsInDom() {
+    const aside = findAiSidebarEl();
+    if (!aside || !aiArchiveState.archivedList.length) return;
+    const archivedTitles = new Set(aiArchiveState.archivedList.map((x) => (x.title || "").trim()).filter(Boolean));
+    const activeTitles = new Set(aiArchiveState.activeList.map((x) => (x.title || "").trim()).filter(Boolean));
+    const moreBtns = Array.from(
+      aside.querySelectorAll('button[aria-label="更多会话操作"], button[aria-label="More conversation actions"]')
+    );
+    moreBtns.forEach((btn) => {
+      const row = btn.closest("div.group") || (btn.parentElement && btn.parentElement.parentElement);
+      if (!row) return;
+      const txt = (row.textContent || "").trim();
+      if (txt && archivedTitles.has(txt) && !activeTitles.has(txt)) {
+        hideChatRowAndEmptySection(row);
+      }
+    });
+  }
+
+  function mountAiArchiveSidebarEntry() {
+    const aside = findAiSidebarEl();
+    if (!aside) return;
+    let wrap = document.getElementById("obshub-ai-archive-wrap");
+    if (!wrap || !aside.contains(wrap)) {
+      wrap = document.createElement("div");
+      wrap.id = "obshub-ai-archive-wrap";
+      wrap.innerHTML =
+        '<button type="button" id="obshub-ai-archive-btn" title="查看、恢复或删除已归档的历史会话">' +
+        '<span style="display:inline-flex;align-items:center;gap:6px;">' +
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>' +
+        '<span>已归档会话</span></span>' +
+        '<span class="oaa-count" id="obshub-ai-archive-count">0</span>' +
+        "</button>";
+      aside.appendChild(wrap);
+      const btn = wrap.querySelector("#obshub-ai-archive-btn");
+      if (btn) {
+        btn.onclick = () => {
+          aiArchiveState.drawerOpen = true;
+          renderAiArchiveDrawer();
+        };
+      }
+    }
+    const cnt = document.getElementById("obshub-ai-archive-count");
+    if (cnt) cnt.textContent = String(aiArchiveState.archivedList.length);
+  }
+
+  // Capture clicks on the "..." button of active chat rows so we know which chat_id the dropdown belongs to
+  document.addEventListener(
+    "click",
+    (ev) => {
+      if (!isAiRoute()) return;
+      const btn = ev.target && ev.target.closest
+        ? ev.target.closest('button[aria-label="更多会话操作"], button[aria-label="More conversation actions"]')
+        : null;
+      if (!btn) return;
+      const aside = findAiSidebarEl();
+      if (!aside || !aside.contains(btn)) return;
+      const visibleBtns = Array.from(
+        aside.querySelectorAll('button[aria-label="更多会话操作"], button[aria-label="More conversation actions"]')
+      ).filter((b) => {
+        const p = b.closest("div.group") || (b.parentElement && b.parentElement.parentElement);
+        return p && p.style.display !== "none" && p.dataset.obshubArchivedHidden !== "1";
+      });
+      const idx = visibleBtns.indexOf(btn);
+      const row = btn.closest("div.group") || (btn.parentElement && btn.parentElement.parentElement);
+      const rowText = (row ? row.textContent : "").trim();
+      let matched = (idx >= 0 && aiArchiveState.activeList[idx]) || null;
+      if (matched && rowText && matched.title && !matched.title.startsWith(rowText.slice(0, 10)) && !rowText.startsWith(matched.title.slice(0, 10))) {
+        const byText = aiArchiveState.activeList.find((c) => c && c.title && (c.title.trim() === rowText || c.title.trim().startsWith(rowText.replace(/\.\.\.$/, ""))));
+        if (byText) matched = byText;
+      }
+      if (!matched && rowText) {
+        matched = aiArchiveState.activeList.find((c) => c && c.title && c.title.trim().includes(rowText.slice(0, 12))) || null;
+      }
+      aiArchiveState.pendingMenuChat = matched ? { chat: matched, rowEl: row } : null;
+      setTimeout(injectArchiveOptionIntoDropdown, 40);
+      setTimeout(injectArchiveOptionIntoDropdown, 140);
+    },
+    true
+  );
+
+  function injectArchiveOptionIntoDropdown() {
+    if (!isAiRoute() || !aiArchiveState.pendingMenuChat) return;
+    const menus = Array.from(document.querySelectorAll(".ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu"));
+    for (const menu of menus) {
+      const txt = menu.textContent || "";
+      if (txt.indexOf("重命名") === -1 && txt.indexOf("分享会话") === -1 && txt.indexOf("Rename") === -1 && txt.indexOf("Share conversation") === -1) {
+        continue;
+      }
+      if (menu.querySelector('[data-obshub-archive-item="1"]')) continue;
+      const li = document.createElement("li");
+      li.className = "ant-dropdown-menu-item";
+      li.setAttribute("role", "menuitem");
+      li.dataset.obshubArchiveItem = "1";
+      li.innerHTML =
+        '<span class="ant-dropdown-menu-title-content" style="display:inline-flex;align-items:center;gap:8px;">' +
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>' +
+        "<span>归档会话</span></span>";
+      li.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const target = aiArchiveState.pendingMenuChat;
+        const dd = menu.closest(".ant-dropdown");
+        if (dd) dd.classList.add("ant-dropdown-hidden");
+        if (target && target.chat) {
+          handleArchiveSingleChat(target.chat, target.rowEl);
+        }
+      };
+      menu.appendChild(li);
+    }
+  }
+
+  async function handleArchiveSingleChat(chat, rowEl) {
+    const cid = String(chat.chat_id || "");
+    if (!cid) return;
+    const title = String(chat.title || "新会话");
+    const { ok, data } = await postArchiveBff("/rd/ai/chat-archives/archive", {
+      items: [{ chat_id: cid, title, reason: "manual" }],
+    });
+    if (!ok) {
+      showGlobalToast("归档失败：" + ((data && data.error) || "请稍后重试"));
+      return;
+    }
+    applyArchiveMetadata(data);
+    aiArchiveState.hiddenChatIds.add(cid);
+    hideChatRowAndEmptySection(rowEl);
+    partitionChatHistory(aiArchiveState.allChats);
+    showGlobalToast("已归档会话「" + title.slice(0, 22) + (title.length > 22 ? "…" : "") + "」", "查看归档", () => {
+      aiArchiveState.drawerOpen = true;
+      renderAiArchiveDrawer();
+    });
+  }
+
+  async function handleUnarchiveSingleChat(chatId, title) {
+    const { ok, data } = await postArchiveBff("/rd/ai/chat-archives/unarchive", { chat_id: chatId, title });
+    if (!ok) {
+      showGlobalToast("恢复失败：" + ((data && data.error) || "请稍后重试"));
+      return;
+    }
+    applyArchiveMetadata(data);
+    aiArchiveState.hiddenChatIds.delete(String(chatId));
+    partitionChatHistory(aiArchiveState.allChats);
+    renderAiArchiveDrawer();
+    showGlobalToast("已恢复到活跃会话列表，正在同步侧栏…");
+    // Reload chat list cleanly while staying on current chat
+    setTimeout(() => { window.location.reload(); }, 450);
+  }
+
+  function ensureAiArchiveDrawer() {
+    let mask = document.getElementById("obshub-ai-archive-mask");
+    if (mask) return mask;
+    ensureStyles();
+    mask = document.createElement("div");
+    mask.id = "obshub-ai-archive-mask";
+    mask.innerHTML =
+      '<div id="obshub-ai-archive-drawer" role="dialog" aria-label="已归档 AI 会话">' +
+      '  <div class="oad-head">' +
+      '    <h3><span>已归档会话</span><span class="oaa-count" id="oaaDrawerCount">0</span></h3>' +
+      '    <button type="button" class="oad-btn" id="oaaCloseBtn" style="height:28px;padding:0 10px;">关闭</button>' +
+      "  </div>" +
+      '  <div class="oaa-toolbar">' +
+      '    <input type="text" class="oaa-search" id="oaaSearchInput" placeholder="搜索已归档会话标题…" />' +
+      '    <div class="oaa-rule-hint">' +
+      '      <span id="oaaRuleText">默认规则：超过 30 条未归档会话自动归入此处</span>' +
+      '      <button type="button" class="oaa-btn-danger" id="oaaBatchDelBtn" style="display:none;">清空全部归档</button>' +
+      "    </div>" +
+      "  </div>" +
+      '  <div class="oaa-list" id="oaaListBody"></div>' +
+      "</div>";
+    document.body.appendChild(mask);
+    mask.addEventListener("click", (e) => {
+      if (e.target === mask) {
+        aiArchiveState.drawerOpen = false;
+        mask.classList.remove("is-open");
+      }
+    });
+    document.getElementById("oaaCloseBtn").onclick = () => {
+      aiArchiveState.drawerOpen = false;
+      mask.classList.remove("is-open");
+    };
+    document.getElementById("oaaSearchInput").oninput = (e) => {
+      aiArchiveState.searchQuery = (e.target.value || "").trim().toLowerCase();
+      renderAiArchiveDrawer();
+    };
+    document.getElementById("oaaBatchDelBtn").onclick = () => {
+      if (!aiArchiveState.archivedList.length) return;
+      openDeleteConfirmModal(aiArchiveState.archivedList.slice());
+    };
+    return mask;
+  }
+
+  function renderAiArchiveDrawer() {
+    const mask = ensureAiArchiveDrawer();
+    mask.classList.toggle("is-open", aiArchiveState.drawerOpen);
+    if (!aiArchiveState.drawerOpen) return;
+
+    const total = aiArchiveState.archivedList.length;
+    document.getElementById("oaaDrawerCount").textContent = String(total);
+    document.getElementById("oaaRuleText").textContent = `默认规则：超过 ${aiArchiveState.limit || 30} 条未归档会话自动归入此处`;
+    const batchBtn = document.getElementById("oaaBatchDelBtn");
+    batchBtn.style.display = total > 0 ? "inline-flex" : "none";
+
+    const q = aiArchiveState.searchQuery;
+    const filtered = q
+      ? aiArchiveState.archivedList.filter((it) => (it.title || "").toLowerCase().includes(q))
+      : aiArchiveState.archivedList;
+
+    const body = document.getElementById("oaaListBody");
+    if (!filtered.length) {
+      body.innerHTML =
+        '<div style="text-align:center;color:#94a3b8;padding:36px 12px;font-size:12.5px;">' +
+        (total === 0 ? "暂无已归档会话。活跃会话超过 " + (aiArchiveState.limit || 30) + " 条后会自动收纳至此处。" : "未找到匹配的归档会话") +
+        "</div>";
+      return;
+    }
+
+    const curId = currentAiChatIdFromUrl();
+    body.innerHTML = filtered
+      .map((it, idx) => {
+        const isAuto = it.reason === "auto_overflow";
+        const isCurrent = curId && curId === it.chat_id;
+        return `
+          <div class="oaa-item" data-aidx="${idx}" ${isCurrent ? 'style="border-color:#6c53b1;"' : ""}>
+            <div class="oaa-item-title" data-act="open">${escHtml(it.title || "新会话")}</div>
+            <div class="oaa-item-meta">
+              <span class="oaa-tag ${isAuto ? "is-auto" : ""}">${isAuto ? "超限自动归档" : "手动归档"}</span>
+              <span>更新于 ${escHtml(formatArchiveTime(it.last_update || it.archived_at))}</span>
+            </div>
+            <div class="oaa-item-ops">
+              <button type="button" class="oac-btn" data-act="open">查看对话</button>
+              <button type="button" class="oac-btn" data-act="restore">恢复到列表</button>
+              <button type="button" class="oaa-btn-danger" data-act="delete" style="margin-left:auto;">彻底删除</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    body.querySelectorAll(".oaa-item").forEach((el) => {
+      const item = filtered[Number(el.dataset.aidx)];
+      if (!item) return;
+      el.querySelectorAll("[data-act]").forEach((btn) => {
+        btn.onclick = () => {
+          const act = btn.dataset.act;
+          if (act === "open") {
+            aiArchiveState.drawerOpen = false;
+            mask.classList.remove("is-open");
+            window.location.href = "/obshub-ai/chat/" + encodeURIComponent(item.chat_id);
+          } else if (act === "restore") {
+            handleUnarchiveSingleChat(item.chat_id, item.title);
+          } else if (act === "delete") {
+            openDeleteConfirmModal([item]);
+          }
+        };
+      });
+    });
+  }
+
+  function openDeleteConfirmModal(targets) {
+    if (!targets || !targets.length) return;
+    let mask = document.getElementById("obshub-ai-del-mask");
+    if (!mask) {
+      ensureStyles();
+      mask = document.createElement("div");
+      mask.id = "obshub-ai-del-mask";
+      mask.innerHTML =
+        '<div id="obshub-ai-del-modal" role="alertdialog" aria-modal="true" aria-label="确认彻底删除会话">' +
+        '  <div style="font-size:15px;font-weight:700;display:flex;align-items:center;gap:7px;">' +
+        '    <span style="color:#dc2626;">⚠</span><span id="oaaDelTitle">确认彻底删除该会话？</span>' +
+        "  </div>" +
+        '  <div class="oaa-del-warn">彻底删除后，该会话的所有历史消息将从服务端永久清除且<strong>无法恢复</strong>，本次操作将记入审计日志。</div>' +
+        '  <div class="oaa-del-target" id="oaaDelTarget"></div>' +
+        '  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">' +
+        '    <button type="button" class="oad-btn" id="oaaDelCancelBtn">取消</button>' +
+        '    <button type="button" class="oaa-btn-danger" id="oaaDelConfirmBtn" style="height:34px;padding:0 14px;font-size:12.5px;background:#dc2626;color:#fff;border-color:#dc2626;">确认彻底删除</button>' +
+        "  </div>" +
+        "</div>";
+      document.body.appendChild(mask);
+    }
+
+    const isBatch = targets.length > 1;
+    document.getElementById("oaaDelTitle").textContent = isBatch
+      ? `确认彻底清空全部 ${targets.length} 条归档会话？`
+      : "确认彻底删除该归档会话？";
+    document.getElementById("oaaDelTarget").innerHTML = isBatch
+      ? targets.slice(0, 6).map((t) => "• " + escHtml(t.title || "新会话")).join("<br/>") +
+        (targets.length > 6 ? `<br/><span style="opacity:0.7;">… 及另外 ${targets.length - 6} 条会话</span>` : "")
+      : escHtml(targets[0].title || "新会话");
+
+    const cancelBtn = document.getElementById("oaaDelCancelBtn");
+    const confirmBtn = document.getElementById("oaaDelConfirmBtn");
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "确认彻底删除";
+    mask.classList.add("is-open");
+
+    cancelBtn.onclick = () => { mask.classList.remove("is-open"); };
+    confirmBtn.onclick = async () => {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "正在删除…";
+      const tok = localStorage.getItem("access_token") || "";
+      const succeeded = [];
+      let failedErr = "";
+      for (const item of targets) {
+        try {
+          const r = await origWindowFetch("/api/n9e/assistant/chat/" + encodeURIComponent(item.chat_id), {
+            method: "DELETE",
+            headers: Object.assign({ Accept: "application/json" }, tok ? { Authorization: "Bearer " + tok } : {}),
+          });
+          const rJson = await r.json().catch(() => ({}));
+          if (r.ok && !rJson.err) {
+            succeeded.push({ chat_id: item.chat_id, title: item.title || "" });
+          } else {
+            failedErr = rJson.err || `HTTP ${r.status}`;
+          }
+        } catch (err) {
+          failedErr = String(err);
+        }
+      }
+      if (succeeded.length) {
+        const delSet = new Set(succeeded.map((x) => x.chat_id));
+        const { data } = await postArchiveBff("/rd/ai/chat-archives/purge-record", { items: succeeded });
+        if (data && data.archived) applyArchiveMetadata(data);
+        aiArchiveState.allChats = aiArchiveState.allChats.filter((c) => !delSet.has(String(c.chat_id || "")));
+        delSet.forEach((cid) => aiArchiveState.hiddenChatIds.delete(cid));
+        partitionChatHistory(aiArchiveState.allChats);
+      }
+      mask.classList.remove("is-open");
+      renderAiArchiveDrawer();
+      if (failedErr && !succeeded.length) {
+        showGlobalToast("删除失败：" + failedErr);
+      } else if (failedErr) {
+        showGlobalToast(`已删除 ${succeeded.length} 条，部分失败：${failedErr}`);
+      } else {
+        showGlobalToast(`已彻底删除 ${succeeded.length} 条会话`);
+        const curId = currentAiChatIdFromUrl();
+        if (curId && succeeded.some((x) => x.chat_id === curId)) {
+          window.location.href = "/obshub-ai";
+        }
+      }
+    };
+  }
+
+  new MutationObserver(scheduleSyncAiLayout).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+  window.addEventListener("popstate", scheduleSyncAiLayout);
+  ["pushState", "replaceState"].forEach((fn) => {
+    const prev = history[fn];
+    if (typeof prev === "function") {
+      history[fn] = function () {
+        const ret = prev.apply(this, arguments);
+        setTimeout(syncAiRouteLayout, 40);
+        setTimeout(syncAiRouteLayout, 220);
+        return ret;
+      };
+    }
+  });
+  setTimeout(syncAiRouteLayout, 100);
+  setTimeout(syncAiRouteLayout, 700);
 })();

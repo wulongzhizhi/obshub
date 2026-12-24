@@ -37,7 +37,13 @@ server {
         sub_filter_last_modified on;
         sub_filter 'brand:`NightingaleAI`' 'brand:`ObsHub AI`';
         sub_filter '`Nightingale AI`' '`ObsHub AI`';
+        # v0.4.2: 彻底替换「快速了解 ObsHub」快捷卡片标题与提示词中的“夜莺”文案（简/繁/英）
         sub_filter '`快速了解夜莺`' '`快速了解 ObsHub`';
+        sub_filter '一分钟介绍下夜莺监控的核心功能，以及你能帮我做什么' '一分钟介绍下 ObsHub（观澜）可观测平台的核心功能，以及你能帮我做什么';
+        sub_filter '`快速了解夜鶯`' '`快速了解 ObsHub`';
+        sub_filter '一分鐘介紹下夜鶯監控的核心功能，以及你能幫我做什麼' '一分鐘介紹下 ObsHub（觀瀾）可觀測平台的核心功能，以及你能幫我做什麼';
+        sub_filter '`Get to know Nightingale`' '`Get to know ObsHub`';
+        sub_filter 'Nightingale monitoring' 'ObsHub observability platform';
         sub_filter '/nightingale-ai' '/obshub-ai';
         sub_filter '\/nightingale-ai\/' '\/obshub-ai\/';
         sub_filter '`/image/login-logo.png`' '`/image/login-logo.png?v=__OBSHUB_VER__`';
@@ -313,6 +319,7 @@ server {
     # 6. Nightingale Web UI (injects ObsHub sidebar menus & versioned asset URLs into HTML)
     # v0.4.0-opt: Decouple content-hashed /assets/index-*.js (?bv=1, bump only when sub_filter changes)
     # from obshub-menu.js (?v=__OBSHUB_VER__) so routine ObsHub releases never bust the 4.3MB main JS cache.
+    # v0.4.2: Bump ?bv=1 -> ?bv=2 to bust cached index-*.js after adding overview prompt brand sub_filters.
     location / {
         proxy_pass http://$n9e_upstream;
         proxy_set_header Host $host;
@@ -326,7 +333,7 @@ server {
         add_header Cache-Control "no-cache";
         sub_filter '<link rel="icon" />' '<link rel="icon" type="image/svg+xml" href="/image/obshub-favicon.svg?v=__OBSHUB_VER__" /><title>ObsHub · 观澜</title>';
         sub_filter 'url(/image/logo-light.png)' 'url(/image/logo-light.png?v=__OBSHUB_VER__)';
-        sub_filter '.js"></script>' '.js?bv=1"></script>';
+        sub_filter '.js"></script>' '.js?bv=2"></script>';
         sub_filter '</body>' '<script src="/obshub-menu.js?v=__OBSHUB_VER__"></script></body>';
         sub_filter_once off;
     }

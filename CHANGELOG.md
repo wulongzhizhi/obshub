@@ -2,6 +2,46 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.4] - 2026-12-24
+
+### 全局告警入口重构：移至「告警通知」侧栏右侧 + 右上角 10s 自动收起（`services/n9e-extension/obshub-menu.js`）
+- **移除右上角常驻悬浮告警胶囊**：彻底归还所有页面右上角操作区（AI「分享」、仪表盘工具栏、快速接入「一键配告警」、告警规则按钮零遮挡）。
+- **常驻入口迁至左侧「告警通知」菜单项右侧**：以紧凑红/黄数量徽标展示活跃告警数，点击原地弹出侧边「实时告警中心」（不触发子菜单折叠、点击外部自动关闭），内置「智能弹窗 / 静默模式」与「仅监控 prod / 全部环境」切换。
+- **右上角弹窗改为事件驱动 + 10 秒自动收起**：仅在「每次刷新/重新登录」或「页面停留期间出现全新严重故障」时短暂浮出提示，10 秒后自动收起归还空间（鼠标悬停卡片自动暂停倒计时）。
+
+## [v0.4.3] - 2026-12-24
+
+### AI 会话归档跳转 Bug 修复与归档对话查看体验优化（`services/n9e-extension/obshub-menu.js`）
+- **修复 Toast「查看归档」跳错 URL 变成空白新建会话页的 Bug**：升级 `showGlobalToast(message, actionText, actionHrefOrFn)` 支持传入回调函数，避免将 `() => { ... }` 当作 URL 拼接到 `/obshub-ai/chat/`。
+- **修复手动归档后左侧活跃列表行未即时消失的问题**：修正行节点定位为 `btn.closest("div.group")`，归档后立即隐藏整行并自动折叠无剩余会话的空日期分组 `<section>`。
+- **优化查看已归档会话顶部标题栏**：从归档抽屉点开历史对话时，自动在标题栏回填真实会话标题 +「已归档」徽标 + 一键「恢复到列表」按钮，消除原生标题栏空白。
+
+## [v0.4.2] - 2026-12-24
+
+### AI 品牌去夜莺与低 Token 导览、侧栏收纳重叠 Bug 修复、会话归档删除与快速接入升级（OpenSpec `optimize-ai-brand-session-layout-and-onboarding`）
+- **AI 品牌去夜莺与低 Token 专属导览（`services/gateway/nginx.conf.template`, `deploy/scripts/bootstrap_ai_skills.py`）**：
+  - 解决点击「快速了解 ObsHub」后提示词仍发出“一分钟介绍下夜莺监控的核心功能”且回复出现“夜莺 (n9e)”的问题；
+  - 补全网关 `sub_filter` 覆盖简/繁/英快捷卡片提示词并升级静态资源缓存戳 `?bv=2`，统一对外品牌为 **ObsHub（观澜）**；
+  - 新增幂等初始化脚本与全局 Skill `obshub-product-guide`，免工具检索直出平台六大核心能力，单次导览消耗从 ~3,000~8,000 tokens 降至 ≤1,200 tokens；同步清理 `log-engine` 与 `ssl-monitor` 中面向用户的残留“夜莺”文案。
+- **AI 侧栏收纳重叠 Bug 修复（`services/n9e-extension/obshub-menu.js`）**：
+  - 解决 `/obshub-ai*` 收起左侧 AI 侧栏后，绝对定位的「展开 AI 侧栏」按钮与会话标题首字重叠 20px 的问题（通过路由隔离 `body.obshub-ai-route` + CSS `:has()` + `.obshub-ai-sidebar-collapsed` 兜底类为标题栏预留 `padding-left: 48px`）；
+  - 同步处理右上角全局严重告警角标 `#obshub-alert-corner` 显示时对会话标题栏右侧「分享」按钮的遮挡。
+- **AI 会话自动归档与二次确认彻底删除（`services/log-engine/engine/ai_chat_archive.py`, `services/n9e-extension/obshub-menu.js`）**：
+  - 零侵入上游 `obshub-n9e`，新增 SQLite/MySQL 双引擎表 `rd_ai_chat_archives` 与 `rd_ai_chat_delete_audit` 及 `/rd/ai/chat-archives*` 接口（按 JWT 用户强隔离）；
+  - 前端拦截 `/api/n9e/assistant/chat/history` 默认活跃区保留最新 30 条会话、超额自动归档，活跃项 `...` 菜单新增「归档会话」，侧栏底部挂载「已归档会话 (N)」管理抽屉（搜索/查看/恢复豁免/单删/批量清理）；
+  - 彻底删除仅限归档区内执行，强制弹出二次确认框后调用原生 `DELETE /api/n9e/assistant/chat/:chatId` 并写入删除审计日志。
+- **「快速接入业务」宽屏高密重构与 P0 运维闭环（`services/log-engine/static/onboarding.html`, `services/log-engine/engine/onboarding.py`）**：
+  - 解决 1920px/2K 宽屏下 `1120px` 窄容器留白与右侧探活卡片空置问题：放宽容器至 `1520px`、新增顶部 4 格 KPI 概览条、3 步精简为 2 步高密流，右侧升级为「实时配置预览 ↔ 实时探活」双态面板；
+  - 新增 `POST /rd/wizard/onboarding/preflight` 日志路径安全预检与 ≤4KB 样本解析试跑（Dry-run）；
+  - 新增跨环境一键克隆（`test` ↔ `prod`，强制清空测试主机并重推目标库）、`POST /rd/wizard/onboarding/:id/disable` 受控下线停用（二次确认，仅停用 Vector 采集任务，严禁删除 ES 历史日志与告警规则），以及可选 HTTP 拨测与 HTTPS SSL 证书监控联动。
+
+## [v0.4.1] - 2026-12-23
+
+### 链路分环境隔离、右上角全局严重告警弹窗与驾驶舱长列表吸顶滑动（OpenSpec `enhance-trace-env-global-alert-popup-and-cockpit-scroll`）
+- **链路追踪分环境切换（`services/n9e-extension/trace-console.html`）**：复用 `/rd/search/envs` 新增顶部运行环境切换栏，隔离多环境服务并降噪内部组件，打通 Trace↔Log↔Alert 环境上下文。
+- **全局右上角实时严重告警弹窗（`services/n9e-extension/obshub-menu.js`, `services/log-engine/engine/cockpit_bff.py`）**：新增轻量聚合接口 `/rd/cockpit/alerts-live`（10s 单飞缓存）与壳层右上角告警铃铛/严重故障弹出栈（指纹去重、30m 静默、后台标签页暂停轮询），解决非总屏页面感知不到核心进程停服的问题。
+- **驾驶舱滑动容器与进程停服告警模板（`services/log-engine/static/cockpit.html`, `services/log-engine/engine/alert_wizard.py`）**：长列表新增固定高度内部滚动与吸顶表头、筛选态胶囊与一键展开，并在零代码告警向导补齐 `procstat_lookup_count == 0` P1 进程停服模板。
+
 ## [v0.4.0] - 2026-12-23
 
 ### 零门槛三步业务接入、零代码告警、AI 多维根因诊断与分级受控自愈（OpenSpec 里程碑大版本）

@@ -488,11 +488,12 @@ def _verify_n9e_jwt(headers) -> tuple[bool, str]:
     if not base_url:
         return True, ""
     auth = (headers.get("Authorization") or "").strip()
+    # v0.4.2: 统一面向用户的认证错误文案为 ObsHub（观澜）
     if not auth.lower().startswith("bearer "):
-        return False, "请先登录夜莺"
+        return False, "请先登录 ObsHub"
     token = auth[7:].strip()
     if not token:
-        return False, "缺少有效夜莺 Token"
+        return False, "缺少有效 ObsHub Token"
     now = time.time()
     if _AUTH_CACHE.get(token, 0) > now:
         return True, ""
@@ -504,13 +505,13 @@ def _verify_n9e_jwt(headers) -> tuple[bool, str]:
         with urllib.request.urlopen(req, timeout=4.0) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
             if data.get("err") or not (data.get("dat") or {}).get("username"):
-                return False, "夜莺登录态无效"
+                return False, "ObsHub 登录态无效"
             _AUTH_CACHE[token] = now + 30.0
             return True, ""
     except urllib.error.HTTPError:
-        return False, "夜莺登录态已失效，请重新登录"
+        return False, "ObsHub 登录态已失效，请重新登录"
     except Exception as exc:
-        return False, f"夜莺认证校验失败: {exc}"
+        return False, f"ObsHub 认证校验失败: {exc}"
 
 
 class SSLHandler(BaseHTTPRequestHandler):

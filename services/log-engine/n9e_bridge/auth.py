@@ -36,6 +36,7 @@ class UnifiedActor:
     is_admin: bool
     busi_group_ids: tuple[int, ...]
     auth_mode: str = "gateway"
+    roles: tuple[str, ...] = ()
 
     def to_legacy_actor(self) -> dict:
         """Build a dict compatible with engine/logdata.py scope helpers."""
@@ -43,6 +44,7 @@ class UnifiedActor:
             "id": self.user_id,
             "username": self.username,
             "role": "admin" if self.is_admin else "member",
+            "roles": list(self.roles),
             "scope": "all" if self.is_admin else "busi_group",
             "busi_group_ids": list(self.busi_group_ids),
             "auth_mode": self.auth_mode,
@@ -131,7 +133,7 @@ def _authenticate_n9e_bearer(token: str) -> UnifiedActor:
     if not username or user_id <= 0:
         raise AuthError("无法识别 ObsHub 用户身份", 401)
 
-    roles = dat.get("roles") or []
+    roles = [str(r).strip() for r in (dat.get("roles") or []) if str(r).strip()]
     is_admin = "Admin" in roles or username == "root"
 
     bg_ids: list[int] = []
@@ -149,6 +151,7 @@ def _authenticate_n9e_bearer(token: str) -> UnifiedActor:
         is_admin=is_admin,
         busi_group_ids=tuple(sorted(set(bg_ids))),
         auth_mode="n9e_jwt",
+        roles=tuple(roles),
     )
     with _TOKEN_CACHE_LOCK:
         _TOKEN_CACHE[key] = (now + 30.0, actor)

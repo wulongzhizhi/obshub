@@ -432,7 +432,90 @@
     );
   }
 
+  // v0.4.6.4: 按 Nightingale 用户角色动态裁剪侧栏菜单（RD-Engineer 仅展示日志查询、导出任务、链路追踪）
+  const RD_SCOPED_ROLES = new Set(["RD-Engineer", "研发工程师"]);
+  const RD_ALLOWED_HREFS = new Set(["/view/search", "/view/exports", "/trace-console"]);
+  const userProfileState = { token: "", loaded: false, loading: false, isAdmin: false, isRdScoped: false, roles: [] };
+
+  function isRdAllowedHref(href) {
+    const clean = String(href || "").split("?")[0];
+    return RD_ALLOWED_HREFS.has(clean) || clean.startsWith("/jaeger/");
+  }
+
+  function getVisibleGroups() {
+    if (!userProfileState.isRdScoped) return OBSHUB_GROUPS;
+    return [
+      {
+        id: "obshub-log-mgmt",
+        title: "日志管理",
+        icon: OBSHUB_GROUPS.find((g) => g.id === "obshub-log-mgmt").icon,
+        items: [
+          { title: "日志查询", href: "/view/search" },
+          { title: "导出任务", href: "/view/exports" }
+        ]
+      },
+      {
+        id: "obshub-trace",
+        title: "链路追踪",
+        icon: OBSHUB_GROUPS.find((g) => g.id === "obshub-trace").icon,
+        items: [
+          { title: "调用链瀑布图", href: "/trace-console" }
+        ]
+      }
+    ];
+  }
+
+  function ensureUserProfile(onReady) {
+    const tok = localStorage.getItem("access_token") || "";
+    if (!tok) return;
+    if (userProfileState.loaded && userProfileState.token === tok) {
+      if (onReady) onReady();
+      return;
+    }
+    if (userProfileState.loading && userProfileState.token === tok) return;
+    userProfileState.token = tok;
+    userProfileState.loading = true;
+    fetch("/api/n9e/self/profile", {
+      credentials: "same-origin",
+      headers: { Authorization: "Bearer " + tok, Accept: "application/json" }
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((doc) => {
+        userProfileState.loading = false;
+        const dat = doc && doc.dat ? doc.dat : null;
+        if (!dat) return;
+        const roles = Array.isArray(dat.roles) ? dat.roles.map((x) => String(x || "").trim()) : [];
+        const isAdmin = roles.includes("Admin") || dat.username === "root";
+        const isRdScoped = !isAdmin && roles.some((r) => RD_SCOPED_ROLES.has(r));
+        const changed = userProfileState.isRdScoped !== isRdScoped || !userProfileState.loaded;
+        userProfileState.roles = roles;
+        userProfileState.isAdmin = isAdmin;
+        userProfileState.isRdScoped = isRdScoped;
+        userProfileState.loaded = true;
+        if (changed) {
+          const side = document.getElementById("#tailwind");
+          if (side) side.querySelectorAll(".obshub-group").forEach((el) => el.remove());
+          inject();
+          if (isRdScoped) {
+            if (activeHref && !isRdAllowedHref(activeHref)) {
+              showEmbedded("/view/search");
+            } else if (!activeHref && (window.location.pathname === "/" || window.location.pathname === "/landing")) {
+              showEmbedded("/view/search");
+            }
+          }
+        }
+        if (onReady) onReady();
+      })
+      .catch(() => {
+        userProfileState.loading = false;
+      });
+  }
+
   function showEmbedded(href) {
+    if (userProfileState.isRdScoped && !isRdAllowedHref(href)) {
+      showGlobalToast("当前研发账号仅授权日志查询、导出任务与链路追踪", "warn");
+      href = "/view/search";
+    }
     syncAuthCookie();
     const pane = ensurePane();
     if (!pane) return;
@@ -686,11 +769,12 @@
 
   function inject() {
     syncAuthCookie();
+    ensureUserProfile();
     ensureStyles();
     const side = document.getElementById("#tailwind");
     if (!side) return false;
 
-    const existing = side.querySelector('[data-obshub-group="obshub-cockpit"]');
+    const existing = side.querySelector(".obshub-group");
     if (existing) {
       // Self-heal if an earlier injection landed outside the scrollable Radix viewport
       if (existing.closest(SCROLL_VIEWPORT_SELECTOR)) {
@@ -703,7 +787,7 @@
     const anchor = findAnchor(side);
     if (!anchor) return false;
     let cursor = anchor;
-    OBSHUB_GROUPS.forEach((g) => {
+    getVisibleGroups().forEach((g) => {
       const el = buildGroup(g);
       cursor.insertAdjacentElement("afterend", el);
       cursor = el;
@@ -2319,6 +2403,7 @@
   function pollLiveAlerts(force) {
     if (document.hidden || alertCornerState.inFlight) return;
     if (!localStorage.getItem("access_token")) return;
+    if (userProfileState.isRdScoped) return;
     alertCornerState.inFlight = true;
     const env = getWatchEnv();
     obshubApi("/rd/cockpit/alerts-live?env=" + encodeURIComponent(env) + (force ? "&refresh=1" : "")).then(({ ok, data }) => {

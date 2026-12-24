@@ -750,7 +750,7 @@
           </div>
           <button class="btn-xs btn-ai-trace" id="traceAiBtn" onclick="runTraceAiExplain(false)" title="AI 分析当前调用链的慢节点、卡点原因与优化建议">✨ AI 性能排查</button>
           <button class="btn-xs" onclick="openRelatedLogs()">关联日志</button>
-          <button class="btn-xs" onclick="openAlertWizardForTrace()" title="基于当前服务与端点一键配置零代码告警" style="display:inline-flex;align-items:center;gap:4px;"><svg class="ico" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警</span></button>
+          <button class="btn-xs" id="detailAlertBtn" onclick="openAlertWizardForTrace()" title="基于当前服务与端点一键配置零代码告警" style="display:inline-flex;align-items:center;gap:4px;"><svg class="ico" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警</span></button>
         </div>
       </div>
       <div class="trace-bn-ribbon" id="traceBottleneckBar" style="display:none"></div>
@@ -995,11 +995,21 @@ async function loadEnvs() {
   try {
     const [envRes, meRes] = await Promise.all([
       fetch("/rd/search/envs", { headers: authHeaders(), credentials: "same-origin" }),
-      fetch("/rd/auth/me", { headers: authHeaders(), credentials: "same-origin" }).catch(() => null)
+      fetch("/rd/session", { headers: authHeaders(), credentials: "same-origin" }).catch(() => null)
     ]);
     if (meRes && meRes.ok) {
       const me = await meRes.json().catch(() => ({}));
       currentUserRole = me.role || "";
+      const isRdScoped =
+        me.role !== "admin" &&
+        Array.isArray(me.roles) &&
+        me.roles.some((r) => r === "RD-Engineer" || r === "研发工程师");
+      if (isRdScoped) {
+        const tb = document.getElementById("toolbarAlertBtn");
+        const db = document.getElementById("detailAlertBtn");
+        if (tb) tb.style.display = "none";
+        if (db) db.style.display = "none";
+      }
     }
     if (envRes && envRes.ok) {
       const d = await envRes.json();

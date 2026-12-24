@@ -1968,18 +1968,25 @@ async function eventDetails(item, opts = {}) {
       window.open("/jaeger/trace/" + encodeURIComponent(clean), "_blank");
     }
   };
-  const openAlertBtn = btn("一键配告警", () => {
-    const f = event.fields || {};
-    const svc = f.service_name || f.service || event.store_name || "";
-    const kw = (event.level === "ERROR" || event.level === "FATAL") ? String(event.message || "").slice(0, 60) : "";
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({
-        type: "obshub-open-alert-wizard",
-        payload: { intent: "log_error_burst", target_type: "service", target_name: svc, keyword: kw, env: f.env || "", source: "log-detail" },
-      }, window.location.origin);
-    }
-  });
-  tools.append(openAlertBtn);
+  const isRdScopedUser =
+    user &&
+    user.role !== "admin" &&
+    Array.isArray(user.roles) &&
+    user.roles.some((r) => r === "RD-Engineer" || r === "研发工程师");
+  if (!isRdScopedUser) {
+    const openAlertBtn = btn("一键配告警", () => {
+      const f = event.fields || {};
+      const svc = f.service_name || f.service || event.store_name || "";
+      const kw = (event.level === "ERROR" || event.level === "FATAL") ? String(event.message || "").slice(0, 60) : "";
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({
+          type: "obshub-open-alert-wizard",
+          payload: { intent: "log_error_burst", target_type: "service", target_name: svc, keyword: kw, env: f.env || "", source: "log-detail" },
+        }, window.location.origin);
+      }
+    });
+    tools.append(openAlertBtn);
+  }
   const t = pageOfKind("trace");
   const cleanTid = String(event.trace_id || "").trim();
   const hasOtelTid = isValidOtelTraceId(cleanTid);

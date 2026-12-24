@@ -65,6 +65,40 @@ FUSED_PAGE_IDS = {
     "collectors", "tasks", "parsers", "templates", "runs", "syslog", "flow",
 }
 FUSED_PAGES = [p for p in catalog.PAGES if p["id"] in FUSED_PAGE_IDS]
+# v0.4.6.4: 研发工程师角色（RD-Engineer）最小权限白名单：仅开放日志查询、导出任务、链路追踪及日志/链路 AI 排查分析
+RD_SCOPED_ROLES = {"RD-Engineer", "研发工程师"}
+RD_FUSED_PAGE_IDS = {"search", "exports"}
+
+
+def _is_rd_scoped(actor: dict | None) -> bool:
+    if not actor or actor.get("role") == "admin":
+        return False
+    roles = {str(r).strip() for r in (actor.get("roles") or []) if str(r).strip()}
+    return bool(roles & RD_SCOPED_ROLES)
+
+
+def _rd_scoped_path_allowed(path: str, method: str) -> bool:
+    if path in (
+        "/rd/session",
+        "/rd/profile",
+        "/rd/menu",
+        "/rd/license",
+        "/api/v1/bridge/whoami",
+        "/rd/ai/log-explain",
+        "/rd/ai/trace-explain",
+        "/rd/ai/status",
+        "/rd/correlate",
+        "/rd/query",
+    ):
+        return True
+    if path == "/rd/search" or path.startswith("/rd/search/"):
+        # 环境字典增删仍受 admin 限制
+        if path.startswith("/rd/search/envs") and method != "GET":
+            return False
+        return True
+    if path == "/rd/exports" or path.startswith("/rd/exports/"):
+        return True
+    return False
 
 SLIM_MODULES = (logdata, sysinput, ops, dataflow, agent_setup, collector_hub)
 AGENT_OPEN = {
@@ -462,11 +496,15 @@ class SlimHandler(BaseHTTPRequestHandler):
             actor.setdefault("post", "")
 
         # 3) Built-in YXL session / menu / license endpoints for static/app.js (ZERO login box!)
+        if _is_rd_scoped(actor) and not _rd_scoped_path_allowed(path, method):
+            self._send_json(403, {"error": "当前研发账号仅授权日志查询、导出任务、链路追踪及 AI 排查分析"})
+            return
         if path in ("/rd/session", "/rd/profile") and method == "GET":
             self._send_json(200, actor)
             return
         if path == "/rd/menu" and method == "GET":
-            self._send_json(200, {"items": FUSED_PAGES})
+            pages_out = [p for p in FUSED_PAGES if p["id"] in RD_FUSED_PAGE_IDS] if _is_rd_scoped(actor) else FUSED_PAGES
+            self._send_json(200, {"items": pages_out})
             return
         if path == "/rd/license" and method == "GET":
             self._send_json(200, {"status": "valid", "mode": "nightingale-fused", "edition": "slim"})

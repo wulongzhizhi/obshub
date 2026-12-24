@@ -1785,58 +1785,55 @@ function renderExplainResultToPanel(aiPanel, data, mode, onRetry) {
     return;
   }
 
-  // Mode 2: 10-Year Senior SRE Deep Troubleshooting Card
+  // Mode 2: Ultra-crisp <=200-char SRE Troubleshooting Card (Cause / Action / Root Fix + Impact)
   if (Array.isArray(data.evidence_badges) && data.evidence_badges.length) {
     const evBar = el("div", "ld-ev-badges");
     for (const b of data.evidence_badges) {
-      evBar.append(el("span", "ld-ev-tag", "🔍 " + b));
+      evBar.append(el("span", "ld-ev-tag", b));
     }
     aiPanel.append(evBar);
   }
 
-  if (data.summary) {
-    const blk = el("div", "ld-ai-block");
-    blk.append(el("div", "ld-ai-label", "核心定性结论"), el("div", "ld-ai-text ld-ai-translation", data.summary));
-    aiPanel.append(blk);
-  }
-
-  if (Array.isArray(data.evidence_chain) && data.evidence_chain.length) {
-    const blk = el("div", "ld-ai-block");
-    const ul = el("ul", "ld-ai-list");
-    for (const e of data.evidence_chain) ul.append(el("li", "", e));
-    blk.append(el("div", "ld-ai-label", "关联只读证据链"), ul);
-    aiPanel.append(blk);
-  }
-
-  if (Array.isArray(data.probable_causes) && data.probable_causes.length) {
-    const blk = el("div", "ld-ai-block");
-    const ul = el("ul", "ld-ai-list");
-    for (const c of data.probable_causes) ul.append(el("li", "", c));
-    blk.append(el("div", "ld-ai-label", "可能根因（按可能性排序）"), ul);
-    aiPanel.append(blk);
+  const summaryText = data.summary || (Array.isArray(data.probable_causes) && data.probable_causes[0]) || "";
+  if (summaryText) {
+    const row = el("div", "ld-crisp-row");
+    row.append(el("span", "ld-crisp-k", "原因"), el("div", "ld-crisp-v is-strong", summaryText));
+    aiPanel.append(row);
   }
 
   const immediate = Array.isArray(data.immediate_actions) && data.immediate_actions.length
     ? data.immediate_actions
     : (data.check_steps || []);
   if (immediate.length) {
-    const blk = el("div", "ld-ai-block");
-    const ol = el("ol", "ld-ai-list ld-ai-steps");
-    for (const s of immediate) ol.append(el("li", "", s));
-    blk.append(el("div", "ld-ai-label", "立即核查与止血动作（只读安全）"), ol);
-    aiPanel.append(blk);
+    const row = el("div", "ld-crisp-row");
+    const box = el("div", "ld-crisp-v");
+    if (immediate.length === 1) {
+      box.textContent = immediate[0];
+    } else {
+      const ol = el("ol", "ld-ai-list ld-ai-compact");
+      for (const s of immediate.slice(0, 2)) ol.append(el("li", "", s));
+      box.append(ol);
+    }
+    row.append(el("span", "ld-crisp-k", "排查"), box);
+    aiPanel.append(row);
   }
 
   if (Array.isArray(data.long_term_fixes) && data.long_term_fixes.length) {
-    const blk = el("div", "ld-ai-block");
-    const ol = el("ol", "ld-ai-list");
-    for (const f of data.long_term_fixes) ol.append(el("li", "", f));
-    blk.append(el("div", "ld-ai-label", "治本改造建议"), ol);
-    aiPanel.append(blk);
+    const row = el("div", "ld-crisp-row");
+    const box = el("div", "ld-crisp-v");
+    if (data.long_term_fixes.length === 1) {
+      box.textContent = data.long_term_fixes[0];
+    } else {
+      const ol = el("ol", "ld-ai-list ld-ai-compact");
+      for (const f of data.long_term_fixes.slice(0, 2)) ol.append(el("li", "", f));
+      box.append(ol);
+    }
+    row.append(el("span", "ld-crisp-k", "根治"), box);
+    aiPanel.append(row);
   }
 
   if (data.expected_impact) {
-    aiPanel.append(el("div", "ld-ai-impact", "📈 预期收益与防复发效果：" + data.expected_impact));
+    aiPanel.append(el("div", "ld-ai-impact", "📈 收益：" + data.expected_impact));
   }
 }
 
@@ -1866,7 +1863,7 @@ async function eventDetails(item, opts = {}) {
       toast("该日志正文为空");
       return;
     }
-    const clientKey = "v2||" + logClientExplainKey(event, mode);
+    const clientKey = "v3||" + logClientExplainKey(event, mode);
     if (!forceRefresh && logExplainClientCache.has(clientKey)) {
       const cached = { ...logExplainClientCache.get(clientKey), cached: true, cache_layer: "client", latency_ms: 0 };
       renderExplainResultToPanel(aiPanel, cached, mode, runExplain);

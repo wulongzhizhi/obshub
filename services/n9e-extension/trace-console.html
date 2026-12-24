@@ -1815,38 +1815,32 @@ function renderTraceAiCard(data) {
 
   const hotspotsHtml = (data.hotspots || []).length ? `
     <div class="tai-sec">
-      <div class="tai-sec-t">🎯 具体卡点定位</div>
+      <div class="tai-sec-t">卡点</div>
       <ul class="tai-list">
-        ${data.hotspots.map(h => `<li><strong>${esc(h.location)}</strong>（<code>${esc(h.metric)}</code>）— ${esc(h.why_slow)}</li>`).join("")}
+        ${data.hotspots.slice(0, 2).map(h => `<li><strong>${esc(h.location)}</strong>（<code>${esc(h.metric)}</code>）— ${esc(h.why_slow)}</li>`).join("")}
       </ul>
     </div>` : "";
 
   const planHtml = (data.optimization_plan || []).length ? `
     <div class="tai-sec">
-      <div class="tai-sec-t">🛠 可执行优化方案</div>
+      <div class="tai-sec-t">优化</div>
       <ol class="tai-list">
-        ${data.optimization_plan.map(p => `<li><span class="tai-diff">难度:${esc(p.difficulty || "中")}</span>${esc(p.action)}${p.expected_gain ? ` <span style="color:var(--muted)">→ 预计收益：${esc(p.expected_gain)}</span>` : ""}</li>`).join("")}
+        ${data.optimization_plan.slice(0, 2).map(p => `<li><span class="tai-diff">${esc(p.difficulty || "中")}</span>${esc(p.action)}${p.expected_gain ? ` <span style="color:var(--muted)">→ ${esc(p.expected_gain)}</span>` : ""}</li>`).join("")}
       </ol>
     </div>` : "";
 
-  const impactHtml = data.expected_impact ? `<div class="tai-impact"><strong>📈 预期收益与防复发效果：</strong>${esc(data.expected_impact)}</div>` : "";
-
-  const prevHtml = (data.prevention || []).length ? `
-    <div class="tai-sec">
-      <div class="tai-sec-t">🛡 长效防退化治理</div>
-      <ul class="tai-list">${data.prevention.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
-    </div>` : "";
+  const impactHtml = data.expected_impact ? `<div class="tai-impact"><strong>📈 收益：</strong>${esc(data.expected_impact)}</div>` : "";
 
   panel.innerHTML = `
     <div class="tai-head">
       <div class="tai-tags">${modelBadge}${catBadge}${cacheBadge}${latBadge}${redBadge}</div>
       <div style="display:flex;gap:6px;">
-        <button class="btn-xs" type="button" onclick="runTraceAiExplain(true)">刷新分析</button>
+        <button class="btn-xs" type="button" onclick="runTraceAiExplain(true)">刷新</button>
         <button class="btn-xs" type="button" onclick="document.getElementById('traceAiPanel').style.display='none'">收起</button>
       </div>
     </div>
     <div class="tai-headline">${esc(data.headline || "已完成调用链性能分析")}</div>
-    ${hotspotsHtml}${planHtml}${impactHtml}${prevHtml}
+    ${hotspotsHtml}${planHtml}${impactHtml}
   `;
   panel.style.display = "block";
 }

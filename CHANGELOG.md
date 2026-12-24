@@ -22,7 +22,7 @@
   - 详情抽屉默认固定加宽视图（`min(1140px, 78vw)`）并记住宽度与自动换行偏好，单行超长日志自动开启换行，宽屏下字段区自动 2 列并排，顶部新增 `‹ 上一条 / 下一条 ›` 按钮并支持键盘 `↑ / ↓` 连续翻阅。
 
 - **Vector 文件采集指纹策略加固（`services/log-engine/engine/collector_hub.py`）**：
-  - 将自动生成的 `vector.toml` 文件源 `fingerprint.strategy` 从 `device_and_inode` 升级为 `checksum`，根治业务以 `nohup > xxx.log` 或 `copytruncate` 原地截断日志后因 Inode 不变导致的位点卡死与长期漏采问题。
+  - 将自动生成的 `vector.toml` 文件源 `fingerprint.strategy` 从 `device_and_inode` 升级为 `checksum` 并显式配置 `fingerprint.lines = 3`，既根治业务以 `nohup > xxx.log` 或 `copytruncate` 原地截断日志后因 Inode 不变导致的位点卡死与长期漏采，又避免 Vector 0.43 默认 `lines = 1` 在多份 Spring Boot 日志以空行（`\n`）开头时发生指纹碰撞。
 
 ## [v0.4.5] - 2026-12-24
 

@@ -592,9 +592,11 @@ def render_vector_toml(db, host, *, ingest_uri=None, api_addr=None, prom_addr=No
                 # 优化（yxl-0.020-ha-rc.1）：放宽单行读取上限至 256KB/512KB，避免长 JSON 报文与堆栈被静默丢弃
                 "max_line_bytes = 262144",
                 "max_read_bytes = 524288",
-                # v0.4.6.5: 改用 checksum 指纹（默认前 256 字节内容摘要），避免 nohup > app.log 或 copytruncate
-                # 原地截断日志后 Inode 不变导致 Vector 卡死在旧偏移量、长期漏采业务日志
+                # v0.4.6.5: 改用 checksum + 3 行内容指纹，避免 nohup > app.log 或 copytruncate 原地截断
+                # 导致 Inode 不变、Vector 卡死旧偏移量长期漏采；同时避免 Vector 0.43 默认 lines=1 在多份
+                # Spring Boot 日志均以首行空行(\n)开头时产生指纹碰撞、相互抢占采集句柄
                 'fingerprint.strategy = "checksum"',
+                "fingerprint.lines = 3",
                 'data_dir = "/data/software/yxl/vector-data"',
                 f"multiline.start_pattern = '{ml_pat}'",
                 'multiline.mode = "halt_before"',

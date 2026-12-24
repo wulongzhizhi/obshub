@@ -76,6 +76,8 @@ class TestCollectorHubMultiline(unittest.TestCase):
         self.assertIn('type = "reduce"', toml)
         self.assertIn("max_events = 256", toml)
         self.assertIn("stdout|stderr", toml)
+        self.assertIn('fingerprint.strategy = "checksum"', toml)
+        self.assertIn("fingerprint.lines = 3", toml)
 
     def test_otel_javaagent_and_springboot_start_patterns(self):
         toml = collector_hub.render_vector_toml(self.db, "dev02-hz", mask_secrets=False)["toml"]

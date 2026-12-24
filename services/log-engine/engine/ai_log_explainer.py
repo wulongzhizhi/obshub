@@ -784,7 +784,7 @@ def _invoke_light_llm(llm_cfg: dict, sys_prompt: str, user_prompt: str, timeout_
     api_url = str(llm_cfg["api_url"]).rstrip("/")
     api_key = str(llm_cfg.get("api_key") or "")
     model = str(llm_cfg["model"])
-    max_tokens = 600 if mode == "translate" else 1200
+    max_tokens = 600 if mode == "translate" else (2200 if mode == "trace" else 1600)
 
     if api_type == "ollama":
         url = api_url if api_url.endswith("/api/chat") else f"{api_url}/api/chat"

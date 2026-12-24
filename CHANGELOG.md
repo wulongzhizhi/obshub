@@ -16,6 +16,11 @@
   - 过滤 OTLP 自追踪回环 Span（`:4317` / `:4318/v1/traces`）并扩充高频轮询 Worker 标记（异常仍 100% 保留）；
   - 入库清洗 `unavailable` / `null` / `-` 等无效 `trace_id`；日志详情识别非 OTel 36 位业务 UUID，避免盲跳 Jaeger 报 400 并提供 Java Logback `%X{trace_id}` 一键复制模板。
 
+- **日志详情抽屉宽屏与 AI 输出体验打磨（`services/log-engine/static/app.js`, `services/log-engine/static/style.css`, `services/log-engine/yxl_embed.css`, `services/n9e-extension/trace-console.html`）**：
+  - AI 排查与链路分析输出收敛为「结论优先、≤200 汉字、紧凑 3 行卡片」（原因/排查/根治 + 一行收益），去客套铺垫并显著降低生成耗时与 Token 消耗；
+  - 加载态去除内部角色文案，升级为「旋转图标 + 实时计时 + 分阶段自然状态 + 骨架占位」；
+  - 详情抽屉默认固定加宽视图（`min(1140px, 78vw)`）并记住宽度与自动换行偏好，单行超长日志自动开启换行，宽屏下字段区自动 2 列并排，顶部新增 `‹ 上一条 / 下一条 ›` 按钮并支持键盘 `↑ / ↓` 连续翻阅。
+
 ## [v0.4.5] - 2026-12-24
 
 ### 日志详情抽屉体验重构与低负载「一键翻译 / AI 排查思路」

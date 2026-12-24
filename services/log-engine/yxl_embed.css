@@ -1460,10 +1460,29 @@ html[data-n9e-theme="dark"] .lq-result-row:hover {
 }
 
 dialog.modal-drawer {
-  width: min(820px, 62vw) !important;
+  width: min(1140px, 78vw) !important;
 }
-dialog.modal-drawer.modal-drawer-wide {
-  width: min(1160px, 88vw) !important;
+dialog.modal-drawer.modal-drawer-compact {
+  width: min(780px, 58vw) !important;
+}
+@media (max-width: 1366px) {
+  dialog.modal-drawer:not(.modal-drawer-compact) {
+    width: min(1040px, 86vw) !important;
+  }
+}
+html[data-n9e-theme="light"] .ld-nav-btn {
+  background: #ffffff !important;
+  border: 1px solid #d7dbe3 !important;
+  color: #334155 !important;
+}
+html[data-n9e-theme="light"] .ld-nav-btn:hover:not(:disabled) {
+  border-color: #6c53b1 !important;
+  color: #5b37c2 !important;
+}
+html[data-n9e-theme="dark"] .ld-nav-btn {
+  background: #202127 !important;
+  border: 1px solid #333542 !important;
+  color: #d1d5db !important;
 }
 
 /* Light mode theme tokens for Log Detail Drawer */

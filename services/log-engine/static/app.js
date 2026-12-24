@@ -108,25 +108,39 @@ function copyTextFallback(text) {
   }
   return Promise.resolve();
 }
+let activeDrawerKeyHandler = null;
+function clearDrawerKeyHandler() {
+  if (activeDrawerKeyHandler) {
+    document.removeEventListener("keydown", activeDrawerKeyHandler);
+    activeDrawerKeyHandler = null;
+  }
+}
+dialog.addEventListener("close", clearDrawerKeyHandler);
+
 function modal(title, ...children) {
+  clearDrawerKeyHandler();
   const isDrawer = title === "日志详情" || title === "原始日志";
   const isWide = title.startsWith("关联日志") || title.includes("配置预览");
+  const isCompactPref = isDrawer && localStorage.getItem("obshub_ld_drawer_mode") === "compact";
   dialog.classList.toggle("modal-drawer", isDrawer);
+  dialog.classList.toggle("modal-drawer-compact", isCompactPref);
   dialog.classList.remove("modal-drawer-wide");
   dialog.classList.toggle("modal-wide", isWide && !isDrawer);
   const closeBtn = btn("✕ 关闭", () => dialog.close());
   closeBtn.className = "modal-close-btn";
   closeBtn.title = "关闭 (Esc)";
+  const headRight = append(el("div", "modal-head-right"), closeBtn);
   const head = append(
     el("header", "modal-head"),
     el("h2", "", title),
-    closeBtn,
+    headRight,
   );
   const scroll = el("div", "modal-scroll");
   scroll.append(...children);
   dialogBody.replaceChildren(head, scroll);
   if (!dialog.open) dialog.showModal();
   scroll.scrollTop = 0;
+  return { head, headRight, scroll };
 }
 function download(name, blob) {
   const url = URL.createObjectURL(blob),
@@ -2037,7 +2051,11 @@ async function eventDetails(item, opts = {}) {
   const prettyJson = tryFormatJsonMessage(rawMsg);
   const hasStack = isStackTraceText(rawMsg);
 
-  let wrapOn = false;
+  // v0.4.6.3: 单行超长日志(>140字符)默认开启自动换行，多行堆栈/SQL默认横向滚动，并记住用户偏好
+  const isSingleLong = lineCount === 1 && rawMsg.length > 140;
+  const wrapPrefKey = isSingleLong ? "obshub_ld_wrap_single" : "obshub_ld_wrap_multi";
+  const savedWrap = localStorage.getItem(wrapPrefKey);
+  let wrapOn = savedWrap !== null ? savedWrap === "1" : isSingleLong;
   let stackHighlightOn = hasStack;
   let jsonFormatOn = false;
 
@@ -2064,10 +2082,11 @@ async function eventDetails(item, opts = {}) {
 
   const wrapBtn = btn("自动换行", () => {
     wrapOn = !wrapOn;
+    try { localStorage.setItem(wrapPrefKey, wrapOn ? "1" : "0"); } catch {}
     wrapBtn.classList.toggle("is-active", wrapOn);
     renderMsgBody();
-  }, "ld-mini-btn");
-  wrapBtn.title = "默认不折行（横向滚动），保持堆栈与长字段整齐不劈断";
+  }, "ld-mini-btn" + (wrapOn ? " is-active" : ""));
+  wrapBtn.title = "单行长日志默认换行，多行堆栈默认横向滚动；手动切换后自动记住偏好";
   msgControls.append(wrapBtn);
 
   if (hasStack) {
@@ -2091,12 +2110,15 @@ async function eventDetails(item, opts = {}) {
   }
 
   const copyMsgBtn = btn("复制正文", () => copyText(rawMsg).then(() => toast("已复制日志正文")), "ld-mini-btn");
-  const widenBtn = btn("加宽视图", () => {
-    const wide = dialog.classList.toggle("modal-drawer-wide");
-    widenBtn.classList.toggle("is-active", wide);
-    widenBtn.textContent = wide ? "恢复宽度" : "加宽视图";
-  }, "ld-mini-btn");
-  msgControls.append(copyMsgBtn, widenBtn);
+  const isCompactNow = localStorage.getItem("obshub_ld_drawer_mode") === "compact";
+  const widthBtn = btn(isCompactNow ? "宽视图" : "窄视图", () => {
+    const compact = dialog.classList.toggle("modal-drawer-compact");
+    try { localStorage.setItem("obshub_ld_drawer_mode", compact ? "compact" : "wide"); } catch {}
+    widthBtn.textContent = compact ? "宽视图" : "窄视图";
+    widthBtn.classList.toggle("is-active", !compact);
+  }, "ld-mini-btn" + (isCompactNow ? "" : " is-active"));
+  widthBtn.title = "默认固定宽视图，切换后自动记住偏好";
+  msgControls.append(copyMsgBtn, widthBtn);
 
   msgHead.append(msgTitle, msgControls);
   msgSection.append(msgHead, msgPre);
@@ -2121,7 +2143,45 @@ async function eventDetails(item, opts = {}) {
   }
   extraNodes.push(aiPanel, msgSection, fieldsSection);
 
-  modal("日志详情", ...extraNodes);
+  const modalRef = modal("日志详情", ...extraNodes);
+
+  // v0.4.6.3: 抽屉顶部增加「上一条 / 下一条」导航并支持键盘 ↑ / ↓ 连续翻阅
+  const navList = Array.isArray(opts && opts.navList) ? opts.navList : null;
+  const navIndex = typeof (opts && opts.navIndex) === "number" ? opts.navIndex : -1;
+  if (navList && navList.length > 1 && navIndex >= 0 && modalRef && modalRef.headRight) {
+    const goTo = (nextIdx) => {
+      if (nextIdx < 0 || nextIdx >= navList.length) return;
+      eventDetails(navList[nextIdx], { navList, navIndex: nextIdx }).catch(showError);
+    };
+    const prevBtn = btn("‹ 上一条", () => goTo(navIndex - 1), "ld-nav-btn");
+    prevBtn.disabled = navIndex <= 0;
+    prevBtn.title = "上一条日志 (↑)";
+    const posTag = el("span", "ld-nav-pos", (navIndex + 1) + " / " + navList.length);
+    const nextBtn = btn("下一条 ›", () => goTo(navIndex + 1), "ld-nav-btn");
+    nextBtn.disabled = navIndex >= navList.length - 1;
+    nextBtn.title = "下一条日志 (↓)";
+    const navWrap = append(el("div", "ld-nav-wrap"), prevBtn, posTag, nextBtn);
+    modalRef.headRight.prepend(navWrap);
+
+    activeDrawerKeyHandler = (e) => {
+      if (!dialog.open) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (target && target.closest && target.closest("input, select, textarea, pre")) return;
+      if (e.key === "ArrowUp" || e.key === "[") {
+        if (navIndex > 0) {
+          e.preventDefault();
+          goTo(navIndex - 1);
+        }
+      } else if (e.key === "ArrowDown" || e.key === "]") {
+        if (navIndex < navList.length - 1) {
+          e.preventDefault();
+          goTo(navIndex + 1);
+        }
+      }
+    };
+    document.addEventListener("keydown", activeDrawerKeyHandler);
+  }
 
   if (opts && opts.autoExplain) {
     runExplain(opts.autoExplain, false);
@@ -2155,7 +2215,9 @@ function logRows(items, needle) {
   for (const name of ["展开", "时间", "级别", "消息"])
     heads.append(el("th", "", name));
   table.append(append(el("thead"), heads), body);
-  for (const item of items) {
+  for (let rowIdx = 0; rowIdx < items.length; rowIdx++) {
+    const item = items[rowIdx];
+    const navOpts = { navList: items, navIndex: rowIdx };
     const row = el("tr", "selectable"),
       expand = el("button", "log-expand", "›");
     expand.type = "button";
@@ -2194,7 +2256,7 @@ function logRows(items, needle) {
           append(
             detail,
             fields,
-            btn("打开日志详情", () => eventDetails(item)),
+            btn("打开日志详情", () => eventDetails(item, navOpts)),
           ),
         );
       }
@@ -2202,10 +2264,10 @@ function logRows(items, needle) {
     };
     row.tabIndex = 0;
     row.setAttribute("aria-label", "查看记录 " + item.id);
-    row.onclick = () => eventDetails(item).catch(showError);
+    row.onclick = () => eventDetails(item, navOpts).catch(showError);
     row.onkeydown = (ev) => {
       if (ev.target === row && ev.key === "Enter")
-        eventDetails(item).catch(showError);
+        eventDetails(item, navOpts).catch(showError);
     };
     const msg = el("td", "log-message", item.message);
     msg.title = item.message;
@@ -2230,7 +2292,12 @@ function logResultCards(items, needle, list = el("div", "lq-result-list"), opts 
     if (!list.childElementCount) list.append(el("div", "empty", "没有匹配的日志"));
     return list;
   }
-  for (const item of items) {
+  if (!Array.isArray(list.__items)) list.__items = [];
+  const baseIdx = list.__items.length;
+  list.__items.push(...items);
+  for (let localIdx = 0; localIdx < items.length; localIdx++) {
+    const item = items[localIdx];
+    const itemNavOpts = { navList: list.__items, navIndex: baseIdx + localIdx };
     const fields = item.fields || {};
     const row = el("article", "lq-result-row");
     row.tabIndex = 0;
@@ -2283,9 +2350,9 @@ function logResultCards(items, needle, list = el("div", "lq-result-list"), opts 
           values,
           append(
             el("div", "lq-result-actions"),
-            btn("打开日志详情", () => eventDetails(item)),
-            btn("✨ AI 排查", () => eventDetails(item, { autoExplain: "diagnose" }), "ld-btn-ai"),
-            btn("译 翻译", () => eventDetails(item, { autoExplain: "translate" }), "ld-btn-trans"),
+            btn("打开日志详情", () => eventDetails(item, itemNavOpts)),
+            btn("✨ AI 排查", () => eventDetails(item, { ...itemNavOpts, autoExplain: "diagnose" }), "ld-btn-ai"),
+            btn("译 翻译", () => eventDetails(item, { ...itemNavOpts, autoExplain: "translate" }), "ld-btn-trans"),
           ),
         );
       }

@@ -2128,8 +2128,56 @@ button.log-export:not(:disabled) {
 }
 
 /* v0.4.5: 日志详情抽屉重构（通栏等宽代码块、堆栈高亮/折叠、AI 翻译与排查卡片） */
-dialog.modal-drawer.modal-drawer-wide {
-  width: min(1140px, 88vw) !important;
+/* v0.4.6.3: 默认固定加宽抽屉视图、顶部上下条导航及宽屏双列字段网格 */
+dialog.modal-drawer {
+  width: min(1140px, 78vw) !important;
+}
+dialog.modal-drawer.modal-drawer-compact {
+  width: min(780px, 58vw) !important;
+}
+@media (max-width: 1366px) {
+  dialog.modal-drawer:not(.modal-drawer-compact) {
+    width: min(1040px, 86vw) !important;
+  }
+}
+.modal-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.ld-nav-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ld-nav-btn {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  border-radius: 6px !important;
+  white-space: nowrap !important;
+}
+.ld-nav-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ld-nav-pos {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--rd-muted, #64748b);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+@media (min-width: 960px) {
+  dialog.modal-drawer:not(.modal-drawer-compact) .ld-fields-pairs {
+    grid-template-columns: minmax(100px, 14%) minmax(0, 36%) minmax(100px, 14%) minmax(0, 36%);
+  }
+  dialog.modal-drawer:not(.modal-drawer-compact) .ld-fields-pairs dd:nth-of-type(odd) {
+    padding-right: 18px;
+  }
 }
 .ld-meta-bar {
   display: flex;

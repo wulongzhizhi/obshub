@@ -37,7 +37,7 @@ MEMORY_TTL_OK_SEC = 6 * 3600
 MEMORY_TTL_FALLBACK_SEC = 180
 DB_TTL_OK_SEC = 24 * 3600
 DB_TTL_FALLBACK_SEC = 300
-LLM_TRACE_TIMEOUT_SEC = 10.0
+LLM_TRACE_TIMEOUT_SEC = 25.0
 JAEGER_FETCH_TIMEOUT_SEC = 2.5
 MAX_CONCURRENT_LLM = 3
 
@@ -325,7 +325,10 @@ def analyze_trace_profile(trace_doc: dict) -> tuple[dict, int]:
     int_pct = round(min(100.0, int_http_us * 100.0 / total_us), 1)
 
     # Primary bottleneck classification for fingerprint & deterministic summary
-    if n_plus_one and (n_plus_one[0]["count"] >= 10 or n_plus_one[0]["pct_of_trace"] >= 25.0):
+    if n_plus_one and (
+        n_plus_one[0]["pct_of_trace"] >= 15.0
+        or (n_plus_one[0]["count"] >= 20 and n_plus_one[0]["total_ms"] >= 200.0)
+    ):
         primary_type = "N+1 循环查库" if n_plus_one[0]["category"] == "db" else "循环远程调用/N+1"
     elif es_refresh_count >= 2 and es_refresh_us * 100.0 / total_us >= 15.0:
         primary_type = "同步刷新/频繁IO"

@@ -45,7 +45,7 @@ MEMORY_TTL_OK_SEC = 6 * 3600
 MEMORY_TTL_FALLBACK_SEC = 180
 DB_TTL_OK_SEC = 24 * 3600
 DB_TTL_FALLBACK_SEC = 300
-LLM_EXPLAIN_TIMEOUT_SEC = 10.0
+LLM_EXPLAIN_TIMEOUT_SEC = 25.0
 EVIDENCE_TIMEOUT_SEC = 1.5
 MAX_CONCURRENT_LLM = 3
 MAX_COMPACT_CHARS = 1400
@@ -784,7 +784,7 @@ def _invoke_light_llm(llm_cfg: dict, sys_prompt: str, user_prompt: str, timeout_
     api_url = str(llm_cfg["api_url"]).rstrip("/")
     api_key = str(llm_cfg.get("api_key") or "")
     model = str(llm_cfg["model"])
-    max_tokens = 280 if mode == "translate" else 760
+    max_tokens = 600 if mode == "translate" else 1200
 
     if api_type == "ollama":
         url = api_url if api_url.endswith("/api/chat") else f"{api_url}/api/chat"

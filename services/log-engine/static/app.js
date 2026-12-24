@@ -1875,15 +1875,30 @@ async function eventDetails(item, opts = {}) {
 
     explainBusy = true;
     aiPanel.hidden = false;
-    aiPanel.replaceChildren(
-      el(
-        "div",
-        "ld-ai-loading",
-        mode === "translate"
-          ? "正在极速翻译报错正文与关键字段…"
-          : "正在以 10 年资深 SRE 视角只读联查近 15m 频次、上下文日志与关联链路…",
-      ),
-    );
+    const stages =
+      mode === "translate"
+        ? ["AI 翻译中…", "AI 翻译中，正在整理关键字段…"]
+        : [
+            "AI 排查中，正在分析日志与关联上下文…",
+            "AI 排查中，正在定位根因与排查步骤…",
+            "AI 排查中，正在生成优化建议（首次分析后自动缓存）…",
+          ];
+    const startMs = Date.now();
+    const loadingBox = el("div", "ld-ai-loading-box");
+    const loadingRow = el("div", "ld-ai-loading");
+    const spinner = el("span", "ld-ai-spinner");
+    const textNode = el("span", "ld-ai-loading-txt", stages[0]);
+    const timerNode = el("span", "ld-ai-loading-sec", "0s");
+    loadingRow.append(spinner, textNode, timerNode);
+    const skel = append(el("div", "ld-ai-skel"), el("i"), el("i"));
+    loadingBox.append(loadingRow, skel);
+    aiPanel.replaceChildren(loadingBox);
+    const tick = setInterval(() => {
+      const sec = Math.floor((Date.now() - startMs) / 1000);
+      timerNode.textContent = sec + "s";
+      const idx = sec >= 8 ? Math.min(2, stages.length - 1) : sec >= 3 ? Math.min(1, stages.length - 1) : 0;
+      textNode.textContent = stages[idx];
+    }, 500);
 
     try {
       const f = event.fields || {};
@@ -1911,6 +1926,7 @@ async function eventDetails(item, opts = {}) {
         el("div", "ld-ai-error", "解读失败：" + (err && err.message ? err.message : String(err))),
       );
     } finally {
+      clearInterval(tick);
       explainBusy = false;
     }
   };

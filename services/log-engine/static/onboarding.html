@@ -947,6 +947,8 @@
         `OTEL_SERVICE_NAME=${svc}`,
         `OTEL_RESOURCE_ATTRIBUTES=deployment.environment=${state.env}`,
         `OTEL_EXPORTER_OTLP_ENDPOINT=${eps.http || eps.grpc || "http://<obshub-host>:4318"}`,
+        `# v0.4.6 日志↔链路互跳必配（Java Logback/Log4j2 输出 OTel MDC trace_id）：`,
+        `# %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [trace_id=%X{trace_id:-} span_id=%X{span_id:-}] %logger{36} - %msg%n`,
       ].join("\n");
     } else {
       otelWrap.style.display = "none";

@@ -2,6 +2,20 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.6] - 2026-12-24
+
+### 链路降噪与关联修复、日志 SRE 深度排查升级、链路慢请求 AI 诊断（OpenSpec `fix-trace-correlation-and-sre-ai-log-trace-diagnosis`）
+- **日志「译 中文翻译」与「✨ AI 深度排查」彻底分离（`services/log-engine/engine/ai_log_explainer.py`, `services/log-engine/static/app.js`, `services/log-engine/static/style.css`, `services/log-engine/yxl_embed.css`）**：
+  - `translate` 模式零外部查询，仅返回一句话精准中文含义 + 关键字段/错误码拆解，渲染为紧凑蓝紫翻译卡片；
+  - `diagnose` 模式升级为 10 年资深 DevOps / SRE 架构师 Prompt，并以**严格只读权限 + 单路 1.5s 超时预算**并发采集 4 路轻量证据（近 15m 同服务频次、前后 `±30s` 最多 5 条上下文日志、关联 Jaeger 链路最多 2 条、同服务近 5m VictoriaMetrics 指标），输出「故障定性」「只读证据链」「可能根因」「立即止血排查」「治本改造建议」「预期收益与防复发效果」；
+  - 增强本地规则降级解析，支持第三方开放平台 JSON 错误码（如钉钉 `errcode: 60121`）识别，并透明展示降级原因。
+- **链路追踪确定性卡点分析 + AI 性能排查（`services/log-engine/engine/ai_trace_explainer.py`, `services/log-engine/app.py`, `services/n9e-extension/trace-console.html`）**：
+  - 瀑布图详情头下方 0ms 本地渲染 **「⚡ 卡点速览条」**（零 LLM 成本自动识别 N+1 循环 SQL/HTTP 热点、最大独占耗时 Self-Time、DB 与外部第三方耗时占比及错误 Span）；
+  - 新增无锁只读接口 `POST /rd/ai/trace-explain`（SQLite/MySQL 缓存表 `rd_ai_trace_explains` + L1 LRU + `singleflight` + `BoundedSemaphore(3)`）与瀑布图 **「✨ AI 性能排查」** 卡片，精准指出卡点位置、可执行优化方案、预期收益与长效防退化治理。
+- **OTel 链路降噪补全与 Log ↔ Trace 断链治理（`deploy/otel-collector.yaml`, `services/log-engine/engine/logdata.py`, `services/log-engine/static/app.js`, `services/log-engine/static/onboarding.html`）**：
+  - 过滤 OTLP 自追踪回环 Span（`:4317` / `:4318/v1/traces`）并扩充高频轮询 Worker 标记（异常仍 100% 保留）；
+  - 入库清洗 `unavailable` / `null` / `-` 等无效 `trace_id`；日志详情识别非 OTel 36 位业务 UUID，避免盲跳 Jaeger 报 400 并提供 Java Logback `%X{trace_id}` 一键复制模板。
+
 ## [v0.4.5] - 2026-12-24
 
 ### 日志详情抽屉体验重构与低负载「一键翻译 / AI 排查思路」

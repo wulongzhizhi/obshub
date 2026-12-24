@@ -37,6 +37,7 @@ import agent_setup  # noqa: E402
 import ai_alert_diagnoser  # noqa: E402
 import ai_chat_archive  # noqa: E402  # v0.4.2: AI 会话超 30 条自动归档与删除审计 BFF
 import ai_log_explainer  # noqa: E402  # v0.4.5: 单日志轻量 AI 中文翻译与排查思路引擎（L1/L2 指纹缓存 + 无锁 LLM 调用）
+import ai_trace_explainer  # noqa: E402  # v0.4.6: 分布式链路确定性卡点分析与 10 年 SRE 性能 AI 排查引擎
 import alert_wizard  # noqa: E402
 import catalog  # noqa: E402
 import collector_hub  # noqa: E402
@@ -155,6 +156,7 @@ def init_db() -> None:
                     conn.execute_native(alert_wizard.MYSQL_SCHEMA)
                     conn.execute_native(ai_alert_diagnoser.MYSQL_SCHEMA)
                     conn.execute_native(ai_log_explainer.MYSQL_SCHEMA)
+                    conn.execute_native(ai_trace_explainer.MYSQL_SCHEMA)
                     for arch_ddl in ai_chat_archive.MYSQL_SCHEMAS:
                         conn.execute_native(arch_ddl)
                     for heal_ddl in self_healing.MYSQL_SCHEMAS:
@@ -165,6 +167,7 @@ def init_db() -> None:
                     conn.execute(alert_wizard.MYSQL_SCHEMA)
                     conn.execute(ai_alert_diagnoser.MYSQL_SCHEMA)
                     conn.execute(ai_log_explainer.MYSQL_SCHEMA)
+                    conn.execute(ai_trace_explainer.MYSQL_SCHEMA)
                     for arch_ddl in ai_chat_archive.MYSQL_SCHEMAS:
                         conn.execute(arch_ddl)
                     for heal_ddl in self_healing.MYSQL_SCHEMAS:
@@ -185,7 +188,7 @@ def init_db() -> None:
         conn = open_db()
         try:
             conn.executescript(MINIMAL_CORE_SCHEMA)
-            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser, ai_log_explainer, ai_chat_archive, self_healing):
+            for mod in (logdata, sysinput, ops, agent_setup, collector_hub, dashboard_stats, onboarding, alert_wizard, ai_alert_diagnoser, ai_log_explainer, ai_trace_explainer, ai_chat_archive, self_healing):
                 if hasattr(mod, "SCHEMA"):
                     conn.executescript(mod.SCHEMA)
             if hasattr(dataflow, "ensure_schema"):
@@ -494,9 +497,9 @@ class SlimHandler(BaseHTTPRequestHandler):
 
         # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)
         if path.startswith("/rd/"):
-            # v0.4.5: 单日志 AI 解读接口独立于全局 _db_guard() 之外执行，
-            # 仅在极短缓存/配置读写时短暂持锁，确保外部 LLM HTTP I/O 绝不阻塞日志查询与入库线程。
-            if method == "POST" and path == "/rd/ai/log-explain":
+            # v0.4.5/v0.4.6: 单日志与单链路 AI 解读接口独立于全局 _db_guard() 之外执行，
+            # 仅在极短缓存/配置读写时短暂持锁，确保外部只读证据与 LLM HTTP I/O 绝不阻塞日志查询与入库线程。
+            if method == "POST" and path in ("/rd/ai/log-explain", "/rd/ai/trace-explain"):
                 try:
                     body = _read_json_body(self)
                     auth_hdr = self.headers.get("Authorization", "")
@@ -509,11 +512,18 @@ class SlimHandler(BaseHTTPRequestHandler):
                             finally:
                                 c.close()
 
-                    res = ai_log_explainer.explain_log(
-                        body if isinstance(body, dict) else {},
-                        db_runner=_short_db_runner,
-                        auth_header=auth_hdr,
-                    )
+                    if path == "/rd/ai/log-explain":
+                        res = ai_log_explainer.explain_log(
+                            body if isinstance(body, dict) else {},
+                            db_runner=_short_db_runner,
+                            auth_header=auth_hdr,
+                        )
+                    else:
+                        res = ai_trace_explainer.explain_trace(
+                            body if isinstance(body, dict) else {},
+                            db_runner=_short_db_runner,
+                            auth_header=auth_hdr,
+                        )
                     self._send_json(200, res)
                 except Exception as exc:
                     st, err_payload = _extract_error_payload(exc)

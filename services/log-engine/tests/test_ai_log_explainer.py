@@ -260,6 +260,57 @@ class TestAiLogExplainer(unittest.TestCase):
         self.assertGreaterEqual(len(res["probable_causes"]), 2)
         self.assertGreaterEqual(len(res["check_steps"]), 2)
 
+    def test_translate_and_diagnose_are_distinct_for_dingtalk_60121_and_trace_sanitizer(self):
+        import logdata as ld
+
+        dingtalk_log = (
+            "2026-12-24 15:32:23.850 [ConsumeMessageThread_todo-remind-consumer-group-v2_5] ERROR topsdk - [logApiError,50] - "
+            '2026-12-24 15:32:23.850^_^dingtalk^_^dingtalk.oapi.v2.user.getbymobile^_^172.17.124.146^_^Linux^_^4330^_'
+            '^https://oapi.dingtalk.com/topapi/v2/user/getbymobile^_^access_token=cbbabc9d07e03e7db494ec9dc6563db2&mobile=14000000651^_'
+            '^{"errcode":60121,"errmsg":"找不到该用户","request_id":"16kp69scrvomb"}'
+        )
+        fake_ev = lambda **_kw: {
+            "freq_15m": 42,
+            "affected_hosts": 1,
+            "context_logs": [{"ts": "2026-12-24T07:32:20Z", "level": "ERROR", "message": "retry"}],
+            "related_traces": [],
+            "metrics_summary": {},
+            "badges": ["近15m同服务告警日志 42 条 / 1 台主机"],
+        }
+        r_trans = ai_log_explainer.explain_log(
+            {"mode": "translate", "message": dingtalk_log, "env": "test", "service": "lms-admin-test"},
+            db_runner=self._run_db,
+            n9e_llm_fetch_fn=lambda _: [],
+            evidence_fn=fake_ev,
+        )
+        r_diag = ai_log_explainer.explain_log(
+            {"mode": "diagnose", "message": dingtalk_log, "env": "test", "service": "lms-admin-test"},
+            db_runner=self._run_db,
+            n9e_llm_fetch_fn=lambda _: [],
+            evidence_fn=fake_ev,
+        )
+        # Translate mode must NOT collect external evidence or emit SRE long-term fixes
+        self.assertEqual(r_trans["evidence_badges"], [])
+        self.assertEqual(r_trans["long_term_fixes"], [])
+        self.assertGreaterEqual(len(r_trans["key_fields"]), 2)
+        self.assertIn("60121", r_trans["translation"])
+
+        # Diagnose mode must classify as business dirty data with concrete fixes & expected impact
+        self.assertEqual(r_diag["fault_category"], "业务脏数据")
+        self.assertGreaterEqual(len(r_diag["evidence_badges"]), 1)
+        self.assertGreaterEqual(len(r_diag["long_term_fixes"]), 2)
+        self.assertIn("90%", r_diag["expected_impact"])
+        self.assertNotEqual(r_trans["translation"], r_diag["summary"])
+
+        # Verify logdata.clean_event strips invalid placeholder trace_id like 'unavailable'
+        _, _, _, cleaned_tid, _, _ = ld.clean_event(
+            {"message": "test", "level": "ERROR", "trace_id": "unavailable"},
+            {},
+            set(),
+            "2026-12-24T07:32:23Z",
+        )
+        self.assertEqual(cleaned_tid, "")
+
     def test_http_endpoint_end_to_end(self):
         orig_state = log_app.STATE_DIR
         orig_secret = os.environ.get("OBSHUB_BRIDGE_SECRET")

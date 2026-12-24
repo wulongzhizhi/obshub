@@ -1699,6 +1699,147 @@ function buildLogFieldsSection(event) {
   return section;
 }
 
+// v0.4.6: 校验是否为合法 OTel 16/32 位十六进制 TraceID（排除业务 36 位带连字符 UUID，避免跳 Jaeger 报 400）
+function isValidOtelTraceId(id) {
+  const s = String(id || "").trim();
+  return /^[0-9a-f]{16}(?:[0-9a-f]{16})?$/i.test(s) && !/^0+$/.test(s);
+}
+
+const LOGBACK_OTEL_SNIPPET =
+  "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [trace_id=%X{trace_id:-} span_id=%X{span_id:-}] %logger{36} - %msg%n";
+
+function renderExplainResultToPanel(aiPanel, data, mode, onRetry) {
+  aiPanel.hidden = false;
+  aiPanel.replaceChildren();
+  aiPanel.classList.toggle("is-translate-mode", mode === "translate");
+
+  const header = el("div", "ld-ai-head");
+  const left = el("div", "ld-ai-title-wrap");
+  if (mode === "translate") {
+    left.append(
+      el(
+        "span",
+        "ld-ai-badge " + (data.llm_used ? "is-llm" : "is-rule"),
+        data.llm_used ? "译 中文翻译" + (data.llm_model ? " · " + data.llm_model : "") : "译 本地规则翻译",
+      ),
+    );
+  } else {
+    left.append(
+      el(
+        "span",
+        "ld-ai-badge " + (data.llm_used ? "is-llm" : "is-rule"),
+        data.llm_used ? "✨ SRE 深度排查" + (data.llm_model ? " · " + data.llm_model : "") : "本地规则降级排查",
+      ),
+    );
+    if (data.fault_category) {
+      left.append(el("span", "ld-ai-badge is-cat", data.fault_category));
+    }
+  }
+  if (!data.llm_used && data.degrade_reason) {
+    const reasonLabel = {
+      no_llm_configured: "未配置大模型",
+      degraded_timeout: "大模型超时已降级",
+      degraded_busy: "并发限流已降级",
+      degraded_error: "大模型响应异常已降级",
+    }[data.degrade_reason] || data.degrade_reason;
+    left.append(el("span", "ld-ai-meta-tag is-warn", reasonLabel));
+  }
+  if (data.cached) {
+    const layerMap = { client: "本地缓存", memory: "内存缓存", db: "指纹缓存", inflight: "并发复用" };
+    left.append(el("span", "ld-ai-meta-tag", "⚡ " + (layerMap[data.cache_layer] || "已命中缓存")));
+  }
+  if (typeof data.latency_ms === "number") {
+    left.append(el("span", "ld-ai-meta-tag", data.latency_ms + " ms"));
+  }
+  if (data.redaction_count > 0) {
+    left.append(el("span", "ld-ai-meta-tag", "已脱敏 " + data.redaction_count + " 处"));
+  }
+
+  const actions = el("div", "ld-ai-actions");
+  const retryBtn = btn("刷新", () => onRetry(mode, true), "ld-mini-btn");
+  const hideBtn = btn("收起", () => { aiPanel.hidden = true; }, "ld-mini-btn");
+  actions.append(retryBtn, hideBtn);
+  header.append(left, actions);
+  aiPanel.append(header);
+
+  if (data.env_mismatch_hint) {
+    aiPanel.append(el("div", "ld-ai-alert", "⚠️ " + data.env_mismatch_hint));
+  }
+
+  // Mode 1: Fast Chinese Translation (concise meaning + key_fields breakdown ONLY)
+  if (mode === "translate") {
+    if (data.translation) {
+      const blk = el("div", "ld-ai-block");
+      blk.append(el("div", "ld-ai-text ld-ai-translation", data.translation));
+      aiPanel.append(blk);
+    }
+    if (Array.isArray(data.key_fields) && data.key_fields.length) {
+      const grid = el("div", "ld-kf-grid");
+      for (const kf of data.key_fields) {
+        const chip = el("div", "ld-kf-item");
+        chip.append(el("code", "ld-kf-k", kf.field || ""), el("span", "ld-kf-v", kf.meaning || ""));
+        grid.append(chip);
+      }
+      aiPanel.append(grid);
+    }
+    return;
+  }
+
+  // Mode 2: 10-Year Senior SRE Deep Troubleshooting Card
+  if (Array.isArray(data.evidence_badges) && data.evidence_badges.length) {
+    const evBar = el("div", "ld-ev-badges");
+    for (const b of data.evidence_badges) {
+      evBar.append(el("span", "ld-ev-tag", "🔍 " + b));
+    }
+    aiPanel.append(evBar);
+  }
+
+  if (data.summary) {
+    const blk = el("div", "ld-ai-block");
+    blk.append(el("div", "ld-ai-label", "核心定性结论"), el("div", "ld-ai-text ld-ai-translation", data.summary));
+    aiPanel.append(blk);
+  }
+
+  if (Array.isArray(data.evidence_chain) && data.evidence_chain.length) {
+    const blk = el("div", "ld-ai-block");
+    const ul = el("ul", "ld-ai-list");
+    for (const e of data.evidence_chain) ul.append(el("li", "", e));
+    blk.append(el("div", "ld-ai-label", "关联只读证据链"), ul);
+    aiPanel.append(blk);
+  }
+
+  if (Array.isArray(data.probable_causes) && data.probable_causes.length) {
+    const blk = el("div", "ld-ai-block");
+    const ul = el("ul", "ld-ai-list");
+    for (const c of data.probable_causes) ul.append(el("li", "", c));
+    blk.append(el("div", "ld-ai-label", "可能根因（按可能性排序）"), ul);
+    aiPanel.append(blk);
+  }
+
+  const immediate = Array.isArray(data.immediate_actions) && data.immediate_actions.length
+    ? data.immediate_actions
+    : (data.check_steps || []);
+  if (immediate.length) {
+    const blk = el("div", "ld-ai-block");
+    const ol = el("ol", "ld-ai-list ld-ai-steps");
+    for (const s of immediate) ol.append(el("li", "", s));
+    blk.append(el("div", "ld-ai-label", "立即核查与止血动作（只读安全）"), ol);
+    aiPanel.append(blk);
+  }
+
+  if (Array.isArray(data.long_term_fixes) && data.long_term_fixes.length) {
+    const blk = el("div", "ld-ai-block");
+    const ol = el("ol", "ld-ai-list");
+    for (const f of data.long_term_fixes) ol.append(el("li", "", f));
+    blk.append(el("div", "ld-ai-label", "治本改造建议"), ol);
+    aiPanel.append(blk);
+  }
+
+  if (data.expected_impact) {
+    aiPanel.append(el("div", "ld-ai-impact", "📈 预期收益与防复发效果：" + data.expected_impact));
+  }
+}
+
 async function eventDetails(item, opts = {}) {
   // v0.4.5: 列表项已含完整正文与结构化字段时直接本地秒开抽屉，避免冗余 /rd/search/<id> 点查压力
   const hasFullPayload =
@@ -1718,69 +1859,6 @@ async function eventDetails(item, opts = {}) {
   aiPanel.hidden = true;
   let explainBusy = false;
 
-  const renderExplainResult = (data, mode) => {
-    aiPanel.hidden = false;
-    aiPanel.replaceChildren();
-
-    const header = el("div", "ld-ai-head");
-    const left = el("div", "ld-ai-title-wrap");
-    const badgeText = data.llm_used
-      ? "AI 解读" + (data.llm_model ? " · " + data.llm_model : "")
-      : "本地规则解读";
-    left.append(
-      el("span", "ld-ai-badge " + (data.llm_used ? "is-llm" : "is-rule"), badgeText),
-    );
-    if (data.cached) {
-      const layerMap = { client: "本地缓存", memory: "内存缓存", db: "指纹缓存", inflight: "并发复用" };
-      left.append(el("span", "ld-ai-meta-tag", "⚡ " + (layerMap[data.cache_layer] || "已命中缓存")));
-    }
-    if (typeof data.latency_ms === "number") {
-      left.append(el("span", "ld-ai-meta-tag", data.latency_ms + " ms"));
-    }
-    if (data.redaction_count > 0) {
-      left.append(el("span", "ld-ai-meta-tag", "已脱敏 " + data.redaction_count + " 处"));
-    }
-
-    const actions = el("div", "ld-ai-actions");
-    const retryBtn = btn("刷新解读", () => runExplain(mode, true), "ld-mini-btn");
-    const hideBtn = btn("收起", () => { aiPanel.hidden = true; }, "ld-mini-btn");
-    actions.append(retryBtn, hideBtn);
-    header.append(left, actions);
-    aiPanel.append(header);
-
-    if (data.env_mismatch_hint) {
-      aiPanel.append(el("div", "ld-ai-alert", "⚠️ " + data.env_mismatch_hint));
-    }
-
-    if (data.translation) {
-      const blk = el("div", "ld-ai-block");
-      blk.append(el("div", "ld-ai-label", "中文人话翻译"), el("div", "ld-ai-text ld-ai-translation", data.translation));
-      aiPanel.append(blk);
-    }
-
-    if (data.summary && data.summary !== data.translation) {
-      const blk = el("div", "ld-ai-block");
-      blk.append(el("div", "ld-ai-label", "核心判断"), el("div", "ld-ai-text", data.summary));
-      aiPanel.append(blk);
-    }
-
-    if (Array.isArray(data.probable_causes) && data.probable_causes.length) {
-      const blk = el("div", "ld-ai-block");
-      const ul = el("ul", "ld-ai-list");
-      for (const c of data.probable_causes) ul.append(el("li", "", c));
-      blk.append(el("div", "ld-ai-label", "可能原因"), ul);
-      aiPanel.append(blk);
-    }
-
-    if (Array.isArray(data.check_steps) && data.check_steps.length) {
-      const blk = el("div", "ld-ai-block");
-      const ol = el("ol", "ld-ai-list ld-ai-steps");
-      for (const s of data.check_steps) ol.append(el("li", "", s));
-      blk.append(el("div", "ld-ai-label", "排查步骤"), ol);
-      aiPanel.append(blk);
-    }
-  };
-
   const runExplain = async (mode = "diagnose", forceRefresh = false) => {
     if (explainBusy) return;
     const rawMessage = String(event.message || "").trim();
@@ -1788,17 +1866,23 @@ async function eventDetails(item, opts = {}) {
       toast("该日志正文为空");
       return;
     }
-    const clientKey = logClientExplainKey(event, mode);
+    const clientKey = "v2||" + logClientExplainKey(event, mode);
     if (!forceRefresh && logExplainClientCache.has(clientKey)) {
       const cached = { ...logExplainClientCache.get(clientKey), cached: true, cache_layer: "client", latency_ms: 0 };
-      renderExplainResult(cached, mode);
+      renderExplainResultToPanel(aiPanel, cached, mode, runExplain);
       return;
     }
 
     explainBusy = true;
     aiPanel.hidden = false;
     aiPanel.replaceChildren(
-      el("div", "ld-ai-loading", mode === "translate" ? "正在翻译报错正文…" : "正在结合环境与服务上下文生成排查思路…"),
+      el(
+        "div",
+        "ld-ai-loading",
+        mode === "translate"
+          ? "正在极速翻译报错正文与关键字段…"
+          : "正在以 10 年资深 SRE 视角只读联查近 15m 频次、上下文日志与关联链路…",
+      ),
     );
 
     try {
@@ -1809,6 +1893,8 @@ async function eventDetails(item, opts = {}) {
         message: rawMessage,
         level: event.level || "",
         store_name: event.store_name || "",
+        ts: event.ts || "",
+        trace_id: event.trace_id || "",
         env: f.env || "",
         service: f.service_name || f.service || "",
         host: f.server_name || f.host || "",
@@ -1819,7 +1905,7 @@ async function eventDetails(item, opts = {}) {
         if (firstKey !== undefined) logExplainClientCache.delete(firstKey);
       }
       logExplainClientCache.set(clientKey, data);
-      renderExplainResult(data, mode);
+      renderExplainResultToPanel(aiPanel, data, mode, runExplain);
     } catch (err) {
       aiPanel.replaceChildren(
         el("div", "ld-ai-error", "解读失败：" + (err && err.message ? err.message : String(err))),
@@ -1829,7 +1915,7 @@ async function eventDetails(item, opts = {}) {
     }
   };
 
-  const diagBtn = btn("✨ AI 排查思路", () => runExplain("diagnose", false), "ld-btn-ai");
+  const diagBtn = btn("✨ AI 深度排查", () => runExplain("diagnose", false), "ld-btn-ai");
   const transBtn = btn("译 中文翻译", () => runExplain("translate", false), "ld-btn-trans");
   tools.append(diagBtn, transBtn);
 
@@ -1868,7 +1954,9 @@ async function eventDetails(item, opts = {}) {
   });
   tools.append(openAlertBtn);
   const t = pageOfKind("trace");
-  if (event.trace_id && t)
+  const cleanTid = String(event.trace_id || "").trim();
+  const hasOtelTid = isValidOtelTraceId(cleanTid);
+  if (cleanTid && t) {
     tools.append(
       btn("查看同一追踪 ID", () => {
         dialog.close();
@@ -1879,15 +1967,20 @@ async function eventDetails(item, opts = {}) {
         history.pushState(
           {},
           "",
-          queryURL(uri(t), { trace_id: event.trace_id, ...win }),
+          queryURL(uri(t), { trace_id: cleanTid, ...win }),
         );
         showPage();
       }),
-      btn("耗时瀑布图 ↗", () => {
-        dialog.close();
-        openWaterfall(event.trace_id);
-      }),
     );
+    if (hasOtelTid) {
+      tools.append(
+        btn("耗时瀑布图 ↗", () => {
+          dialog.close();
+          openWaterfall(cleanTid);
+        }),
+      );
+    }
+  }
   tools.append(
     btn("下载此条记录", () => jsonDownload("log-" + event.id + ".json", event)),
   );
@@ -1999,7 +2092,23 @@ async function eventDetails(item, opts = {}) {
   const metaBar = buildLogMetaBar(event);
   const fieldsSection = buildLogFieldsSection(event);
 
-  modal("日志详情", tools, metaBar, aiPanel, msgSection, fieldsSection);
+  // v0.4.6: 若日志携带非 OTel 36 位业务 UUID，给出友好引导条（避免跳 Jaeger 400）并提供 Logback %X{trace_id} 一键复制
+  const extraNodes = [tools, metaBar];
+  if (cleanTid && !hasOtelTid && cleanTid.toLowerCase() !== "unavailable") {
+    const tip = el("div", "ld-trace-uuid-tip");
+    tip.append(
+      el(
+        "span",
+        "",
+        "💡 当前 trace_id 为业务 UUID（非 OTel 32 位 TraceID），无法直接查 Jaeger 瀑布图；在 Java Logback 中配置 %X{trace_id} 即可一键互跳。",
+      ),
+      btn("复制 Logback 模板", () => copyText(LOGBACK_OTEL_SNIPPET).then(() => toast("已复制 Logback %X{trace_id} 模板")), "ld-mini-btn"),
+    );
+    extraNodes.push(tip);
+  }
+  extraNodes.push(aiPanel, msgSection, fieldsSection);
+
+  modal("日志详情", ...extraNodes);
 
   if (opts && opts.autoExplain) {
     runExplain(opts.autoExplain, false);

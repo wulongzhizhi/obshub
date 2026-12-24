@@ -610,7 +610,10 @@ def clean_event(item, tpl, drops, stamp, source_fields=None):
         level = "WARN"
     if level not in LEVELS:
         fail("未知日志级别")
-    trace = text_field(item.get("trace_id", ""), "trace_id", 256, empty=True)
+    trace = text_field(item.get("trace_id", ""), "trace_id", 256, empty=True).strip()
+    # v0.4.6: 清洗无效占位 trace_id（如 unavailable / null / -），避免污染关联检索与 Jaeger 400 报错
+    if trace.lower() in ("unavailable", "unknown", "none", "null", "nil", "n/a", "undefined", "-"):
+        trace = ""
     ts = iso(item["ts"]) if "ts" in item else stamp
     fields = item.get("fields", {})
     if not isinstance(fields, dict) or len(fields) > 128:

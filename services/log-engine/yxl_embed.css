@@ -1574,3 +1574,38 @@ html[data-n9e-theme="dark"] .ld-mini-btn.is-active {
   border-color: #9470ff !important;
   color: #d8ccff !important;
 }
+/* v0.4.6: 浅色模式下翻译轻卡片、故障定性徽标、只读证据、预期收益与 UUID 引导条配色 */
+html[data-n9e-theme="light"] .ld-ai-card.is-translate-mode {
+  background: #f4f9ff !important;
+  border-color: #c5dffb !important;
+}
+html[data-n9e-theme="light"] .ld-ai-badge.is-cat {
+  background: #fdecec !important;
+  color: #c81e1e !important;
+}
+html[data-n9e-theme="light"] .ld-ai-meta-tag.is-warn {
+  background: #fff4d6 !important;
+  color: #92400e !important;
+}
+html[data-n9e-theme="light"] .ld-kf-item {
+  background: #ffffff !important;
+  border-color: #d8e3f2 !important;
+  color: #1e293b !important;
+}
+html[data-n9e-theme="light"] .ld-kf-k {
+  color: #1d4ed8 !important;
+}
+html[data-n9e-theme="light"] .ld-ev-tag {
+  background: #e8f3ff !important;
+  color: #0369a1 !important;
+}
+html[data-n9e-theme="light"] .ld-ai-impact {
+  background: #ecfdf5 !important;
+  border-color: #86efac !important;
+  color: #065f46 !important;
+}
+html[data-n9e-theme="light"] .ld-trace-uuid-tip {
+  background: #f0f7ff !important;
+  border-color: #bfdbfe !important;
+  color: #1e3a8a !important;
+}

@@ -12,11 +12,20 @@ processors:
     limit_mib: 384
     spike_limit_mib: 96
 
-  # 过滤高频无价值的健康检查与短耗时 (<5ms) JDBC/事务/连接池噪声 Span
+  # v0.4.6: 标记高频定时轮询/批处理任务 Span，正常执行时由 tail_sampling 排除（异常 100% 保留）
+  transform/tag-noisy-jobs:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["obshub.noisy_job"], "true") where IsMatch(name, "^[A-Za-z0-9_]+(XxlJob|BusinessJob|EventJobs|ScanWorker|EventPublisher|SyncDispatcher|SyncJob)\\.")
+
+  # v0.4.6: 过滤 OTLP 自追踪回环（/v1/traces）、高频健康检查与短耗时 (<5ms) JDBC/事务噪声 Span
   filter/drop-noise:
     error_mode: ignore
     traces:
       span:
+        - 'IsMatch(attributes["url.full"], ":431[78](/v1/traces)?$") or IsMatch(attributes["http.url"], ":431[78](/v1/traces)?$")'
         - 'parent_span_id == SpanID(0x0000000000000000) and status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 50000000 and (name == "PING" or name == "Commit")'
         - 'status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 5000000 and (name == "Set variable ''autocommit''" or name == "Get variable ''@@session.transaction_read_only''" or name == "Set transaction isolation" or name == "Set transaction access mode ''read-only''" or name == "Commit" or name == "Rollback" or name == "Prepare statement" or name == "Ping")'
 
@@ -103,7 +112,7 @@ service:
     # 链路明细通道（独立尾采样写入 Jaeger，不受指标远端写入抖动影响）
     traces/jaeger:
       receivers: [otlp]
-      processors: [memory_limiter, filter/drop-noise, tail_sampling, batch]
+      processors: [memory_limiter, transform/tag-noisy-jobs, filter/drop-noise, tail_sampling, batch]
       exporters: [otlp/jaeger]
     # 全量去噪调用链实时聚合为 RED 指标（不经 tail_sampling 避免 QPS/错误率失真）
     traces/spanmetrics:

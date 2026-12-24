@@ -598,6 +598,76 @@
     display: none;
     z-index: 200;
   }
+  /* v0.4.6: 0ms 确定性卡点速览条 & 10年 SRE AI 性能排查卡片 */
+  .btn-ai-trace {
+    background: linear-gradient(135deg, #6c53b1, #4f46e5) !important;
+    color: #fff !important;
+    border-color: #6c53b1 !important;
+    font-weight: 600 !important;
+  }
+  .btn-ai-trace:hover { filter: brightness(1.08); }
+  .trace-bn-ribbon {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--sub-bg);
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .bn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .bn-pill.is-hot { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
+  .bn-pill.is-warn { background: rgba(245, 158, 11, 0.16); color: #b45309; }
+  .bn-pill.is-info { background: rgba(108, 83, 177, 0.14); color: #5b37c2; }
+  html[data-n9e-theme="dark"] .bn-pill.is-hot { color: #fca5a5; }
+  html[data-n9e-theme="dark"] .bn-pill.is-warn { color: #fcd34d; }
+  html[data-n9e-theme="dark"] .bn-pill.is-info { color: #d8ccff; }
+  .bn-summary-txt { color: var(--text); min-width: 0; flex: 1 1 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trace-ai-card {
+    margin: 10px 16px 0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(108, 83, 177, 0.32);
+    background: #faf8ff;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.6;
+    flex-shrink: 0;
+    max-height: 44vh;
+    overflow-y: auto;
+  }
+  html[data-n9e-theme="dark"] .trace-ai-card {
+    background: rgba(108, 83, 177, 0.11);
+    border-color: rgba(148, 112, 255, 0.36);
+  }
+  .tai-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .tai-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tai-badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #ede6ff; color: #5b37c2; }
+  .tai-badge.is-cat { background: rgba(239, 68, 68, 0.13); color: #c81e1e; }
+  .tai-badge.is-rule { background: #e6f4ff; color: #0369a1; }
+  html[data-n9e-theme="dark"] .tai-badge { background: rgba(148, 112, 255, 0.25); color: #d8ccff; }
+  html[data-n9e-theme="dark"] .tai-badge.is-cat { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+  html[data-n9e-theme="dark"] .tai-badge.is-rule { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
+  .tai-meta { font-size: 11px; color: var(--muted); padding: 1px 6px; border-radius: 4px; background: rgba(148, 163, 184, 0.15); }
+  .tai-headline { font-weight: 700; font-size: 13px; margin: 4px 0 8px; }
+  .tai-sec { margin-top: 8px; }
+  .tai-sec-t { font-size: 11.5px; font-weight: 700; color: #5b37c2; margin-bottom: 4px; }
+  html[data-n9e-theme="dark"] .tai-sec-t { color: #c4b5fd; }
+  .tai-list { margin: 0; padding-left: 18px; }
+  .tai-list li + li { margin-top: 4px; }
+  .tai-impact { margin-top: 8px; padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); font-size: 12px; }
+  .tai-diff { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; margin-right: 5px; background: rgba(108, 83, 177, 0.14); color: #5b37c2; }
+  html[data-n9e-theme="dark"] .tai-diff { color: #d8ccff; }
 </style>
 </head>
 <body>
@@ -674,10 +744,13 @@
             <button class="view-tab active" id="tabWaterfall" onclick="switchView('waterfall')">瀑布图</button>
             <button class="view-tab" id="tabStats" onclick="switchView('stats')">统计表</button>
           </div>
+          <button class="btn-xs btn-ai-trace" id="traceAiBtn" onclick="runTraceAiExplain(false)" title="由 10 年 SRE/性能优化专家分析慢请求卡点、N+1、优化方案与防复发收益">✨ AI 性能排查</button>
           <button class="btn-xs" onclick="openRelatedLogs()">关联日志</button>
           <button class="btn-xs" onclick="openAlertWizardForTrace()" title="基于当前服务与端点一键配置零代码告警" style="display:inline-flex;align-items:center;gap:4px;"><svg class="ico" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警</span></button>
         </div>
       </div>
+      <div class="trace-bn-ribbon" id="traceBottleneckBar" style="display:none"></div>
+      <div class="trace-ai-card" id="traceAiPanel" style="display:none"></div>
       <div class="detail-body" id="detailBody">
         <div class="empty-state">请在左侧选择一条 Trace 查看瀑布图与 Span 详情</div>
       </div>
@@ -1396,6 +1469,16 @@ function renderSelectedTrace() {
   const { roots, nodes, map } = buildSpanTree(t);
   window.__currentSpanMap = map;
   window.__currentTraceSummary = t;
+  renderBottleneckRibbon(t, nodes);
+  const aiPanel = document.getElementById("traceAiPanel");
+  if (aiPanel) {
+    if (window.__traceAiCache && window.__traceAiCache.has(t.traceID)) {
+      renderTraceAiCard(window.__traceAiCache.get(t.traceID));
+    } else {
+      aiPanel.style.display = "none";
+      aiPanel.innerHTML = "";
+    }
+  }
 
   const body = document.getElementById("detailBody");
   if (currentView === "stats") {
@@ -1638,6 +1721,182 @@ function pickEnvStoreIds(stores, env, svc) {
 }
 
 let relatedLogsLoading = false;
+
+// v0.4.6: 0ms 纯前端确定性卡点分析 + 10年 SRE AI 性能排查（严格只读、L0 缓存）
+window.__traceAiCache = new Map();
+let traceAiBusy = false;
+
+function renderBottleneckRibbon(t, nodes) {
+  const bar = document.getElementById("traceBottleneckBar");
+  if (!bar || !t || !nodes || !nodes.length) return;
+  const totalUs = Math.max(1, t.totalUs || 1);
+  let dbUs = 0, extUs = 0;
+  const groups = new Map();
+  let topSelf = nodes[0];
+
+  for (const n of nodes) {
+    if (n.selfUs > topSelf.selfUs) topSelf = n;
+    const tmap = {};
+    for (const tg of (n.span && n.span.tags) || []) tmap[tg.key] = tg.value;
+    const dbSys = String(tmap["db.system"] || "").toLowerCase();
+    const rawUrl = String(tmap["url.full"] || tmap["http.url"] || "");
+    const kind = String(tmap["span.kind"] || "internal").toLowerCase();
+    let gKey = "";
+    let label = n.op;
+    let cat = "app";
+    if (dbSys) {
+      cat = "db";
+      dbUs += n.selfUs;
+      const stmt = String(tmap["db.statement"] || n.op).replace(/'[^']*'/g, "?").replace(/\b\d+\b/g, "?").replace(/\s+/g, " ").trim();
+      label = dbSys + ": " + stmt.slice(0, 72);
+      gKey = "db|" + n.svc + "|" + label;
+    } else if (kind === "client" && rawUrl) {
+      try {
+        const u = new URL(rawUrl);
+        const host = u.hostname || "";
+        const isPriv = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost|obshub-|easybiz-|im-|lms-|oa-)/i.test(host);
+        if (!isPriv) { cat = "ext"; extUs += n.selfUs; }
+        label = "HTTP " + host + u.pathname.replace(/\/[0-9a-f-]{8,}(?=\/|$)|\/\d+(?=\/|$)/gi, "/{id}").slice(0, 48);
+        gKey = "http|" + n.svc + "|" + label;
+      } catch (e) {}
+    }
+    if (gKey) {
+      const g = groups.get(gKey) || { cat, label, count: 0, durUs: 0 };
+      g.count++;
+      g.durUs += n.durationUs;
+      groups.set(gKey, g);
+    }
+  }
+
+  let topN1 = null;
+  for (const g of groups.values()) {
+    if (g.count >= 5 && (!topN1 || g.durUs > topN1.durUs)) topN1 = g;
+  }
+
+  const dbPct = Math.min(100, (dbUs * 100 / totalUs)).toFixed(0);
+  const extPct = Math.min(100, (extUs * 100 / totalUs)).toFixed(0);
+  const selfPct = Math.min(100, (topSelf.selfUs * 100 / totalUs)).toFixed(0);
+
+  const pills = [];
+  if (topN1) {
+    pills.push(`<span class="bn-pill is-hot" title="${esc(topN1.label)}">🔥 N+1 热点：${esc(topN1.label.slice(0, 46))} × ${topN1.count} 次（累计 ${esc(fmtDurUs(topN1.durUs))}）</span>`);
+  }
+  if (Number(extPct) >= 35) {
+    pills.push(`<span class="bn-pill is-warn">🌐 外部依赖占 ${extPct}%（${esc(fmtDurUs(extUs))}）</span>`);
+  }
+  if (Number(dbPct) >= 35) {
+    pills.push(`<span class="bn-pill is-warn">🗄️ 数据库占 ${dbPct}%（${esc(fmtDurUs(dbUs))}）</span>`);
+  }
+  if (t.errCount > 0) {
+    pills.push(`<span class="bn-pill is-hot">⚠ ${t.errCount} 个错误 Span</span>`);
+  }
+  if (!pills.length) {
+    pills.push(`<span class="bn-pill is-info">⚡ 最大独占卡点：${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 42))} (${esc(fmtDurUs(topSelf.selfUs))}, ${selfPct}%)</span>`);
+  }
+  bar.innerHTML = pills.join("") + `<span class="bn-summary-txt" title="点击右上角「✨ AI 性能排查」生成根因、优化方案与预期收益">最大独占 Span: ${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 56))} (${esc(fmtDurUs(topSelf.selfUs))})</span>`;
+  bar.style.display = "flex";
+}
+
+function renderTraceAiCard(data) {
+  const panel = document.getElementById("traceAiPanel");
+  if (!panel) return;
+  const layerMap = { client: "本地缓存", memory: "内存缓存", db: "指纹缓存", inflight: "并发复用" };
+  const modelBadge = data.llm_used
+    ? `<span class="tai-badge">✨ AI 性能专家${data.llm_model ? " · " + esc(data.llm_model) : ""}</span>`
+    : `<span class="tai-badge is-rule">确定性卡点分析${data.degrade_reason ? "（" + esc(data.degrade_reason) + "）" : ""}</span>`;
+  const catBadge = data.bottleneck_type ? `<span class="tai-badge is-cat">${esc(data.bottleneck_type)}</span>` : "";
+  const cacheBadge = data.cached ? `<span class="tai-meta">⚡ ${esc(layerMap[data.cache_layer] || "命中缓存")}</span>` : "";
+  const latBadge = typeof data.latency_ms === "number" ? `<span class="tai-meta">${data.latency_ms} ms</span>` : "";
+  const redBadge = data.redaction_count > 0 ? `<span class="tai-meta">已脱敏 ${data.redaction_count} 处</span>` : "";
+
+  const hotspotsHtml = (data.hotspots || []).length ? `
+    <div class="tai-sec">
+      <div class="tai-sec-t">🎯 具体卡点定位</div>
+      <ul class="tai-list">
+        ${data.hotspots.map(h => `<li><strong>${esc(h.location)}</strong>（<code>${esc(h.metric)}</code>）— ${esc(h.why_slow)}</li>`).join("")}
+      </ul>
+    </div>` : "";
+
+  const planHtml = (data.optimization_plan || []).length ? `
+    <div class="tai-sec">
+      <div class="tai-sec-t">🛠 可执行优化方案</div>
+      <ol class="tai-list">
+        ${data.optimization_plan.map(p => `<li><span class="tai-diff">难度:${esc(p.difficulty || "中")}</span>${esc(p.action)}${p.expected_gain ? ` <span style="color:var(--muted)">→ 预计收益：${esc(p.expected_gain)}</span>` : ""}</li>`).join("")}
+      </ol>
+    </div>` : "";
+
+  const impactHtml = data.expected_impact ? `<div class="tai-impact"><strong>📈 预期收益与防复发效果：</strong>${esc(data.expected_impact)}</div>` : "";
+
+  const prevHtml = (data.prevention || []).length ? `
+    <div class="tai-sec">
+      <div class="tai-sec-t">🛡 长效防退化治理</div>
+      <ul class="tai-list">${data.prevention.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+    </div>` : "";
+
+  panel.innerHTML = `
+    <div class="tai-head">
+      <div class="tai-tags">${modelBadge}${catBadge}${cacheBadge}${latBadge}${redBadge}</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn-xs" type="button" onclick="runTraceAiExplain(true)">刷新分析</button>
+        <button class="btn-xs" type="button" onclick="document.getElementById('traceAiPanel').style.display='none'">收起</button>
+      </div>
+    </div>
+    <div class="tai-headline">${esc(data.headline || "已完成调用链性能分析")}</div>
+    ${hotspotsHtml}${planHtml}${impactHtml}${prevHtml}
+  `;
+  panel.style.display = "block";
+}
+
+async function runTraceAiExplain(forceRefresh) {
+  const t = window.__currentTraceSummary || traces.find(x => x.traceID === selectedTraceId);
+  if (!t || traceAiBusy) return;
+  const panel = document.getElementById("traceAiPanel");
+  if (!forceRefresh && window.__traceAiCache.has(t.traceID)) {
+    renderTraceAiCard({ ...window.__traceAiCache.get(t.traceID), cached: true, cache_layer: "client", latency_ms: 0 });
+    return;
+  }
+  traceAiBusy = true;
+  if (panel) {
+    panel.innerHTML = `<div style="color:var(--muted);padding:4px 0;">正在以 10 年资深 SRE 性能专家视角分析 ${t.spanCount} 个 Span 的卡点与优化方案…</div>`;
+    panel.style.display = "block";
+  }
+  try {
+    const svc = resolveTargetService(t);
+    const env = detectEnvFromService(svc) || currentEnv || "";
+    const headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    const tok = localStorage.getItem("access_token");
+    if (tok) headers["Authorization"] = "Bearer " + tok;
+    // Large traces (>400 spans) are fetched server-side over local Docker bridge to save browser upload bandwidth
+    const body = {
+      trace_id: t.traceID,
+      env,
+      force_refresh: Boolean(forceRefresh),
+    };
+    if (t.spanCount <= 400 && t.raw) body.trace = t.raw;
+
+    const resp = await fetch("/rd/ai/trace-explain", {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+    if (window.__traceAiCache.size >= 80) {
+      const k0 = window.__traceAiCache.keys().next().value;
+      if (k0 !== undefined) window.__traceAiCache.delete(k0);
+    }
+    window.__traceAiCache.set(t.traceID, data);
+    renderTraceAiCard(data);
+  } catch (err) {
+    if (panel) {
+      panel.innerHTML = `<div style="color:#ef4444;">链路 AI 排查失败：${esc(err && err.message ? err.message : String(err))}</div>`;
+      panel.style.display = "block";
+    }
+  } finally {
+    traceAiBusy = false;
+  }
+}
 
 function openAlertWizardForTrace() {
   const t = traces.find((x) => x.traceID === selectedTraceId);

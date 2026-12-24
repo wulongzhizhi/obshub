@@ -2389,3 +2389,75 @@ dialog.modal-drawer.modal-drawer-wide {
 .ld-fields-pairs dd.is-copyable:hover {
   text-decoration: underline dotted;
 }
+/* v0.4.6: 日志翻译轻卡片 / SRE 深度排查证据链与收益 / 非 OTel UUID 引导条 */
+.ld-ai-card.is-translate-mode {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+}
+.ld-ai-badge.is-cat {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+.ld-ai-meta-tag.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+.ld-kf-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ld-kf-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--rd-line, #2b3c54);
+  background: rgba(15, 23, 42, 0.35);
+  font-size: 12px;
+}
+.ld-kf-k {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  color: #93c5fd;
+}
+.ld-ev-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px 0;
+}
+.ld-ev-tag {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+.ld-ai-impact {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.11);
+  color: #a7f3d0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-weight: 500;
+}
+.ld-trace-uuid-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.09);
+  font-size: 12px;
+  line-height: 1.5;
+}

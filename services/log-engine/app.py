@@ -20,12 +20,14 @@ import ipaddress
 import json
 import mimetypes
 import os
+import re
 import sqlite3
 import sys
 import threading
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ENGINE_DIR = ROOT / "engine"
@@ -336,6 +338,55 @@ def _extract_error_payload(exc: Exception) -> tuple[int, dict]:
     return st, payload
 
 
+_EXPORT_DOWNLOAD_RE = re.compile(r"^/rd/exports/[1-9][0-9]{0,18}/download$")
+
+
+def _headers_with_cookie_token(headers) -> dict:
+    """Fall back to obshub_n9e_token cookie when Authorization header is absent."""
+    hdrs = dict(headers)
+    if not hdrs.get("Authorization") and not hdrs.get("authorization"):
+        raw_cookie = headers.get("Cookie", "")
+        if "obshub_n9e_token=" in raw_cookie:
+            ck = SimpleCookie()
+            try:
+                ck.load(raw_cookie)
+                if "obshub_n9e_token" in ck and ck["obshub_n9e_token"].value:
+                    hdrs["Authorization"] = "Bearer " + unquote(ck["obshub_n9e_token"].value)
+            except Exception:
+                pass
+    return hdrs
+
+
+def _build_attachment_disposition(filename: str) -> str:
+    clean_name = (filename or "export.csv").replace("\r", "").replace("\n", "").strip() or "export.csv"
+    ascii_fallback = clean_name.encode("ascii", "ignore").decode("ascii").replace('"', "_")
+    if not ascii_fallback:
+        ascii_fallback = "export.csv"
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(clean_name)}"
+
+
+def _run_async_export_job(export_id: int, actor_snapshot: dict, query_body: dict) -> None:
+    """Execute async log export in obshub-log-engine so RD_FLOW_ENABLED=0 and legacy transfer nodes cannot hijack new formats."""
+    c = open_db()
+    try:
+        def _progress(count: int) -> None:
+            with contextlib.suppress(Exception):
+                c.execute("UPDATE rdlog_exports SET row_count=? WHERE id=?", (count, export_id))
+                c.commit()
+
+        try:
+            res = logdata.export_csv(c, actor_snapshot, query_body, existing=export_id, progress_cb=_progress)
+            status, error = "complete", str(res.get("notice") or "")
+        except logdata.Problem as err:
+            status, error = "failed", str(err)
+        except Exception as err:
+            status, error = "failed", f"导出执行异常：{type(err).__name__}"
+        c.execute("UPDATE rdlog_export_queue SET state=?,error=? WHERE export_id=?", (status, error, export_id))
+        c.commit()
+    finally:
+        c.close()
+
+
 class SlimHandler(BaseHTTPRequestHandler):
     server_version = f"yxl-slim/{VERSION}"
 
@@ -351,7 +402,68 @@ class SlimHandler(BaseHTTPRequestHandler):
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(raw)
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def _send_export_payload(self, payload: dict, head_only: bool = False) -> bool:
+        """Stream an export file or inline fallback bytes as an attachment download."""
+        if not isinstance(payload, dict) or ("file_path" not in payload and "data" not in payload):
+            return False
+        filename = str(payload.get("filename") or f"export-{payload.get('id', 'logs')}.csv")
+        content_type = str(payload.get("content_type") or "application/octet-stream")
+        disposition = _build_attachment_disposition(filename)
+
+        if "file_path" in payload:
+            export_dir = logdata._export_dir()
+            if export_dir is None:
+                self._send_json(410, {"error": "导出目录不可用，请重新导出"})
+                return True
+            try:
+                base_dir = export_dir.resolve()
+                target = Path(str(payload["file_path"])).resolve()
+            except OSError:
+                self._send_json(404, {"error": "导出文件不存在"})
+                return True
+            if not target.is_relative_to(base_dir) or not target.is_file():
+                self._send_json(410, {"error": "导出文件已过期清理，请重新导出"})
+                return True
+            try:
+                size = target.stat().st_size
+            except OSError:
+                self._send_json(410, {"error": "导出文件已过期清理，请重新导出"})
+                return True
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", disposition)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if not head_only:
+                try:
+                    with target.open("rb") as fh:
+                        while True:
+                            chunk = fh.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            return True
+
+        raw_data = payload.get("data")
+        raw_bytes = raw_data.encode("utf-8-sig") if isinstance(raw_data, str) else bytes(raw_data or b"")
+        self._send_bytes(
+            200,
+            raw_bytes,
+            content_type,
+            {
+                "Content-Disposition": disposition,
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
+        return True
 
     def _send_json(self, status: int, payload) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -379,15 +491,7 @@ class SlimHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"version": VERSION, "mode": "slim-fused-nightingale"})
             return
         if method == "GET" and path == "/_auth/n9e":
-            hdrs = dict(self.headers)
-            if not hdrs.get("Authorization") and not hdrs.get("authorization"):
-                raw_cookie = self.headers.get("Cookie", "")
-                if "obshub_n9e_token=" in raw_cookie:
-                    from http.cookies import SimpleCookie
-                    ck = SimpleCookie()
-                    ck.load(raw_cookie)
-                    if "obshub_n9e_token" in ck and ck["obshub_n9e_token"].value:
-                        hdrs["Authorization"] = "Bearer " + unquote(ck["obshub_n9e_token"].value)
+            hdrs = _headers_with_cookie_token(self.headers)
             try:
                 authenticate_request(hdrs)
                 self._send_json(200, {"ok": True})
@@ -484,8 +588,13 @@ class SlimHandler(BaseHTTPRequestHandler):
                 return
             actor = wh_actor
         elif path not in AGENT_OPEN:
+            auth_headers = (
+                _headers_with_cookie_token(self.headers)
+                if method in ("GET", "HEAD") and _EXPORT_DOWNLOAD_RE.fullmatch(path)
+                else self.headers
+            )
             try:
-                actor_obj = authenticate_request(self.headers)
+                actor_obj = authenticate_request(auth_headers)
             except AuthError as exc:
                 self._send_json(exc.status, {"error": exc.message})
                 return
@@ -568,7 +677,7 @@ class SlimHandler(BaseHTTPRequestHandler):
                     self._send_json(st, err_payload)
                 return
             try:
-                body = _read_json_body(self, allow_list=(path == "/rd/ai/alert-webhook")) if method != "GET" else {}
+                body = _read_json_body(self, allow_list=(path == "/rd/ai/alert-webhook")) if method not in ("GET", "HEAD") else {}
                 with _db_guard():
                     conn = open_db()
                     try:
@@ -695,7 +804,28 @@ class SlimHandler(BaseHTTPRequestHandler):
                         if dispatched is None:
                             self._send_json(404, {"error": f"接口不存在: {method} {path}"})
                             return
-                        if method != "GET" or path.endswith("/verify"):
+                        if (
+                            path == "/rd/exports"
+                            and method == "POST"
+                            and isinstance(dispatched, tuple)
+                            and dispatched[0] == 202
+                            and isinstance(dispatched[1], dict)
+                            and dispatched[1].get("id")
+                        ):
+                            exp_id = int(dispatched[1]["id"])
+                            conn.execute(
+                                "UPDATE rdlog_export_queue SET state='running',error='' WHERE export_id=?",
+                                (exp_id,),
+                            )
+                            dispatched[1]["status"] = "running"
+                            conn.commit()
+                            threading.Thread(
+                                target=_run_async_export_job,
+                                args=(exp_id, dict(actor or {}), dict(body) if isinstance(body, dict) else {}),
+                                name=f"rd-export-{exp_id}",
+                                daemon=True,
+                            ).start()
+                        elif method not in ("GET", "HEAD") or path.endswith("/verify"):
                             conn.commit()
                     finally:
                         conn.close()
@@ -703,6 +833,13 @@ class SlimHandler(BaseHTTPRequestHandler):
                 # Support both (status, json_obj) and (status, raw_bytes, content_type, filename)
                 if isinstance(dispatched, tuple) and len(dispatched) == 2:
                     st, payload = dispatched
+                    if (
+                        st == 200
+                        and method in ("GET", "HEAD")
+                        and _EXPORT_DOWNLOAD_RE.fullmatch(path)
+                        and self._send_export_payload(payload, head_only=(method == "HEAD"))
+                    ):
+                        return
                     if isinstance(payload, (bytes, bytearray)):
                         self._send_bytes(st, bytes(payload), "application/octet-stream")
                     else:
@@ -771,6 +908,9 @@ class SlimHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._handle("GET")
+
+    def do_HEAD(self) -> None:
+        self._handle("HEAD")
 
     def do_POST(self) -> None:
         self._handle("POST")

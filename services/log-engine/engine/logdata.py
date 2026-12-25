@@ -1266,7 +1266,8 @@ def catalog_create(db, actor, route, data):
 
 
 # 优化（yxl-0.021-ha-rc.1）：流式导出落盘、智能压缩（小文件明文 CSV / 大文件 CSV.GZ）、TTL 自动清理与截断保护
-EXPORT_EXTS = (".csv.gz", ".csv", ".jsonl.gz", ".jsonl")
+EXPORT_EXTS = (".csv.gz", ".csv", ".jsonl.gz", ".jsonl", ".md", ".txt")
+SUPPORTED_EXPORT_FORMATS = ("md", "txt", "auto", "csv", "csv.gz", "jsonl", "jsonl.gz")
 
 
 def _export_int_env(name, default, low, high):
@@ -1321,6 +1322,10 @@ def _export_content_type(name):
         return "application/gzip"
     if lower.endswith(".jsonl"):
         return "application/x-ndjson; charset=utf-8"
+    if lower.endswith(".md"):
+        return "text/markdown; charset=utf-8"
+    if lower.endswith(".txt"):
+        return "text/plain; charset=utf-8"
     return "text/csv; charset=utf-8"
 
 
@@ -1399,14 +1404,91 @@ def _csv_cell(value):
     return value
 
 
+def _export_ext_for_format(fmt, compressed=False):
+    if fmt == "md":
+        return ".md"
+    if fmt == "txt":
+        return ".txt"
+    if fmt in ("jsonl", "jsonl.gz"):
+        return ".jsonl.gz" if compressed else ".jsonl"
+    return ".csv.gz" if compressed else ".csv"
+
+
+def _format_export_preamble(fmt, stamp, data, limit, include_fields):
+    env_label = str(data.get("env") or "全部")
+    kw_label = str(data.get("keyword") or data.get("q") or "无")
+    level_label = str(data.get("level") or "全部")
+    store_raw = data.get("store_id") or data.get("store_ids")
+    store_label = str(store_raw) if store_raw else "全部可见日志库"
+    time_range = f"{data.get('start') or '-'} ~ {data.get('end') or '-'}" if (data.get("start") or data.get("end")) else "默认时间窗"
+    labels = data.get("labels") if isinstance(data.get("labels"), dict) else {}
+    label_parts = [f"{k}={v}" for k, v in labels.items() if v not in (None, "")]
+    if data.get("service_name") and "service_name" not in labels:
+        label_parts.append(f"service_name={data['service_name']}")
+    if data.get("trace_id"):
+        label_parts.append(f"trace_id={data['trace_id']}")
+    labels_str = ", ".join(label_parts) if label_parts else "无"
+    if fmt == "md":
+        return (
+            "# ObsHub 日志导出报告\n\n"
+            f"- **导出时间 (UTC)**: {stamp}\n"
+            f"- **运行环境**: {env_label} | **日志库**: `{store_label}` | **级别**: `{level_label}`\n"
+            f"- **时间范围**: `{time_range}`\n"
+            f"- **关键词**: `{kw_label}` | **标签条件**: `{labels_str}`\n"
+            f"- **条数上限**: {limit} | **包含扩展字段**: {'是' if include_fields else '否'}\n\n"
+            "---\n\n"
+        )
+    if fmt == "txt":
+        return (
+            f"# ObsHub Logs Export | exported_at={stamp} | env={env_label} | store={store_label} | "
+            f"level={level_label} | range={time_range} | query={kw_label} | labels={labels_str} | limit={limit}\n"
+            + "=" * 72 + "\n"
+        )
+    return ""
+
+
+def _format_export_footer(fmt, count, level_counts, truncated=False, truncate_reason=""):
+    order = ("FATAL", "ERROR", "WARN", "WARNING", "INFO", "DEBUG")
+    parts = [f"{lvl}: {level_counts[lvl]}" for lvl in order if level_counts.get(lvl)]
+    for lvl, cnt in sorted(level_counts.items()):
+        if lvl not in order and cnt:
+            parts.append(f"{lvl}: {cnt}")
+    dist = " · ".join(parts) if parts else "无记录"
+    trunc_note = f" | {truncate_reason}" if truncated and truncate_reason else ""
+    if fmt == "md":
+        return f"---\n\n**本次导出汇总**：共 `{count}` 条（{dist}）{trunc_note}\n"
+    if fmt == "txt":
+        return "\n" + "=" * 72 + f"\n# Summary: total={count} ({dist}){trunc_note}\n"
+    return ""
+
+
+def _format_text_record(fmt, index, r, include_fields):
+    ts = str(r.get("ts") or "")
+    store = str(r.get("store_name") or "")
+    level = str(r.get("level") or "INFO")
+    trace_id = str(r.get("trace_id") or "-")
+    msg = str(r.get("message") or "")
+    if fmt == "md":
+        fence = "````" if "```" in msg else "```"
+        out = f"### {index}. [{level}] `{ts}` · `{store}` · `trace={trace_id}`\n\n{fence}text\n{msg}\n{fence}\n"
+        if include_fields and r.get("fields"):
+            out += f"- **fields**: `{jdump(r['fields'])}`\n"
+        return out + "\n"
+    line = f"[{ts}] [{level}] [{store}] [trace={trace_id}] {msg}\n"
+    if include_fields and r.get("fields"):
+        line += f"  fields: {jdump(r['fields'])}\n"
+    return line
+
+
+
 def export_csv(db, actor, data, existing=None, progress_cb=None):
     max_rows = _export_int_env("RD_EXPORT_MAX_ROWS", 50_000, 100, 500_000)
     max_bytes = _export_int_env("RD_EXPORT_MAX_BYTES", 50 * 1024 * 1024, 1 * 1024 * 1024, 1024 * 1024 * 1024)
     gzip_threshold = _export_int_env("RD_EXPORT_GZIP_THRESHOLD", 1 * 1024 * 1024, 64 * 1024, 50 * 1024 * 1024)
+    fmt = str(data.get("format", "md") or "md").strip().lower()
+    if fmt not in SUPPORTED_EXPORT_FORMATS:
+        fail("不支持的导出格式，可选 md / txt / auto / csv / csv.gz / jsonl / jsonl.gz")
     limit = integer(data.get("limit", 5000), "limit", 1, max_rows)
-    fmt = str(data.get("format", "auto") or "auto").strip().lower()
-    if fmt not in ("auto", "csv", "csv.gz", "jsonl", "jsonl.gz"):
-        fail("不支持的导出格式，可选 auto / csv / csv.gz / jsonl / jsonl.gz")
     include_fields = data.get("include_fields", True) is not False
 
     if os.environ.get("RD_INGEST_MODE") == "kafka":
@@ -1423,6 +1505,7 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
 
     stamp = now()
     is_jsonl = fmt in ("jsonl", "jsonl.gz")
+    is_plain_doc = fmt in ("md", "txt")
     auto_compress = fmt == "auto"
     compressed = fmt in ("csv.gz", "jsonl.gz")
     offload = getattr(db, "dialect", None) == "mysql" and bool(os.environ.get("RD_STATE_DIR"))
@@ -1431,16 +1514,20 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
         offload = False
 
     ids = set()
+    level_counts = {}
     count = 0
     truncated = False
     truncate_reason = ""
     headers = ["time_utc", "store", "level", "message", "trace_id"] + (["fields"] if include_fields else [])
 
+
     if not offload:
         # In-memory fallback (SQLite tests / non-offload environments)
         out = io.StringIO(newline="")
-        writer = None if is_jsonl else csv.writer(out)
-        if writer is not None:
+        writer = None if (is_jsonl or is_plain_doc) else csv.writer(out)
+        if is_plain_doc:
+            out.write(_format_export_preamble(fmt, stamp, data, limit, include_fields))
+        elif writer is not None:
             writer.writerow(headers)
         for r in objects:
             if count == limit:
@@ -1452,18 +1539,24 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
                 if include_fields:
                     rec["fields"] = r["fields"]
                 out.write(jdump(rec) + "\n")
+            elif is_plain_doc:
+                out.write(_format_text_record(fmt, count + 1, r, include_fields))
             else:
                 row_vals = [_csv_cell(r[k]) for k in ("ts", "store_name", "level", "message", "trace_id")]
                 if include_fields:
                     row_vals.append(jdump(r["fields"]))
                 writer.writerow(row_vals)
             ids.add(r["store_id"])
+            lvl = str(r.get("level") or "INFO").upper()
+            level_counts[lvl] = level_counts.get(lvl, 0) + 1
             count += 1
             if out.tell() >= max_bytes:
                 truncated = True
                 truncate_reason = f"已截断：达到体积上限，保留前 {count} 条"
                 break
-        ext = ".jsonl" if is_jsonl else ".csv"
+        if is_plain_doc:
+            out.write(_format_export_footer(fmt, count, level_counts, truncated, truncate_reason))
+        ext = _export_ext_for_format(fmt, compressed=False)
         filename = f"rd-logs-{stamp[:10]}{ext}"
         csv_value = out.getvalue()
         if existing is None:
@@ -1491,12 +1584,13 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
         active_tmp = tmp_gz if use_gz else tmp_plain
         fd = os.open(active_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         raw_fh = os.fdopen(fd, "wb")
+        enc = "utf-8" if (is_jsonl or is_plain_doc) else "utf-8-sig"
         if use_gz:
             gz_fh = gzip.GzipFile(fileobj=raw_fh, mode="wb", compresslevel=1)
-            text_fh = io.TextIOWrapper(gz_fh, encoding="utf-8" if is_jsonl else "utf-8-sig", newline="")
+            text_fh = io.TextIOWrapper(gz_fh, encoding=enc, newline="")
         else:
-            text_fh = io.TextIOWrapper(raw_fh, encoding="utf-8" if is_jsonl else "utf-8-sig", newline="")
-        writer = None if is_jsonl else csv.writer(text_fh)
+            text_fh = io.TextIOWrapper(raw_fh, encoding=enc, newline="")
+        writer = None if (is_jsonl or is_plain_doc) else csv.writer(text_fh)
 
     def _upgrade_to_gzip():
         nonlocal raw_fh, text_fh, writer, active_tmp, compressed
@@ -1518,11 +1612,13 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
         compressed = True
         active_tmp = tmp_gz
         text_fh = io.TextIOWrapper(gz_fh, encoding="utf-8", newline="")
-        writer = None if is_jsonl else csv.writer(text_fh)
+        writer = None if (is_jsonl or is_plain_doc) else csv.writer(text_fh)
 
     try:
         _open_stream(compressed)
-        if writer is not None:
+        if is_plain_doc:
+            text_fh.write(_format_export_preamble(fmt, stamp, data, limit, include_fields))
+        elif writer is not None:
             writer.writerow(headers)
         for r in objects:
             if count == limit:
@@ -1534,12 +1630,16 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
                 if include_fields:
                     rec["fields"] = r["fields"]
                 text_fh.write(jdump(rec) + "\n")
+            elif is_plain_doc:
+                text_fh.write(_format_text_record(fmt, count + 1, r, include_fields))
             else:
                 row_vals = [_csv_cell(r[k]) for k in ("ts", "store_name", "level", "message", "trace_id")]
                 if include_fields:
                     row_vals.append(jdump(r["fields"]))
                 writer.writerow(row_vals)
             ids.add(r["store_id"])
+            lvl = str(r.get("level") or "INFO").upper()
+            level_counts[lvl] = level_counts.get(lvl, 0) + 1
             count += 1
             if count % 200 == 0:
                 text_fh.flush()
@@ -1554,12 +1654,14 @@ def export_csv(db, actor, data, existing=None, progress_cb=None):
             if progress_cb is not None and count % 1000 == 0:
                 progress_cb(count)
 
+        if is_plain_doc:
+            text_fh.write(_format_export_footer(fmt, count, level_counts, truncated, truncate_reason))
         text_fh.flush()
         text_fh.close()
         text_fh = None
         raw_fh = None
 
-        ext = (".jsonl.gz" if compressed else ".jsonl") if is_jsonl else (".csv.gz" if compressed else ".csv")
+        ext = _export_ext_for_format(fmt, compressed=compressed)
         filename = f"rd-logs-{stamp[:10]}{ext}"
         if existing is None:
             rid = db.execute("INSERT INTO rdlog_exports(owner_id,created_at,filename,csv_text,store_ids,row_count) "
@@ -2159,10 +2261,10 @@ def run(db, method, route, tail, query, body, actor):
             if body.get("async") is True:
                 where_query(db, actor, body)
                 stamp = now()
-                fmt = str(body.get("format", "auto") or "auto").strip().lower()
-                if fmt not in ("auto", "csv", "csv.gz", "jsonl", "jsonl.gz"):
-                    fail("不支持的导出格式，可选 auto / csv / csv.gz / jsonl / jsonl.gz")
-                ext = ".jsonl.gz" if fmt == "jsonl.gz" else ".jsonl" if fmt == "jsonl" else ".csv.gz" if fmt == "csv.gz" else ".csv"
+                fmt = str(body.get("format", "md") or "md").strip().lower()
+                if fmt not in SUPPORTED_EXPORT_FORMATS:
+                    fail("不支持的导出格式，可选 md / txt / auto / csv / csv.gz / jsonl / jsonl.gz")
+                ext = _export_ext_for_format(fmt, compressed=(fmt in ("csv.gz", "jsonl.gz")))
                 rid = db.execute("INSERT INTO rdlog_exports(owner_id,created_at,filename,csv_text,store_ids,row_count) VALUES(?,?,?,?,?,?)",
                                  (actor["id"], stamp, "rd-logs-" + stamp[:10] + ext, "", "[]", 0)).lastrowid
                 db.execute("INSERT INTO rdlog_export_queue(export_id,query_json,state) VALUES(?,?,?)", (rid, jdump(body), "queued"))
@@ -2187,7 +2289,7 @@ def run(db, method, route, tail, query, body, actor):
                     else:
                         item["download_url"] = ""
             return 200, {"items": items}
-        if len(tail) == 2 and tail[1] == "download" and method == "GET":
+        if len(tail) == 2 and tail[1] == "download" and method in ("GET", "HEAD"):
             r = db.execute("SELECT * FROM rdlog_exports WHERE id=? AND owner_id=?",
                            (integer(tail[0], "导出 ID"), actor["id"])).fetchone()
             if not r:
@@ -2199,7 +2301,8 @@ def run(db, method, route, tail, query, body, actor):
                 visible_store(db, actor, sid)
             target = _find_export_file(r["id"], r["filename"])
             if target is not None:
-                _mark_export_downloaded(target)
+                if method == "GET":
+                    _mark_export_downloaded(target)
                 accel_prefix = os.environ.get("RD_EXPORT_ACCEL_PREFIX", "").rstrip("/")
                 return 200, {
                     "id": r["id"],
@@ -2211,11 +2314,15 @@ def run(db, method, route, tail, query, body, actor):
             csv_body = r["csv_text"] or ""
             if not csv_body and r["row_count"] > 0:
                 fail("导出文件已过期清理，请重新导出", 410)
+            if str(r["filename"] or "").lower().endswith((".md", ".txt", ".jsonl")):
+                raw_data = csv_body.encode("utf-8")
+            else:
+                raw_data = csv_body.encode("utf-8-sig")
             return 200, {
                 "id": r["id"],
                 "filename": r["filename"],
                 "content_type": _export_content_type(r["filename"]),
-                "data": csv_body.encode("utf-8-sig"),
+                "data": raw_data,
             }
         if len(tail) == 1 and method == "GET":
             r = db.execute("SELECT * FROM rdlog_exports WHERE id=? AND owner_id=?",

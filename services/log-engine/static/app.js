@@ -59,7 +59,7 @@ function mark() {
   return append(m, el("i"), el("i"), el("i"));
 }
 function brand() {
-  return append(el("div", "brand"), mark(), el("span", "", "yxl"));
+  return append(el("div", "brand"), mark(), el("span", "", "ObsHub"));
 }
 function note(s) {
   return el("p", "note", s);
@@ -629,6 +629,47 @@ function exportTaskState(item) {
   const status = item.status ?? (item.filename ? "complete" : null);
   return { status, label: exportTaskLabels.get(status) ?? "状态未知" };
 }
+// 统一导出下载入口（v0.4.8）：HEAD 轻量探活失效态后交由浏览器原生流式下载，避免 50MB 文件占用内存
+async function downloadExportTask(item) {
+  const url = "/rd/exports/" + encodeURIComponent(item.id) + "/download";
+  const filename = item?.filename || ("export-" + (item?.id || "logs") + ".csv");
+  const headers = {};
+  const n9eToken = localStorage.getItem("access_token");
+  if (n9eToken) headers["Authorization"] = "Bearer " + n9eToken;
+  try {
+    const probe = await fetch(url, {
+      method: "HEAD",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers,
+    });
+    if (!probe.ok) {
+      const msg =
+        probe.status === 401
+          ? "登录态已失效，请重新登录后再下载"
+          : probe.status === 403
+            ? "无权限下载该导出文件"
+            : probe.status === 404
+              ? "导出任务不存在"
+              : probe.status === 409
+                ? "导出任务仍在处理中，请稍后刷新重试"
+                : probe.status === 410
+                  ? "导出文件已过期清理，请重新提交导出"
+                  : "下载失败（HTTP " + probe.status + "）";
+      toast(msg);
+      return;
+    }
+  } catch {
+    toast("无法发起下载，请检查网络后重试");
+    return;
+  }
+  const a = el("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
 function exportTaskCell(key, value, item) {
   if (key === "status") return exportTaskState(item).label;
   // 优化（yxl-0.021-ha-rc.1）：download_url 列可下载时渲染高亮「下载」按钮，文件清理后渲染灰色「已过期」状态
@@ -638,7 +679,11 @@ function exportTaskCell(key, value, item) {
       link.href = String(value);
       link.download = item?.filename || `export-${item?.id || "logs"}.csv`;
       link.title = `下载 ${link.download}`;
-      link.onclick = (e) => e.stopPropagation();
+      link.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        downloadExportTask(item);
+      };
       link.onkeydown = (e) => {
         if (e.key === "Enter" || e.key === " ") e.stopPropagation();
       };
@@ -741,7 +786,7 @@ async function showPage(opts = {}) {
   document.getElementById("crumb").textContent = current.kind === "dashboard"
     ? "首页" : navigationSection(current) + " / " + menuTitle(current);
   view.dataset.page = current.id;
-  document.title = current.title + " · yxl";
+  document.title = current.title + " · ObsHub";
   const ns = ++ticket,
     area = el("div");
   view.replaceChildren(sectionHeading(current), area);
@@ -1471,14 +1516,7 @@ async function rowDetails(p, item) {
     details = { ...item, status: label };
     if (status === "complete") {
       if (item.download_url) {
-        controls.append(btn("下载文件", () => {
-          const a = el("a");
-          a.href = p.url + "/" + encodeURIComponent(item.id) + "/download";
-          a.download = item.filename || ("export-" + item.id + ".csv");
-          document.body.append(a);
-          a.click();
-          a.remove();
-        }, "primary"));
+        controls.append(btn("下载文件", () => downloadExportTask(item), "primary"));
       } else {
         controls.append(note("该导出文件已过期或下载后已自动清理，如需文件请重新提交导出。"));
       }
@@ -3305,13 +3343,28 @@ async function logSearchWorkbench(area, p) {
         { value: "50000", name: "最多 50,000 条" },
       ]);
       limitSel.value = "5000";
-      const fmtSel = select([
+      const fmtOptions = [
+        { value: "md", name: "Markdown（默认，排查文档 / 粘贴复盘）" },
+        { value: "txt", name: "TXT（纯文本日志，直接阅读 / grep）" },
         { value: "auto", name: "智能（<1MB 明文 CSV，>=1MB 自动 CSV.GZ 压缩）" },
-        { value: "csv.gz", name: "CSV.GZ（压缩，适合大导出）" },
         { value: "csv", name: "CSV（明文，Excel 直接打开）" },
+        { value: "csv.gz", name: "CSV.GZ（压缩，适合大导出）" },
         { value: "jsonl", name: "JSONL（结构化，适合脚本分析）" },
-      ]);
-      fmtSel.value = "auto";
+      ];
+      const fmtSel = select(fmtOptions);
+      const savedFmt = localStorage.getItem("obshub_export_format") || "md";
+      fmtSel.value = fmtOptions.some((o) => o.value === savedFmt) ? savedFmt : "md";
+      const fmtHint = note("超过单次体积上限（50 MB）时将自动截断保留已导出数据，不再整单失败。");
+      const syncExportHint = () => {
+        if ((fmtSel.value === "md" || fmtSel.value === "txt") && Number(limitSel.value) >= 20000) {
+          fmtHint.textContent = "大批量导出明文 Markdown/TXT 体积较大；如需表格筛选或更小体积，建议改用 CSV.GZ。";
+        } else {
+          fmtHint.textContent = "超过单次体积上限（50 MB）时将自动截断保留已导出数据，不再整单失败。";
+        }
+      };
+      fmtSel.onchange = syncExportHint;
+      limitSel.onchange = syncExportHint;
+      syncExportHint();
       const fieldsChk = el("input");
       fieldsChk.type = "checkbox";
       fieldsChk.checked = true;
@@ -3321,10 +3374,12 @@ async function logSearchWorkbench(area, p) {
         fieldsChk,
       );
       const submitExport = btn("开始后台导出", async () => {
+        const chosenFmt = fmtSel.value || "md";
+        try { localStorage.setItem("obshub_export_format", chosenFmt); } catch {}
         const payload = {
           ...applied,
           limit: Number(limitSel.value) || 5000,
-          format: fmtSel.value || "auto",
+          format: chosenFmt,
           include_fields: fieldsChk.checked,
           async: true,
         };
@@ -3337,7 +3392,7 @@ async function logSearchWorkbench(area, p) {
         labeled("导出条数上限", limitSel),
         labeled("文件格式", fmtSel),
         fieldsWrap,
-        note("超过单次体积上限（50 MB）时将自动截断保留已导出数据，不再整单失败。"),
+        fmtHint,
         append(el("div", "toolbar"), submitExport),
       );
     },
@@ -3785,7 +3840,9 @@ async function logSearchWorkbench(area, p) {
     resultStatus.replaceChildren(...parts);
   }
 
-  function onResultScroll() {
+  let autoFillPages = 0;
+
+  function onResultScroll(ev) {
     if (
       !resultList ||
       loadingMore ||
@@ -3794,9 +3851,23 @@ async function logSearchWorkbench(area, p) {
       resultStatus?.dataset.state === "error"
     )
       return;
+    // 防暴走护栏：iframe 隐藏（display: none）或容器高度为 0 时绝不触发自动分页请求风暴
+    if (
+      document.hidden ||
+      !resultList.offsetParent ||
+      resultList.clientHeight <= 0 ||
+      resultList.scrollHeight <= 0
+    )
+      return;
+    const isUserScroll = Boolean(ev && ev.type === "scroll");
+    if (isUserScroll) autoFillPages = 0;
+    else if (autoFillPages >= 1) return;
     const remaining =
       resultList.scrollHeight - resultList.scrollTop - resultList.clientHeight;
-    if (remaining <= 300) void loadMore();
+    if (remaining <= 300) {
+      if (!isUserScroll) autoFillPages += 1;
+      void loadMore();
+    }
   }
 
   async function loadMore() {
@@ -3829,7 +3900,7 @@ async function logSearchWorkbench(area, p) {
       if (!items.length) totalCount = loadedItems.length;
       loadingMore = false;
       renderResultStatus();
-      requestAnimationFrame(onResultScroll);
+      requestAnimationFrame(() => onResultScroll(null));
     } catch (e) {
       if (id !== seq) return;
       loadingMore = false;
@@ -3850,6 +3921,7 @@ async function logSearchWorkbench(area, p) {
     loadedItems = [];
     totalCount = 0;
     loadingMore = false;
+    autoFillPages = 0;
     if (range) {
       const now = new Date(),
         minutes = recent.find(([k]) => k === range)[1];
@@ -3997,7 +4069,7 @@ async function logSearchWorkbench(area, p) {
         ),
       );
       renderResultStatus();
-      requestAnimationFrame(onResultScroll);
+      requestAnimationFrame(() => onResultScroll(null));
       trend.then((data) => {
         if (!isCurrent()) return;
         const resolvedTz = data?.timezone || histTz;
@@ -4021,7 +4093,13 @@ async function logSearchWorkbench(area, p) {
     ev.preventDefault();
     run();
   };
-  void run();
+  if (initial.get("defer") === "1") {
+    results.replaceChildren(
+      note("日志查询框架已就绪，点击「查询」或切换至日志查询页面后自动加载最新日志。"),
+    );
+  } else {
+    void run();
+  }
 }
 
 async function tracePage(area, p) {

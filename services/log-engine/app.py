@@ -510,11 +510,15 @@ class SlimHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/fusion":
             self._send_static_file(ROOT / "fusion.html", "text/html")
             return
+        # Standalone static workspaces (cockpit / onboarding / alert-wizard / self-healing)
         if method == "GET" and path == "/view/cockpit":
             self._send_static_file(STATIC_DIR / "cockpit.html", "text/html")
             return
         if method == "GET" and path == "/view/onboarding":
             self._send_static_file(STATIC_DIR / "onboarding.html", "text/html")
+            return
+        if method == "GET" and path == "/view/alert-wizard":
+            self._send_static_file(STATIC_DIR / "alert-wizard.html", "text/html")
             return
         if method == "GET" and path == "/view/self-healing":
             self._send_static_file(STATIC_DIR / "self-healing.html", "text/html")
@@ -630,7 +634,11 @@ class SlimHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path.startswith("/rd/cockpit"):
+        if path.startswith("/rd/cockpit") and path not in (
+            "/rd/cockpit/probe-candidates",
+            "/rd/cockpit/probes/quick-add",
+            "/rd/cockpit/probes/test",
+        ):
             try:
                 res = cockpit_bff.dispatch(method, path, qs, self.headers)
                 if res is None:
@@ -644,6 +652,15 @@ class SlimHandler(BaseHTTPRequestHandler):
 
         # 4) Dispatch all /rd/* routes through real YXL engine modules (16 fused pages!)
         if path.startswith("/rd/"):
+            if method == "POST" and path == "/rd/cockpit/probes/test":
+                try:
+                    body = _read_json_body(self)
+                    res = cockpit_bff.test_probe_connectivity(actor, body if isinstance(body, dict) else {})
+                    self._send_json(200, res)
+                except Exception as exc:
+                    st, err_payload = _extract_error_payload(exc)
+                    self._send_json(st, err_payload)
+                return
             # v0.4.5/v0.4.6: 单日志与单链路 AI 解读接口独立于全局 _db_guard() 之外执行，
             # 仅在极短缓存/配置读写时短暂持锁，确保外部只读证据与 LLM HTTP I/O 绝不阻塞日志查询与入库线程。
             if method == "POST" and path in ("/rd/ai/log-explain", "/rd/ai/trace-explain"):
@@ -695,6 +712,10 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if status == 200 and isinstance(payload, dict) and "script" in payload:
                                     self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
                                     return
+                        if dispatched is None and path == "/rd/cockpit/probe-candidates" and method == "GET":
+                            dispatched = (200, cockpit_bff.get_probe_candidates(conn))
+                        if dispatched is None and path == "/rd/cockpit/probes/quick-add" and method == "POST":
+                            dispatched = (200, cockpit_bff.quick_add_probes(conn, actor, body))
                         if dispatched is None and path.startswith("/rd/ai/chat-archives"):
                             # v0.4.2: AI 会话归档与删除审计接口（按 JWT 登录用户强隔离）
                             dispatched = ai_chat_archive.dispatch(conn, method, path, qs, body, actor)

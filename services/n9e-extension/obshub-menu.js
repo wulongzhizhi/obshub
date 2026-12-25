@@ -1,5 +1,9 @@
-/* ObsHub Nightingale Sidebar Extension v0.4.4 (auto-synced with VERSION)
+/* ObsHub Nightingale Sidebar Extension v0.4.14 (auto-synced with VERSION)
  * Version History:
+ * - v0.4.14 (2026-12-26): 独立拆出「一键配告警」至左侧「快速接入业务」正下方同级（/view/alert-wizard）：
+ *     1) OBSHUB_GROUPS -> obshub-onboarding 同级新增「一键配告警」子项与 Keep-Alive Iframe（obshub-iframe-alert-wizard）；
+ *     2) 支持冷加载与热切换参数预填（obshubAlertWizardPrefill），抽屉头新增「完整工作台 ↗」跳转，保持 RD-Engineer 隔离。
+ * - v0.4.12 (2026-12-26): 左侧主导航「证书监控」旁挂载 <3 天临期证书红色数字徽标（#obshub-sidebar-ssl-badge），对齐告警红点交互。
  * - v0.4.4 (2026-12-24): 优化全局告警入口与防遮挡体验
  *     1) 移除右上角常驻悬浮告警胶囊，彻底归还所有页面右上角操作区（AI「分享」/仪表盘/快速接入/告警规则工具栏零遮挡）；
  *     2) 常驻告警状态入口迁移至左侧导航栏「告警通知」菜单项右侧紧凑徽标（点击弹出侧边实时告警中心，不触发展开子菜单）；
@@ -28,7 +32,8 @@
       title: "快速接入",
       icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
       items: [
-        { title: "快速接入业务", href: "/view/onboarding" }
+        { title: "快速接入业务", href: "/view/onboarding" },
+        { title: "一键配告警", href: "/view/alert-wizard" }
       ]
     },
     {
@@ -145,7 +150,7 @@
     const theme = currentTheme();
     const pane = document.getElementById("obshub-pane");
     if (pane) pane.style.background = theme === "dark" ? "#0c0c0e" : "#f7f7f8";
-    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-self-healing"].forEach((id) => {
+    ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-alert-wizard", "obshub-iframe-self-healing"].forEach((id) => {
       const iframe = document.getElementById(id);
       if (iframe && iframe.contentDocument && iframe.contentDocument.documentElement) {
         iframe.contentDocument.documentElement.dataset.n9eTheme = theme;
@@ -275,8 +280,10 @@
       /* Global Transient Alert Stack (top-right, 10s auto-hide) + Sidebar「告警通知」Badge & Panel (v0.4.4) */
       #obshub-alert-corner { position: fixed; top: 14px; right: 18px; z-index: 1040; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(390px, 92vw); pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
       #obshub-alert-corner > * { pointer-events: auto; }
-      #obshub-sidebar-alert-badge { display: none; align-items: center; justify-content: center; gap: 4px; min-width: 19px; height: 18px; padding: 0 5px; margin-right: 4px; border-radius: 999px; border: none; background: #ef4444; color: #ffffff; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; flex-shrink: 0; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: oacPulse 2s infinite; transition: transform 120ms ease; }
-      #obshub-sidebar-alert-badge:hover { transform: scale(1.08); }
+      #obshub-sidebar-alert-badge,
+      #obshub-sidebar-ssl-badge { display: none; align-items: center; justify-content: center; gap: 4px; min-width: 19px; height: 18px; padding: 0 5px; margin-right: 4px; border-radius: 999px; border: none; background: #ef4444; color: #ffffff; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; flex-shrink: 0; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: oacPulse 2s infinite; transition: transform 120ms ease; }
+      #obshub-sidebar-alert-badge:hover,
+      #obshub-sidebar-ssl-badge:hover { transform: scale(1.08); }
       #obshub-sidebar-alert-badge.is-warn-only { background: #f59e0b; color: #ffffff; animation: none; box-shadow: none; }
       .oac-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); animation: oacPulse 1.8s infinite; }
       @keyframes oacPulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.6); } 70% { box-shadow: 0 0 0 7px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
@@ -384,9 +391,10 @@
         '<iframe id="obshub-iframe-cockpit" title="ObsHub Cockpit"></iframe>' +
         '<iframe id="obshub-iframe-trace" title="ObsHub Trace"></iframe>' +
         '<iframe id="obshub-iframe-onboarding" title="ObsHub Onboarding"></iframe>' +
+        '<iframe id="obshub-iframe-alert-wizard" title="ObsHub Alert Wizard"></iframe>' +
         '<iframe id="obshub-iframe-self-healing" title="ObsHub Self Healing"></iframe>';
       content.appendChild(pane);
-      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-self-healing"].forEach((id) => {
+      ["obshub-iframe-log", "obshub-iframe-ssl", "obshub-iframe-cockpit", "obshub-iframe-trace", "obshub-iframe-onboarding", "obshub-iframe-alert-wizard", "obshub-iframe-self-healing"].forEach((id) => {
         const f = document.getElementById(id);
         f.addEventListener("load", () => {
           f.dataset.loaded = "1";
@@ -422,13 +430,15 @@
       h.startsWith("/view/") &&
       !h.startsWith("/view/cockpit") &&
       !h.startsWith("/view/onboarding") &&
+      !h.startsWith("/view/alert-wizard") &&
       !h.startsWith("/view/self-healing")
     ) {
       initHref = h;
     }
+    const deferParam = initHref.split("?")[0] === "/view/search" ? "&defer=1" : "";
     logFrame.setAttribute(
       "src",
-      initHref + (initHref.includes("?") ? "&" : "?") + "embed=1&theme=" + currentTheme()
+      initHref + (initHref.includes("?") ? "&" : "?") + "embed=1" + deferParam + "&theme=" + currentTheme()
     );
   }
 
@@ -524,17 +534,19 @@
     const cockpitFrame = document.getElementById("obshub-iframe-cockpit");
     const traceFrame = document.getElementById("obshub-iframe-trace");
     const onbFrame = document.getElementById("obshub-iframe-onboarding");
+    const awFrame = document.getElementById("obshub-iframe-alert-wizard");
     const healFrame = document.getElementById("obshub-iframe-self-healing");
     const bar = document.getElementById("obshub-loading-bar");
     const theme = currentTheme();
     const isOnboarding = href === "/view/onboarding" || href.startsWith("/view/onboarding?");
+    const isAlertWizard = href === "/view/alert-wizard" || href.startsWith("/view/alert-wizard?");
     const isSelfHealing = href === "/view/self-healing" || href.startsWith("/view/self-healing?");
     const isCockpit = href === "/view/cockpit" || href.startsWith("/view/cockpit?");
     const isTrace = href === "/trace-console" || href.startsWith("/trace-console?") || href.startsWith("/jaeger/");
-    const isLog = !isOnboarding && !isSelfHealing && !isCockpit && !isTrace && href.startsWith("/view/");
+    const isLog = !isOnboarding && !isAlertWizard && !isSelfHealing && !isCockpit && !isTrace && href.startsWith("/view/");
 
     pane.style.display = "block";
-    const allFrames = [logFrame, sslFrame, cockpitFrame, traceFrame, onbFrame, healFrame];
+    const allFrames = [logFrame, sslFrame, cockpitFrame, traceFrame, onbFrame, awFrame, healFrame];
     if (isOnboarding) {
       allFrames.forEach((f) => f && f.classList.remove("is-visible"));
       onbFrame.classList.add("is-visible");
@@ -542,6 +554,25 @@
       if (!onbFrame.getAttribute("src")) {
         if (bar) bar.style.display = "block";
         onbFrame.setAttribute("src", target);
+      }
+    } else if (isAlertWizard) {
+      allFrames.forEach((f) => f && f.classList.remove("is-visible"));
+      awFrame.classList.add("is-visible");
+      const target = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
+      let handled = false;
+      if (awFrame.dataset.loaded === "1") {
+        try {
+          if (awFrame.contentWindow && typeof awFrame.contentWindow.obshubAlertWizardPrefill === "function") {
+            const qIdx = href.indexOf("?");
+            const qp = qIdx >= 0 ? Object.fromEntries(new URLSearchParams(href.slice(qIdx + 1))) : {};
+            awFrame.contentWindow.obshubAlertWizardPrefill(qp);
+            handled = true;
+          }
+        } catch (_) {}
+      }
+      if (!handled && (!awFrame.getAttribute("src") || href.includes("?"))) {
+        if (bar) bar.style.display = "block";
+        awFrame.setAttribute("src", target);
       }
     } else if (isSelfHealing) {
       allFrames.forEach((f) => f && f.classList.remove("is-visible"));
@@ -606,7 +637,8 @@
       if (!navigated) {
         const targetSrc = href + (href.includes("?") ? "&" : "?") + "embed=1&theme=" + theme;
         const curSrc = logFrame.getAttribute("src") || "";
-        if (curSrc && curSrc === targetSrc && logFrame.dataset.loaded !== "1") {
+        const normCurSrc = curSrc.replace("&defer=1", "");
+        if (curSrc && (curSrc === targetSrc || normCurSrc === targetSrc) && logFrame.dataset.loaded !== "1") {
           logFrame.dataset.pendingHref = href;
           if (bar) bar.style.display = "block";
         } else {
@@ -963,12 +995,19 @@
     }
   }, 250);
 
+  function onBodyClassMutation() {
+    if (activeHref && document.body && !document.body.classList.contains("obshub-embed-active")) {
+      document.body.classList.add("obshub-embed-active");
+    }
+    syncIframeTheme();
+  }
+
   if (document.body) {
-    new MutationObserver(syncIframeTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(onBodyClassMutation).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   } else {
     document.addEventListener("DOMContentLoaded", () => {
       if (document.body) {
-        new MutationObserver(syncIframeTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        new MutationObserver(onBodyClassMutation).observe(document.body, { attributes: true, attributeFilter: ["class"] });
       }
     });
   }
@@ -986,6 +1025,8 @@
       if (window.ObsHubAlertDrawer) window.ObsHubAlertDrawer.open(e.data.payload || {});
     } else if (e.data.type === "obshub-open-ai-diagnose") {
       if (window.ObsHubAiDiagDrawer) window.ObsHubAiDiagDrawer.openDiagnose(e.data.payload || {});
+    } else if (e.data.type === "obshub-ssl-updated") {
+      if (typeof pollLiveAlerts === "function") pollLiveAlerts(true);
     } else if (e.data.type === "obshub-envs-updated") {
       ["obshub-iframe-log", "obshub-iframe-cockpit", "obshub-iframe-trace"].forEach((id) => {
         const f = document.getElementById(id);
@@ -1093,7 +1134,10 @@
       <div id="obshub-alert-drawer" role="dialog" aria-label="一键配置零代码告警">
         <div class="oad-head">
           <h3 style="display:inline-flex;align-items:center;gap:7px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警（零代码向导）</span></h3>
-          <button type="button" class="oad-btn" id="oadCloseBtn" style="height:28px;padding:0 10px;">✕</button>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="oad-btn" id="oadOpenWorkbenchBtn" style="height:28px;padding:0 10px;font-size:12px;">完整工作台 ↗</button>
+            <button type="button" class="oad-btn" id="oadCloseBtn" style="height:28px;padding:0 10px;">✕</button>
+          </div>
         </div>
         <div class="oad-body">
           <div class="oad-msg" id="oadMsg"></div>
@@ -1230,6 +1274,19 @@
     mask.addEventListener("click", (e) => { if (e.target === mask) window.ObsHubAlertDrawer.close(); });
     document.getElementById("oadCloseBtn").onclick = () => window.ObsHubAlertDrawer.close();
     document.getElementById("oadCancelBtn").onclick = () => window.ObsHubAlertDrawer.close();
+    document.getElementById("oadOpenWorkbenchBtn").onclick = () => {
+      const p = collectPayload();
+      const qs = new URLSearchParams();
+      if (p.intent) qs.set("intent", p.intent);
+      if (p.target_name) qs.set("target_name", p.target_name);
+      if (p.env) qs.set("env", p.env);
+      if (p.span_name) qs.set("span_name", p.span_name);
+      if (p.keyword) qs.set("keyword", p.keyword);
+      if (p.metric_kind && p.intent === "host_resource_high") qs.set("metric_kind", p.metric_kind);
+      window.ObsHubAlertDrawer.close();
+      const qStr = qs.toString();
+      showEmbedded("/view/alert-wizard" + (qStr ? "?" + qStr : ""));
+    };
 
     const syncIntentFields = (resetDefault) => {
       const intent = document.getElementById("oadIntent").value;
@@ -2010,6 +2067,7 @@
   const alertCornerState = {
     items: [],
     counts: { crit: 0, warn: 0, total: 0 },
+    sslUrgent3d: { count: 0, domains: [] },
     popoverOpen: false,
     pollTimer: null,
     pollIntervalMs: 25000,
@@ -2166,6 +2224,59 @@
     return badge;
   }
 
+  function mountSidebarSslBadge() {
+    const grp = document.querySelector('.obshub-group[data-obshub-group="obshub-ssl"]');
+    const row = grp && grp.firstElementChild;
+    if (!row) return null;
+    let badge = document.getElementById("obshub-sidebar-ssl-badge");
+    if (!badge || !row.contains(badge)) {
+      if (badge) badge.remove();
+      badge = document.createElement("button");
+      badge.type = "button";
+      badge.id = "obshub-sidebar-ssl-badge";
+      const chev = row.querySelector(":scope > span.obshub-chev");
+      if (chev) row.insertBefore(badge, chev);
+      else row.appendChild(badge);
+      badge.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showEmbedded("/ssl-console");
+      });
+    }
+    return badge;
+  }
+
+  function renderSidebarSslBadge() {
+    const ssl = alertCornerState.sslUrgent3d || { count: 0, domains: [] };
+    const cnt = Number(ssl.count || 0);
+    const badge = mountSidebarSslBadge();
+    if (badge) {
+      if (cnt <= 0) {
+        badge.style.display = "none";
+      } else {
+        badge.style.display = "inline-flex";
+        badge.textContent = String(cnt);
+        const domPreview = (ssl.domains || []).slice(0, 5).join("、");
+        badge.title = `有 ${cnt} 张 SSL 证书剩余不足 3 天（含已过期），点击前往处理` + (domPreview ? `：${domPreview}` : "");
+      }
+    }
+    const subLink = document.querySelector('.obshub-subitem[data-href="/ssl-console"]');
+    if (subLink) {
+      let subBadge = subLink.querySelector(".obshub-ssl-sub-badge");
+      if (cnt > 0) {
+        if (!subBadge) {
+          subBadge = document.createElement("span");
+          subBadge.className = "obshub-ssl-sub-badge";
+          subBadge.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:16px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:10.5px;font-weight:700;line-height:1;flex-shrink:0;";
+          subLink.appendChild(subBadge);
+        }
+        subBadge.textContent = String(cnt);
+      } else if (subBadge) {
+        subBadge.remove();
+      }
+    }
+  }
+
   document.addEventListener("click", (e) => {
     if (!alertCornerState.popoverOpen) return;
     const pop = document.getElementById("obshub-alert-popover");
@@ -2248,6 +2359,7 @@
     const stack = document.getElementById("obshub-alert-stack");
     const pop = document.getElementById("obshub-alert-popover");
     const badge = mountSidebarAlertBadge();
+    renderSidebarSslBadge();
     const items = alertCornerState.items || [];
     const ackMap = reconcileAckMap(items);
     const critItems = items.filter((i) => i.level === "crit");
@@ -2415,6 +2527,7 @@
       const items = data.items;
       alertCornerState.items = items;
       alertCornerState.counts = data.counts || { crit: 0, warn: 0, total: items.length };
+      alertCornerState.sslUrgent3d = data.ssl_urgent_3d || { count: 0, domains: [] };
 
       const ackMap = reconcileAckMap(items);
       const critItems = items.filter((i) => i.level === "crit");
@@ -2585,6 +2698,7 @@
       aiArchiveState.syncLayoutTimer = null;
       syncAiRouteLayout();
       if (alertCornerState.items && alertCornerState.items.length) mountSidebarAlertBadge();
+      if (alertCornerState.sslUrgent3d && alertCornerState.sslUrgent3d.count > 0) renderSidebarSslBadge();
     }, 60);
   }
 

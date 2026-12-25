@@ -43,8 +43,10 @@ import logdata
 MEMORY_CACHE_MAX = 512
 MEMORY_TTL_OK_SEC = 6 * 3600
 MEMORY_TTL_FALLBACK_SEC = 180
+MEMORY_TTL_ERROR_FALLBACK_SEC = 60
 DB_TTL_OK_SEC = 24 * 3600
 DB_TTL_FALLBACK_SEC = 300
+DB_TTL_ERROR_FALLBACK_SEC = 60
 LLM_EXPLAIN_TIMEOUT_SEC = 25.0
 EVIDENCE_TIMEOUT_SEC = 1.5
 MAX_CONCURRENT_LLM = 3
@@ -124,6 +126,24 @@ _RE_JSON_ERRMSG = re.compile(r'"(?:errmsg|errMsg|error_msg|message|msg)"\s*:\s*"
 _RE_API_METHOD = re.compile(r"\b((?:dingtalk|taobao|alipay|wechat|weixin|oapi)\.[a-z0-9_.-]{4,80})\b", re.I)
 _RE_MQ_THREAD = re.compile(r"\[ConsumeMessageThread_([a-zA-Z0-9_.-]+?)(?:_\d+)?\]")
 _RE_HTTP_URL = re.compile(r"https?://[^\s^\"'<>]{6,180}")
+_RE_OOM_ERR = re.compile(
+    r"(?<![a-z0-9_])(?:java\.lang\.outofmemoryerror|outofmemoryerror|oomkilled|oom-killer|oom_kill|"
+    r"gc\s+overhead\s+limit\s+exceeded|out\s+of\s+memory|cannot\s+allocate\s+memory|oom)(?![a-z0-9_])",
+    re.I,
+)
+_RE_TIMEOUT_ERR = re.compile(
+    r"(?<![a-z0-9_])(?:sockettimeoutexception|connecttimeoutexception|readtimeoutexception|"
+    r"deadline\s+exceeded|timed\s+out|read\s+timeout|connect\s+timeout)(?![a-z0-9_])",
+    re.I,
+)
+_RE_CONN_REFUSED_ERR = re.compile(
+    r"(?<![a-z0-9_])(?:connection\s+refused|econnrefused|connectexception)(?![a-z0-9_])",
+    re.I,
+)
+_RE_FATAL_HINT = re.compile(
+    r"(?:Exception|Caused by:|OutOfMemoryError|OOMKilled|Connection refused|timed out|failed|Traceback|panic:)",
+    re.I,
+)
 
 _MEM_LOCK = threading.Lock()
 _MEM_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
@@ -781,7 +801,7 @@ def _invoke_light_llm(llm_cfg: dict, sys_prompt: str, user_prompt: str, timeout_
     api_url = str(llm_cfg["api_url"]).rstrip("/")
     api_key = str(llm_cfg.get("api_key") or "")
     model = str(llm_cfg["model"])
-    max_tokens = 380 if mode == "translate" else (650 if mode == "trace" else 560)
+    max_tokens = 520 if mode == "translate" else (650 if mode == "trace" else 560)
 
     if api_type == "ollama":
         url = api_url if api_url.endswith("/api/chat") else f"{api_url}/api/chat"
@@ -1025,22 +1045,32 @@ def _build_rule_fallback(
             "degrade_reason": degrade_reason,
         }
 
-    # 3. Connection / Timeout / OOM / Auth / Generic
-    if any(k in low for k in ("timed out", "timeout", "deadline exceeded", "sockettimeoutexception")):
+    # 3. Info/Debug neutral summary gate & word-boundary fault classification
+    level_upper = str(context.get("level") or "").strip().upper()
+    has_crash_signal = bool(_RE_FATAL_HINT.search(clean_msg) or _RE_OOM_ERR.search(clean_msg) or _RE_CONN_REFUSED_ERR.search(clean_msg))
+    if level_upper in ("INFO", "DEBUG", "TRACE") and not has_crash_signal:
+        first_line = next((ln.strip() for ln in clean_msg.splitlines() if ln.strip()), "")[:160]
+        translation = f"运行态日志摘要（{level_upper}）：{first_line or '正常业务日志记录'}"
+        fault_category = "跨环境配置错配" if mismatch else "正常状态记录"
+        causes = [mismatch] if mismatch else [f"当前为 {level_upper} 级别常规运行输出，未检测到异常堆栈或内存溢出信号。"]
+        immediate = ["如需核查业务上下游状态，可使用「按字段关联」查看同服务前后 30 秒日志。"]
+        fixes = ["无需代码修复；若需进一步降低采集量，可按业务需求收敛调试类日志采样率。"]
+        impact = "确认为正常业务观测日志，避免误判为故障导致不必要干预。"
+    elif _RE_TIMEOUT_ERR.search(clean_msg):
         translation = "下游接口或网络读取超时（Timeout），在规定超时阈值内未收到响应。"
         fault_category = "下游依赖故障"
         causes = ["下游服务存在慢 SQL、高 GC/CPU 或外部第三方响应缓慢。", "客户端连接池打满或超时阈值设置过紧。"]
         immediate = ["点击「耗时瀑布图」或链路追踪查看耗时最长的下游 Span 与 SQL。", "检查同时段下游服务 P95 耗时与连接池活跃数。"]
         fixes = ["为慢接口补齐索引/缓存或改为异步解耦，为下游调用配置合理超时与熔断降级。"]
         impact = "定位并优化慢依赖后可显著压降 P95/P99 耗时，防止慢调用拖满线程池引发级联超时雪崩。"
-    elif any(k in low for k in ("connection refused", "econnrefused", "connectexception")):
+    elif _RE_CONN_REFUSED_ERR.search(clean_msg):
         translation = "网络连接被对端直接拒绝（Connection refused），目标端口未监听或服务已停服。"
         fault_category = "下游依赖故障"
         causes = ["目标下游进程崩溃/重启中，或监听 IP/端口与配置不符。", "环境配置指向了错误的内网地址或 127.0.0.1。"]
         immediate = ["提取报错中的目标 IP:Port，确认下游容器/进程健康状态。", "在源主机执行 nc/curl 验证端口可达性与安全组策略。"]
         fixes = ["为关键下游补充存活探针（procstat/healthcheck）与连接池断线快速重连机制。"]
         impact = "配合进程存活 P1 告警与探针自动摘除，可将停服发现时间从分钟级缩短至秒级。"
-    elif any(k in low for k in ("outofmemoryerror", "oom", "gc overhead")):
+    elif _RE_OOM_ERR.search(clean_msg):
         translation = "应用内存耗尽（OutOfMemoryError），JVM/进程无法继续分配对象。"
         fault_category = "资源容量瓶颈"
         causes = ["无分页大查询/批量加载大对象或本地缓存未设上限导致内存泄漏。", "容器内存 Limit 与堆上限 `-Xmx` 偏小。"]
@@ -1145,7 +1175,12 @@ def explain_log(
         if db_runner is not None:
             db_hit = db_runner(lambda conn: _db_lookup(conn, cache_key, now_ts))
             if db_hit is not None:
-                mem_ttl = MEMORY_TTL_OK_SEC if db_hit.get("llm_used") else MEMORY_TTL_FALLBACK_SEC
+                if db_hit.get("llm_used"):
+                    mem_ttl = MEMORY_TTL_OK_SEC
+                elif db_hit.get("status") in ("degraded_error", "degraded_timeout", "degraded_busy"):
+                    mem_ttl = MEMORY_TTL_ERROR_FALLBACK_SEC
+                else:
+                    mem_ttl = MEMORY_TTL_FALLBACK_SEC
                 _mem_put(cache_key, db_hit, mem_ttl, now_f)
                 db_hit["cached"] = True
                 db_hit["cache_layer"] = "db"
@@ -1322,8 +1357,12 @@ def explain_log(
                 "check_steps": fb.get("check_steps") or fb.get("immediate_actions") or [],
                 "created_at": now_ts,
             }
-            mem_ttl = MEMORY_TTL_FALLBACK_SEC
-            db_ttl = DB_TTL_FALLBACK_SEC
+            if status in ("degraded_error", "degraded_timeout", "degraded_busy"):
+                mem_ttl = MEMORY_TTL_ERROR_FALLBACK_SEC
+                db_ttl = DB_TTL_ERROR_FALLBACK_SEC
+            else:
+                mem_ttl = MEMORY_TTL_FALLBACK_SEC
+                db_ttl = DB_TTL_FALLBACK_SEC
 
         _mem_put(cache_key, record, mem_ttl, time.time())
         if db_runner is not None:

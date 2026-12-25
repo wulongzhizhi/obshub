@@ -1,6 +1,6 @@
 <!--
   ObsHub Trace Console (SkyWalking-style)
-  Version: v0.3.4
+  Version: v0.4.11
   Changelog:
     - v0.1.0: Initial lightweight SkyWalking-style split view (waterfall, self-time, stats table, span drawer, 24h UTC+8).
     - v0.2.0: Default limit=20 (cuts payload 3.14MB -> 1.16MB), non-blocking operations fetch + 60s cache, AbortController.
@@ -13,6 +13,7 @@
     - v0.3.3: Add in-flight debounce lock, same-origin cookie auth fallback, trace_id field priority probe,
               two-stage fallback (ERROR -> all levels, ±60s test / ±30s prod), and correlate_mode banner params.
     - v0.3.4: Parallel boot when prefs.service or traceId is present, 150ms filter debounce,
+    - v0.4.11: Replace bottleneck/AI summary icons with crisp inline SVGs; reset bottleneck/AI panels on empty trace list.
               and parent hash TraceID fallback so log->trace jumps never miss out-of-window traces.
 -->
 <!doctype html>
@@ -604,8 +605,13 @@
     color: #fff !important;
     border-color: #6c53b1 !important;
     font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 5px;
   }
   .btn-ai-trace:hover { filter: brightness(1.08); }
+  .trace-ico { width: 12px; height: 12px; flex-shrink: 0; vertical-align: -1px; }
+  .tai-badge, .tai-meta { display: inline-flex; align-items: center; gap: 4px; }
   .trace-bn-ribbon {
     display: flex;
     flex-wrap: wrap;
@@ -748,7 +754,7 @@
             <button class="view-tab active" id="tabWaterfall" onclick="switchView('waterfall')">瀑布图</button>
             <button class="view-tab" id="tabStats" onclick="switchView('stats')">统计表</button>
           </div>
-          <button class="btn-xs btn-ai-trace" id="traceAiBtn" onclick="runTraceAiExplain(false)" title="AI 分析当前调用链的慢节点、卡点原因与优化建议">✨ AI 性能排查</button>
+          <button class="btn-xs btn-ai-trace" id="traceAiBtn" onclick="runTraceAiExplain(false)" title="AI 分析当前调用链的慢节点、卡点原因与优化建议"><svg class="trace-ico" style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg><span>AI 性能排查</span></button>
           <button class="btn-xs" onclick="openRelatedLogs()">关联日志</button>
           <button class="btn-xs" id="detailAlertBtn" onclick="openAlertWizardForTrace()" title="基于当前服务与端点一键配置零代码告警" style="display:inline-flex;align-items:center;gap:4px;"><svg class="ico" style="width:12px;height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span>一键配告警</span></button>
         </div>
@@ -1355,6 +1361,10 @@ function renderTraceList() {
       ? `<div class="empty-state">当前服务未命中 <code>deployment.environment=${esc(activeEnv)}</code> 标签的链路<div style="margin-top:10px;"><button class="btn-xs primary" onclick="bypassEnvTagOnce=true;searchTraces()">按该服务全量查询</button></div></div>`
       : '<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围</div>';
     document.getElementById("detailHead").style.display = "none";
+    const bnBar = document.getElementById("traceBottleneckBar");
+    if (bnBar) { bnBar.style.display = "none"; bnBar.innerHTML = ""; }
+    const aiPanel = document.getElementById("traceAiPanel");
+    if (aiPanel) { aiPanel.style.display = "none"; aiPanel.innerHTML = ""; }
     document.getElementById("detailBody").innerHTML = '<div class="empty-state">暂无可展示的调用链</div>';
     selectedTraceId = null;
     return;
@@ -1740,9 +1750,28 @@ let relatedLogsLoading = false;
 window.__traceAiCache = new Map();
 let traceAiBusy = false;
 
+function traceIcon(name) {
+  const icons = {
+    sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>'
+  };
+  const body = icons[name] || icons.zap;
+  return `<svg class="trace-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
 function renderBottleneckRibbon(t, nodes) {
   const bar = document.getElementById("traceBottleneckBar");
-  if (!bar || !t || !nodes || !nodes.length) return;
+  if (!bar) return;
+  if (!t || !nodes || !nodes.length) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
   const totalUs = Math.max(1, t.totalUs || 1);
   let dbUs = 0, extUs = 0;
   const groups = new Map();
@@ -1793,21 +1822,21 @@ function renderBottleneckRibbon(t, nodes) {
 
   const pills = [];
   if (topN1) {
-    pills.push(`<span class="bn-pill is-hot" title="${esc(topN1.label)}">🔥 N+1 热点：${esc(topN1.label.slice(0, 46))} × ${topN1.count} 次（累计 ${esc(fmtDurUs(topN1.durUs))}）</span>`);
+    pills.push(`<span class="bn-pill is-hot" title="${esc(topN1.label)}">${traceIcon("flame")}<span>N+1 热点：${esc(topN1.label.slice(0, 46))} × ${topN1.count} 次（累计 ${esc(fmtDurUs(topN1.durUs))}）</span></span>`);
   }
   if (Number(extPct) >= 35) {
-    pills.push(`<span class="bn-pill is-warn">🌐 外部依赖占 ${extPct}%（${esc(fmtDurUs(extUs))}）</span>`);
+    pills.push(`<span class="bn-pill is-warn">${traceIcon("globe")}<span>外部依赖占 ${extPct}%（${esc(fmtDurUs(extUs))}）</span></span>`);
   }
   if (Number(dbPct) >= 35) {
-    pills.push(`<span class="bn-pill is-warn">🗄️ 数据库占 ${dbPct}%（${esc(fmtDurUs(dbUs))}）</span>`);
+    pills.push(`<span class="bn-pill is-warn">${traceIcon("database")}<span>数据库占 ${dbPct}%（${esc(fmtDurUs(dbUs))}）</span></span>`);
   }
   if (t.errCount > 0) {
-    pills.push(`<span class="bn-pill is-hot">⚠ ${t.errCount} 个错误 Span</span>`);
+    pills.push(`<span class="bn-pill is-hot">${traceIcon("alert")}<span>${t.errCount} 个错误 Span</span></span>`);
   }
   if (!pills.length) {
-    pills.push(`<span class="bn-pill is-info">⚡ 最大独占卡点：${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 42))} (${esc(fmtDurUs(topSelf.selfUs))}, ${selfPct}%)</span>`);
+    pills.push(`<span class="bn-pill is-info">${traceIcon("zap")}<span>最大独占卡点：${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 42))} (${esc(fmtDurUs(topSelf.selfUs))}, ${selfPct}%)</span></span>`);
   }
-  bar.innerHTML = pills.join("") + `<span class="bn-summary-txt" title="点击右上角「✨ AI 性能排查」生成根因、优化方案与预期收益">最大独占 Span: ${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 56))} (${esc(fmtDurUs(topSelf.selfUs))})</span>`;
+  bar.innerHTML = pills.join("") + `<span class="bn-summary-txt" title="点击右上角「AI 性能排查」生成根因、优化方案与预期收益">最大独占 Span: ${esc(topSelf.svc)} · ${esc(topSelf.op.slice(0, 56))} (${esc(fmtDurUs(topSelf.selfUs))})</span>`;
   bar.style.display = "flex";
 }
 
@@ -1816,10 +1845,10 @@ function renderTraceAiCard(data) {
   if (!panel) return;
   const layerMap = { client: "本地缓存", memory: "内存缓存", db: "指纹缓存", inflight: "并发复用" };
   const modelBadge = data.llm_used
-    ? `<span class="tai-badge">✨ AI 性能专家${data.llm_model ? " · " + esc(data.llm_model) : ""}</span>`
+    ? `<span class="tai-badge">${traceIcon("sparkles")}<span>AI 性能专家${data.llm_model ? " · " + esc(data.llm_model) : ""}</span></span>`
     : `<span class="tai-badge is-rule">确定性卡点分析${data.degrade_reason ? "（" + esc(data.degrade_reason) + "）" : ""}</span>`;
   const catBadge = data.bottleneck_type ? `<span class="tai-badge is-cat">${esc(data.bottleneck_type)}</span>` : "";
-  const cacheBadge = data.cached ? `<span class="tai-meta">⚡ ${esc(layerMap[data.cache_layer] || "命中缓存")}</span>` : "";
+  const cacheBadge = data.cached ? `<span class="tai-meta">${traceIcon("zap")}<span>${esc(layerMap[data.cache_layer] || "命中缓存")}</span></span>` : "";
   const latBadge = typeof data.latency_ms === "number" ? `<span class="tai-meta">${data.latency_ms} ms</span>` : "";
   const redBadge = data.redaction_count > 0 ? `<span class="tai-meta">已脱敏 ${data.redaction_count} 处</span>` : "";
 
@@ -1839,7 +1868,7 @@ function renderTraceAiCard(data) {
       </ol>
     </div>` : "";
 
-  const impactHtml = data.expected_impact ? `<div class="tai-impact"><strong>📈 收益：</strong>${esc(data.expected_impact)}</div>` : "";
+  const impactHtml = data.expected_impact ? `<div class="tai-impact" style="display:flex;align-items:flex-start;gap:6px;"><span style="display:inline-flex;align-items:center;gap:4px;font-weight:700;color:var(--ok);white-space:nowrap;">${traceIcon("trend")}收益：</span><span>${esc(data.expected_impact)}</span></div>` : "";
 
   panel.innerHTML = `
     <div class="tai-head">

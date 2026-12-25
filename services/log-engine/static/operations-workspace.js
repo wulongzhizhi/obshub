@@ -83,7 +83,7 @@ async function storeWorkspace(area, page) {
     const count=tasksByStore.get(store.id);
     const link=el("a","",count ? count.enabled+" / "+count.total : "0 / 0");
     link.href=uri(operationPage("tasks"))+"?store_id="+store.id;
-    link.title="查看 "+store.name+" 的文件采集任务（启用数 / 总数）";
+    link.title="查看 "+store.name+" 的旧版文件采集任务（启用数 / 总数）；Vector/向导采集请前往「Vector / Categraf 采集」查看";
     link.setAttribute("aria-label",link.title);
     link.onclick=event=>event.stopPropagation();
     return link;
@@ -175,15 +175,23 @@ async function storeWorkspace(area, page) {
   const cols = [["ID", s=>s.id], ["日志库名称",s=>s.name],["说明",s=>s.description || "—"],["API Key",()=> "••••••••"],
     ["索引压缩",s=>({best_compression:"高压缩",default:"默认"}[policiesByStore.get(s.id)?.codec] || "默认")],
     ["生命周期",s=>policyLabel(policiesByStore.get(s.id), s)]];
-  if (operationPage("tasks")) cols.splice(2,0,["采集任务（启用 / 全部）",taskLink]);
+  if (operationPage("tasks")) cols.splice(2,0,["旧版文件任务（启用 / 全部）",taskLink]);
   if (operationPage("rules")) cols.push(["告警规则",s=>{
     const configured = rules.filter(r => r.store_id === s.id);
     return opBadge(configured.filter(r=>r.enabled).length+" / "+configured.length+" 启用",configured.some(r=>r.enabled));
   }]);
+  const collectorsPage = operationPage("collectors");
+  const extraActions = [
+    opButton("stores","创建日志库",{},"添加日志库"),
+    opButton("stores","初始化默认 6 大日志库",{},"初始化默认库"),
+  ];
+  if (collectorsPage) {
+    extraActions.push(btn("查看 Vector 采集节点 ↗", () => navigate(collectorsPage)));
+  }
   opSearch(area,page,stores,"筛选当前结果",s=>s.name+" "+s.description,filtered=>opGrid(filtered,cols,
     s=>[btn(canEditStore ? "编辑" : "查看详情",()=>editor(s)),operationPage("rules")&&user.role==="admin"?btn("告警配置",()=>alerts(s)):null,
       user.role==="admin" && user.scope==="all"?btn("删除空库",()=>removeDialog(s)):null],
-    s=>rowDetails(page,s)),[opButton("stores","创建日志库",{},"添加日志库"), opButton("stores","初始化默认 6 大日志库",{},"初始化默认库")]);
+    s=>rowDetails(page,s)),extraActions);
 }
 function opChoice(key, label, rows) {
   return {key, label, kind:"select", choices:rows.map(row=>({value:row.id,label:row.name}))};
@@ -475,22 +483,37 @@ async function agentWorkspace(area,p) {
 }
 
 // ---------------------------------------------------------------------------
-// Vector（日志面）与 Categraf（指标面）统一可视化采集工作台（yxl-0.017-ha-rc.1）
+// Vector（日志面）与 Categraf（指标面）统一可视化采集工作台
+// v0.4.12: 顶部环境切换条与外部非托管静态拨测只读发现/转入托管
+// v0.4.14: 默认选中测试环境（test）并保持会话选择，修复筛选态预览目标与新建拨测 env= 默认标签
 // ---------------------------------------------------------------------------
 let collectorHubActiveTab = "nodes";
+let collectorHubEnvFilter = null;
 
 async function collectorHubWorkspace(area, page) {
   const data = await request("/rd/collectors/overview");
-  const nodes = data.nodes || [];
-  const vectorTasks = data.vector_tasks || [];
-  const categrafConfigs = data.categraf_configs || [];
-  const httpProbes = data.http_probes || [];
+  const allNodes = data.nodes || [];
+  const allVectorTasks = data.vector_tasks || [];
+  const allCategrafConfigs = data.categraf_configs || [];
+  const allHttpProbes = data.http_probes || [];
+  const allExternalProbes = data.external_probes || [];
+  const envs = (data.envs && data.envs.length) ? data.envs : [
+    { code: "test", name: "测试环境", color: "blue" },
+    { code: "prod", name: "生产环境", color: "red" },
+  ];
   const tokens = data.tokens || [];
   const stores = data.stores || [];
   const healthAudit = data.health_audit || { status: "ok", summary: {}, findings: [] };
+
+  const matchCollectorEnv = (itemEnv, host) => {
+    if (collectorHubEnvFilter === "all") return true;
+    const e = String(itemEnv || "").toLowerCase();
+    if (e === "all" || host === "*") return true;
+    return e === collectorHubEnvFilter;
+  };
   const hostChoices = [
     { value: "*", name: "*（全部已接入节点）" },
-    ...nodes.map((n) => ({ value: n.host, name: `${n.host}（${n.online ? "在线" : "离线"}${n.ip ? " · " + n.ip : ""}）` })),
+    ...allNodes.map((n) => ({ value: n.host, name: `${n.host}（${n.online ? "在线" : "离线"}${n.ip ? " · " + n.ip : ""}）` })),
   ];
 
   function makeCodePreview(text, label = "复制配置") {
@@ -511,7 +534,7 @@ async function collectorHubWorkspace(area, page) {
   }
 
   async function previewVector(host) {
-    const target = host && host !== "*" ? host : (nodes[0]?.host || "app-node-01");
+    const target = host && host !== "*" ? host : (allNodes[0]?.host || "app-node-01");
     try {
       const res = await request("/rd/collectors/vector-preview?host=" + encodeURIComponent(target));
       const hint = el("div", "modal-info-banner",
@@ -523,7 +546,7 @@ async function collectorHubWorkspace(area, page) {
   }
 
   async function previewCategraf(host) {
-    const target = host && host !== "*" ? host : (nodes[0]?.host || "app-node-01");
+    const target = host && host !== "*" ? host : (allNodes[0]?.host || "app-node-01");
     try {
       const res = await request("/rd/collectors/categraf-preview?host=" + encodeURIComponent(target));
       const files = res.files || {};
@@ -757,7 +780,9 @@ async function collectorHubWorkspace(area, page) {
 
     const labelArea = el("textarea"); labelArea.rows = 2;
     labelArea.placeholder = "可选，每行一条 key=value，用于 ObsHub 看板按业务/环境筛选：\nenv=prod\nbiz=mall";
-    labelArea.value = Object.entries(probe.labels || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+    const defaultLabelsText = Object.entries(probe.labels || {}).map(([k, v]) => `${k}=${v}`).join("\n")
+      || (!editing && collectorHubEnvFilter && collectorHubEnvFilter !== "all" ? `env=${collectorHubEnvFilter}` : "");
+    labelArea.value = defaultLabelsText;
 
     const followBox = el("input"); followBox.type = "checkbox";
     followBox.checked = editing ? Boolean(probe.follow_redirects) : true;
@@ -812,17 +837,63 @@ async function collectorHubWorkspace(area, page) {
     modal(editing ? `编辑站点拨测 · ${probe.name}` : "新增站点 / CDN / ESA 延迟拨测", f);
   }
 
-  // 页面顶部标签切换
+  // 页面顶部环境切换条 + 标签切换（原位重绘，避免 app.js staging 节点转移后失联）
+  const envBar = el("div", "lq-env-bar");
+  envBar.style.marginBottom = "10px";
+  const envLabel = el("span", "muted", "运行环境：");
+  envLabel.style.fontSize = "12px";
+  envLabel.style.fontWeight = "600";
+  const envSeg = el("div", "lq-env-seg");
+  envBar.append(envLabel, envSeg);
+
   const tabs = el("nav", "op-tabs"), body = el("div", "op-tab");
-  const tabDefs = [
-    ["nodes", `节点状态（${nodes.length}）`],
-    ["vector", `Vector 日志采集（${vectorTasks.length}）`],
-    ["categraf", `Categraf 指标采集（${categrafConfigs.length}）`],
-    ["http_probes", `站点 / CDN 拨测（${httpProbes.length}）`],
-    ["tokens", `接入令牌（${tokens.length}）`],
-  ];
-  let activeTab = tabDefs.some(([k]) => k === collectorHubActiveTab) ? collectorHubActiveTab : "nodes";
-  const tabButtons = [];
+  const envItems = [...envs, { code: "all", name: "全部", color: "slate" }];
+  if (collectorHubEnvFilter === null || !envItems.some((it) => it.code === collectorHubEnvFilter)) {
+    collectorHubEnvFilter = envItems.some((it) => it.code === "test")
+      ? "test"
+      : (data.default_env && envItems.some((it) => it.code === data.default_env) ? data.default_env : (envItems[0]?.code || "all"));
+  }
+  let activeTab = ["nodes", "vector", "categraf", "http_probes", "tokens"].includes(collectorHubActiveTab)
+    ? collectorHubActiveTab : "nodes";
+
+  function renderEnvFilteredWorkspace() {
+    const nodes = allNodes.filter((n) => matchCollectorEnv(n.env, n.host));
+    const vectorTasks = allVectorTasks.filter((t) => matchCollectorEnv(t.env, t.host));
+    const categrafConfigs = allCategrafConfigs.filter((c) => matchCollectorEnv(c.env, c.host));
+    const httpProbes = allHttpProbes.filter((p) => matchCollectorEnv(p.env, p.host));
+    const externalProbes = allExternalProbes.filter((p) => matchCollectorEnv(p.env, p.host));
+
+    envSeg.replaceChildren();
+    envItems.forEach((it) => {
+      const label = it.code === "all" ? "全部" : (it.name && it.name !== it.code ? `${it.name} (${it.code})` : it.code);
+      const b = el("button", `lq-env-btn${collectorHubEnvFilter === it.code ? " active" : ""}`);
+      b.type = "button";
+      b.dataset.color = it.color || "slate";
+      if (it.code !== "all") {
+        b.append(el("span", "lq-env-dot"));
+      }
+      b.append(document.createTextNode(label));
+      b.onclick = () => {
+        collectorHubEnvFilter = it.code;
+        renderEnvFilteredWorkspace();
+      };
+      envSeg.append(b);
+    });
+
+    const tabDefs = [
+      ["nodes", `节点状态（${nodes.length}）`],
+      ["vector", `Vector 日志采集（${vectorTasks.length}）`],
+      ["categraf", `Categraf 指标采集（${categrafConfigs.length}）`],
+      ["http_probes", `站点 / CDN 拨测（${httpProbes.length}）`],
+      ["tokens", `接入令牌（${tokens.length}）`],
+    ];
+    const tabButtons = [];
+    tabs.replaceChildren();
+    for (const [key, label] of tabDefs) {
+      const b = btn(label, () => { activeTab = key; collectorHubActiveTab = key; drawTab(); });
+      tabButtons.push([key, b]);
+      tabs.append(b);
+    }
 
   // v0.4.6.6: 采集健康巡检卡片（展示重复采集、指纹碰撞、悬空句柄、超大单文件等只读体检结果）
   function buildHealthAuditCard() {
@@ -891,7 +962,7 @@ async function collectorHubWorkspace(area, page) {
     }
     if (activeTab === "vector") {
       const top = append(el("div", "toolbar"), btn("新增 Vector 采集任务", () => openVectorTaskModal()),
-        btn("预览合并配置", () => previewVector(nodes[0]?.host || "app-node-01")));
+        btn("预览合并配置", () => previewVector((nodes[0] || allNodes[0])?.host || "app-node-01")));
       const cols = [
         ["任务名称", (t) => t.name],
         ["目标主机", (t) => t.host],
@@ -914,7 +985,7 @@ async function collectorHubWorkspace(area, page) {
     }
     if (activeTab === "categraf") {
       const top = append(el("div", "toolbar"), btn("新增 Categraf 指标配置", () => openCategrafModal()),
-        btn("预览配置包", () => previewCategraf(nodes[0]?.host || "app-node-01")));
+        btn("预览配置包", () => previewCategraf((nodes[0] || allNodes[0])?.host || "app-node-01")));
       const cols = [
         ["配置名称", (c) => c.name],
         ["目标主机", (c) => c.host],
@@ -937,7 +1008,7 @@ async function collectorHubWorkspace(area, page) {
     if (activeTab === "http_probes") {
       const top = append(el("div", "toolbar"),
         btn("新增 CDN / ESA / 前端拨测", () => openHttpProbeModal()),
-        btn("预览下发配置", () => previewCategraf(nodes[0]?.host || "app-node-01")),
+        btn("预览下发配置", () => previewCategraf((nodes[0] || allNodes[0])?.host || "app-node-01")),
         btn("ObsHub 告警 PromQL 参考", openProbeAlertGuide));
       const cols = [
         ["任务名称", (p) => p.name],
@@ -951,7 +1022,7 @@ async function collectorHubWorkspace(area, page) {
         ["期望码", (p) => p.expect_code ? String(p.expect_code) : "不限"],
         ["状态", (p) => opBadge(p.enabled ? `启用 · v${p.revision}` : "停用", p.enabled)],
       ];
-      body.replaceChildren(panel("站点 / 阿里云 CDN & ESA 延迟拨测（Categraf http_response）", top,
+      const managedPanel = panel("站点 / 阿里云 CDN & ESA 延迟拨测（Categraf http_response）", top,
         httpProbes.length ? opGrid(httpProbes, cols, (p) => [
           btn("编辑", () => openHttpProbeModal(p)),
           btn("预览 TOML", () => previewCategraf(p.host)),
@@ -959,7 +1030,42 @@ async function collectorHubWorkspace(area, page) {
             await request("/rd/collectors/http-probes/" + p.id, "DELETE");
             toast("已删除站点拨测任务"); await showPage();
           }),
-        ]) : note("暂无站点拨测任务。点击「新增 CDN / ESA / 前端拨测」，填写目标 URL 即可自动生成 Categraf http_response 配置并下发到已接入节点。")));
+        ]) : note("当前筛选条件下暂无已托管的站点拨测任务。点击「新增 CDN / ESA / 前端拨测」创建，或查看下方外部上报拨测。"));
+
+      if (!externalProbes.length) {
+        body.replaceChildren(managedPanel);
+        return;
+      }
+      const extDetails = el("details");
+      extDetails.style.marginTop = "12px";
+      const extSummary = el("summary", "", `发现 ${externalProbes.length} 项外部静态配置上报的拨测（未由 ObsHub 托管，点击展开）`);
+      extSummary.style.cursor = "pointer";
+      extSummary.style.fontWeight = "600";
+      extSummary.style.fontSize = "13px";
+      extSummary.style.padding = "8px 0";
+      const extCols = [
+        ["探测名称", (p) => p.probe_name],
+        ["环境", (p) => p.env || "—"],
+        ["上报节点", (p) => p.host || "—"],
+        ["目标 URL", (p) => p.target],
+        ["最近延迟", (p) => p.latency_ms != null ? `${p.latency_ms} ms` : "—"],
+      ];
+      const extHint = el("div", "modal-info-banner",
+        "以下拨测由宿主机本地配置文件直接上报至 VictoriaMetrics，因此在监控驾驶舱可见但不在上方托管列表中；点击右侧「转入托管」可快速接管到 ObsHub 统一管理（不会自动修改原主机本地文件）。");
+      extDetails.append(
+        extSummary,
+        extHint,
+        opGrid(externalProbes, extCols, (p) => [
+          btn("转入托管", () => openHttpProbeModal({
+            name: p.probe_name,
+            category: "frontend",
+            host: allNodes.some((n) => n.host === p.host) ? p.host : "*",
+            targets: [p.target],
+            labels: p.env && p.env !== "default" ? { env: p.env } : {},
+          })),
+        ])
+      );
+      body.replaceChildren(managedPanel, panel("外部非托管站点拨测发现（只读）", extDetails));
       return;
     }
     const top = append(el("div", "toolbar"), btn("生成接入令牌", openTokenModal));
@@ -978,11 +1084,9 @@ async function collectorHubWorkspace(area, page) {
       ]) : note("暂无节点接入令牌。")));
   }
 
-  for (const [key, label] of tabDefs) {
-    const b = btn(label, () => { activeTab = key; collectorHubActiveTab = key; drawTab(); });
-    tabButtons.push([key, b]);
-    tabs.append(b);
-  }
   drawTab();
-  area.replaceChildren(tabs, body);
+  } // end renderEnvFilteredWorkspace
+
+  renderEnvFilteredWorkspace();
+  area.replaceChildren(envBar, tabs, body);
 }

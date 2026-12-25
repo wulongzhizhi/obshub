@@ -99,10 +99,18 @@ class TestWizardHttpEndToEnd(unittest.TestCase):
                 return exc.code, raw
 
     def test_onboarding_html_and_full_http_lifecycle(self):
-        # 1. Serve /view/onboarding HTML
+        # 1. Serve /view/onboarding (purified, no alert controls) & /view/alert-wizard HTML
         st, html = self._req("GET", "/view/onboarding")
         self.assertEqual(st, 200)
         self.assertIn("快速接入业务", html)
+        self.assertNotIn("btnOpenAlertWizard", html)
+        self.assertNotIn("chkAlerts", html)
+        self.assertNotIn("btnConfigAlertForSvc", html)
+
+        st_aw, html_aw = self._req("GET", "/view/alert-wizard")
+        self.assertEqual(st_aw, 200)
+        self.assertIn("一键配告警", html_aw)
+        self.assertIn("/rd/wizard/alerts", html_aw)
 
         # 2. Fetch meta
         st, meta = self._req("GET", "/rd/wizard/onboarding/meta")
@@ -221,6 +229,12 @@ class TestWizardHttpEndToEnd(unittest.TestCase):
             is_admin=False,
         )
         self.assertEqual(st_ro_alert, 403)
+
+        st_ro_del, _ = self._req("DELETE", "/rd/wizard/alerts/1", is_admin=False)
+        self.assertEqual(st_ro_del, 403)
+
+        st_404, _ = self._req("DELETE", "/rd/wizard/alerts/99999", is_admin=True)
+        self.assertEqual(st_404, 404)
 
 
 if __name__ == "__main__":

@@ -159,6 +159,79 @@ class TestCollectorHubMultiline(unittest.TestCase):
         self.assertEqual(clean["status"], "ok")
         self.assertEqual(clean["findings"], [])
 
+    def test_overview_infers_env_and_discovers_external_vm_probes(self):
+        from unittest import mock
+        import time
+
+        now = int(time.time())
+        admin = {"id": 1, "username": "root", "role": "admin"}
+        self.db.execute(
+            "INSERT INTO collector_nodes(host, ip, host_group, last_seen) VALUES (?, ?, ?, ?)",
+            ("dev01-hz", "10.0.0.20", "default", now),
+        )
+        self.db.execute(
+            "INSERT INTO collector_nodes(host, ip, host_group, last_seen) VALUES (?, ?, ?, ?)",
+            ("jn-erp01", "10.0.0.21", "prod", now),
+        )
+        collector_hub.save_http_probe(
+            self.db,
+            admin,
+            {
+                "name": "供应链首页",
+                "host": "jn-erp01",
+                "category": "frontend",
+                "targets": ["https://www.eysscm.com/"],
+            },
+        )
+        mock_vm = {
+            "status": "success",
+            "data": {
+                "result": [
+                    {
+                        "metric": {"agent_hostname": "jn-erp01", "env": "prod", "probe": "供应链首页", "target": "https://www.eysscm.com"},
+                        "value": [now, "0.05"],
+                    },
+                    {
+                        "metric": {"agent_hostname": "jn-hz-dev01", "env": "test", "probe": "gitlab", "target": "https://gitlab.test.com/"},
+                        "value": [now, "0.082"],
+                    },
+                ]
+            },
+        }
+        import cockpit_bff
+        with mock.patch.object(cockpit_bff, "_http_get_json", return_value=mock_vm):
+            ov = collector_hub.overview(self.db, admin)
+        node_envs = {n["host"]: n["env"] for n in ov["nodes"]}
+        self.assertEqual(node_envs["dev01-hz"], "test")
+        self.assertEqual(node_envs["jn-erp01"], "prod")
+        self.assertEqual(ov["http_probes"][0]["env"], "prod")
+        self.assertEqual(len(ov["external_probes"]), 1)
+        self.assertEqual(ov["external_probes"][0]["probe_name"], "gitlab")
+        self.assertEqual(ov["external_probes"][0]["env"], "test")
+        self.assertEqual(ov["default_env"], "test")
+
+    def test_render_categraf_bundle_cleans_only_tombstoned_host(self):
+        admin = {"id": 1, "username": "root", "role": "admin"}
+        collector_hub.save_categraf_config(
+            self.db,
+            admin,
+            {"name": "base", "host": "*", "plugins": ["cpu"]},
+        )
+        res = collector_hub.save_http_probe(
+            self.db,
+            admin,
+            {"name": "only-probe", "host": "jn-erp01", "category": "cdn", "targets": ["https://a.example.com/"]},
+        )
+        # dev02-hz never had a managed probe deleted -> does not touch its static http_response.toml
+        b_dev = collector_hub.render_categraf_bundle(self.db, "dev02-hz")
+        self.assertNotIn("input.http_response/http_response.toml", b_dev["files"])
+
+        # Deleting jn-erp01's last managed probe -> emits cleanup http_response.toml for jn-erp01 only
+        collector_hub.delete_http_probe(self.db, admin, res["id"])
+        b_erp = collector_hub.render_categraf_bundle(self.db, "jn-erp01")
+        self.assertIn("input.http_response/http_response.toml", b_erp["files"])
+        self.assertIn("已无启用的 HTTP 拨测任务", b_erp["files"]["input.http_response/http_response.toml"])
+
 
 if __name__ == "__main__":
     unittest.main()

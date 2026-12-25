@@ -1,10 +1,12 @@
-"""ObsHub Cockpit BFF v0.3.0 — 4-Layer Observability Aggregation Layer.
+"""ObsHub Cockpit BFF v0.3.0 -> v0.4.13 — 4-Layer Observability Aggregation Layer.
 
 Aggregates real-time telemetry with short-lived in-memory caching (SWR-style) for:
   1. Overview (KPIs, Actionable Risk Center, Business Group Summary, Active Alerts)
   2. Business (Business App Services, CDN/ESA Probes, SSL Expiry)
   3. Infrastructure (Hosts CPU/iowait/Mem/Disk / & /data, TCP states, Net bandwidth, Top processes)
   4. Middleware (Nginx, Nacos, Redis, RocketMQ, Kafka, MySQL, ES, Qdrant with fd_limit & uptime)
+  5. v0.4.11 ~ v0.4.13: SSL 域名自动推荐/快速加入拨测/连通性预检（HEAD + 405->GET 回退）、<3 天临期证书徽标聚合、
+     已删除探针 600s Tombstone 瞬时屏蔽与 CDN 多边缘 IP（remote_addr）PromQL avg by / max by 聚合。
 """
 
 from __future__ import annotations
@@ -31,6 +33,75 @@ _CACHE: dict[str, tuple[float, dict]] = {}
 _KEY_LOCKS: dict[str, threading.Lock] = {}
 CACHE_TTL_SEC = 22.0
 CACHE_TTL_ALERTS_LIVE = 10.0
+
+_TOMBSTONE_LOCK = threading.Lock()
+_DELETED_PROBE_TOMBSTONES: dict[tuple[str, str], float] = {}
+_DELETED_PROBE_HOSTS: dict[str, float] = {}
+_PROBE_TOMBSTONE_TTL_SEC = 600.0
+
+
+def _norm_probe_target(target: str) -> str:
+    return str(target or "").strip().rstrip("/").lower()
+
+
+def mark_probe_deleted(host: str, targets: list[str] | tuple[str, ...]) -> None:
+    """Record deleted managed probe targets (10m TTL > VM 5m lookback) & clear overview cache."""
+    now = time.time()
+    h = str(host or "*").strip() or "*"
+    with _TOMBSTONE_LOCK:
+        for t in (targets or []):
+            nt = _norm_probe_target(t)
+            if nt:
+                _DELETED_PROBE_TOMBSTONES[(h, nt)] = now
+        if h != "*":
+            _DELETED_PROBE_HOSTS[h] = now
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def clear_probe_deleted(host: str, targets: list[str] | tuple[str, ...]) -> None:
+    """Remove tombstones when a deleted probe target is re-created and clear overview cache."""
+    h = str(host or "*").strip() or "*"
+    with _TOMBSTONE_LOCK:
+        for t in (targets or []):
+            nt = _norm_probe_target(t)
+            if nt:
+                _DELETED_PROBE_TOMBSTONES.pop((h, nt), None)
+                _DELETED_PROBE_TOMBSTONES.pop(("*", nt), None)
+        _DELETED_PROBE_HOSTS.pop(h, None)
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _is_probe_tombstoned(host: str, target: str) -> bool:
+    nt = _norm_probe_target(target)
+    if not nt:
+        return False
+    h = str(host or "").strip()
+    now = time.time()
+    with _TOMBSTONE_LOCK:
+        expired = [k for k, ts in _DELETED_PROBE_TOMBSTONES.items() if (now - ts) >= _PROBE_TOMBSTONE_TTL_SEC]
+        for k in expired:
+            _DELETED_PROBE_TOMBSTONES.pop(k, None)
+        for key in ((h, nt), ("*", nt)):
+            ts = _DELETED_PROBE_TOMBSTONES.get(key)
+            if ts is not None and (now - ts) < _PROBE_TOMBSTONE_TTL_SEC:
+                return True
+    return False
+
+
+def is_host_probe_tombstoned(host: str) -> bool:
+    h = str(host or "").strip()
+    if not h:
+        return False
+    now = time.time()
+    with _TOMBSTONE_LOCK:
+        ts = _DELETED_PROBE_HOSTS.get(h)
+        if ts is not None and (now - ts) < _PROBE_TOMBSTONE_TTL_SEC:
+            return True
+        if ts is not None:
+            _DELETED_PROBE_HOSTS.pop(h, None)
+    return False
 
 _VM_POOL = ThreadPoolExecutor(max_workers=24)
 
@@ -256,8 +327,28 @@ def _fetch_ssl_summary() -> dict:
         "expiring": expiring,
         "ok": max(0, len(certs) - expired - expiring),
         "urgent": urgent,
+        "certs": certs,
         "available": True,
     }
+
+
+_SSL_3D_CACHE_LOCK = threading.Lock()
+_SSL_3D_CACHE: tuple[float, dict] | None = None
+_SSL_3D_TTL_SEC = 30.0
+
+
+def _fetch_ssl_summary_cached(force: bool = False) -> dict:
+    """30s cached SSL summary for lightweight sidebar <3d alert badge without extra load."""
+    global _SSL_3D_CACHE
+    now = time.time()
+    if not force:
+        with _SSL_3D_CACHE_LOCK:
+            if _SSL_3D_CACHE and (now - _SSL_3D_CACHE[0]) < _SSL_3D_TTL_SEC:
+                return _SSL_3D_CACHE[1]
+    res = _fetch_ssl_summary()
+    with _SSL_3D_CACHE_LOCK:
+        _SSL_3D_CACHE = (time.time(), res)
+    return res
 
 
 def _fetch_n9e_alerts(auth_header: str) -> dict:
@@ -366,13 +457,14 @@ def _compute_overview(env_norm: str, rng: str, pw: str, auth_header: str, durati
     q_proc_thr = _with_matcher("procstat_num_threads_total", "", env_sel)
     q_proc_up = _with_matcher("procstat_uptime_minimum", "", env_sel)
 
-    q_http_rt = _with_matcher("http_response_response_time", "", env_sel)
-    q_http_avg3m = f"avg_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}]) * 1000"
-    q_http_max3m = f"max_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}]) * 1000"
-    q_http_rc = _with_matcher("http_response_result_code", "", env_sel)
-    q_http_sc = _with_matcher("http_response_response_code", "", env_sel)
-    q_http_fail3m = f"max_over_time(" + _with_matcher("http_response_result_code", "", env_sel) + f"[{pw}])"
-    q_http_rt_rng = _with_matcher("http_response_response_time", "", env_sel) + " * 1000"
+    _probe_grp = "agent_hostname, target, probe, probe_name, compare_group, category"
+    q_http_rt = f"avg by ({_probe_grp}) (" + _with_matcher("http_response_response_time", "", env_sel) + ")"
+    q_http_avg3m = f"avg by ({_probe_grp}) (avg_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}])) * 1000"
+    q_http_max3m = f"max by ({_probe_grp}) (max_over_time(" + _with_matcher("http_response_response_time", "", env_sel) + f"[{pw}])) * 1000"
+    q_http_rc = f"max by ({_probe_grp}) (" + _with_matcher("http_response_result_code", "", env_sel) + ")"
+    q_http_sc = f"max by ({_probe_grp}) (" + _with_matcher("http_response_response_code", "", env_sel) + ")"
+    q_http_fail3m = f"max by ({_probe_grp}) (max_over_time(" + _with_matcher("http_response_result_code", "", env_sel) + f"[{pw}]))"
+    q_http_rt_rng = f"avg by ({_probe_grp}) (" + _with_matcher("http_response_response_time", "", env_sel) + ") * 1000"
     q_http_dns_rng = "avg(" + _with_matcher("http_response_dns_time", "", env_sel) + ") * 1000"
     q_http_tcp_rng = "avg(" + _with_matcher("http_response_connect_time", "", env_sel) + ") * 1000"
     q_http_tls_rng = "avg(" + _with_matcher("http_response_tls_time", "", env_sel) + ") * 1000"
@@ -683,50 +775,75 @@ def _compute_overview(env_norm: str, rng: str, pw: str, auth_header: str, durati
         m = item.get("metric") or {}
         target = m.get("target") or m.get("server") or ""
         host = m.get("agent_hostname") or ""
-        if not target:
+        if not target or _is_probe_tombstoned(host, target):
             continue
-        key = (host, target)
+        key = (host, _norm_probe_target(target) or target)
         rt_ms = round(_safe_float(item["value"][1]) * 1000.0, 1)
-        probe_map[key] = {
-            "host": host,
-            "target": target,
-            "probe_name": _probe_label(m),
-            "category": m.get("probe_type") or m.get("category") or "site",
-            "latency_ms": rt_ms,
-            "avg3m_ms": rt_ms,
-            "max3m_ms": rt_ms,
-            "status_code": 0,
-            "result_code": 0,
-            "fail3m": False,
-            "ok": True,
-        }
+        if key not in probe_map:
+            probe_map[key] = {
+                "host": host,
+                "target": target,
+                "probe_name": _probe_label(m),
+                "category": m.get("probe_type") or m.get("category") or "site",
+                "latency_ms": rt_ms,
+                "avg3m_ms": rt_ms,
+                "max3m_ms": rt_ms,
+                "status_code": 0,
+                "result_code": 0,
+                "fail3m": False,
+                "ok": True,
+                "_rt_cnt": 1,
+                "_avg_cnt": 0,
+            }
+        else:
+            p = probe_map[key]
+            c = p["_rt_cnt"]
+            p["latency_ms"] = round((p["latency_ms"] * c + rt_ms) / (c + 1), 1)
+            p["avg3m_ms"] = p["latency_ms"]
+            p["max3m_ms"] = max(p["max3m_ms"], rt_ms)
+            p["_rt_cnt"] = c + 1
     for item in http_avg3m_res:
         m = item.get("metric") or {}
-        key = (m.get("agent_hostname") or "", m.get("target") or m.get("server") or "")
+        key = (m.get("agent_hostname") or "", _norm_probe_target(m.get("target") or m.get("server") or ""))
         if key in probe_map:
-            probe_map[key]["avg3m_ms"] = round(_safe_float(item["value"][1]), 1)
+            v = round(_safe_float(item["value"][1]), 1)
+            p = probe_map[key]
+            c = p["_avg_cnt"]
+            p["avg3m_ms"] = round((p["avg3m_ms"] * c + v) / (c + 1), 1) if c else v
+            p["_avg_cnt"] = c + 1
     for item in http_max3m_res:
         m = item.get("metric") or {}
-        key = (m.get("agent_hostname") or "", m.get("target") or m.get("server") or "")
+        key = (m.get("agent_hostname") or "", _norm_probe_target(m.get("target") or m.get("server") or ""))
         if key in probe_map:
-            probe_map[key]["max3m_ms"] = round(_safe_float(item["value"][1]), 1)
+            v = round(_safe_float(item["value"][1]), 1)
+            p = probe_map[key]
+            p["max3m_ms"] = max(p["max3m_ms"], v) if p.get("_max_seen") else v
+            p["_max_seen"] = True
     for item in http_rc_res:
         m = item.get("metric") or {}
-        key = (m.get("agent_hostname") or "", m.get("target") or m.get("server") or "")
+        key = (m.get("agent_hostname") or "", _norm_probe_target(m.get("target") or m.get("server") or ""))
         if key in probe_map:
             rc = int(_safe_float(item["value"][1]))
-            probe_map[key]["result_code"] = rc
-            probe_map[key]["ok"] = (rc == 0)
+            p = probe_map[key]
+            if rc != 0:
+                p["result_code"] = rc
+                p["ok"] = False
     for item in http_fail3m_res:
         m = item.get("metric") or {}
-        key = (m.get("agent_hostname") or "", m.get("target") or m.get("server") or "")
-        if key in probe_map:
-            probe_map[key]["fail3m"] = int(_safe_float(item["value"][1])) != 0
+        key = (m.get("agent_hostname") or "", _norm_probe_target(m.get("target") or m.get("server") or ""))
+        if key in probe_map and int(_safe_float(item["value"][1])) != 0:
+            probe_map[key]["fail3m"] = True
     for item in http_sc_res:
         m = item.get("metric") or {}
-        key = (m.get("agent_hostname") or "", m.get("target") or m.get("server") or "")
+        key = (m.get("agent_hostname") or "", _norm_probe_target(m.get("target") or m.get("server") or ""))
         if key in probe_map:
-            probe_map[key]["status_code"] = int(_safe_float(item["value"][1]))
+            sc = int(_safe_float(item["value"][1]))
+            if sc >= 400 or probe_map[key]["status_code"] == 0:
+                probe_map[key]["status_code"] = sc
+    for p in probe_map.values():
+        p.pop("_rt_cnt", None)
+        p.pop("_avg_cnt", None)
+        p.pop("_max_seen", None)
 
     probes = sorted(probe_map.values(), key=lambda x: (x["ok"], -x["avg3m_ms"]))
     probes_ok = sum(1 for p in probes if p["ok"])
@@ -741,11 +858,15 @@ def _compute_overview(env_norm: str, rng: str, pw: str, auth_header: str, durati
         "fail3m_count": sum(1 for p in probes if p["fail3m"] or not p["ok"]),
     }
 
-    # Probe latency trend series (dedup by probe_name)
+    # Probe latency trend series (dedup by probe_name, skipping deleted tombstones)
     probe_trend_series = []
     seen_probe_names: dict[str, int] = {}
     for s in http_rt_rng_res:
         m = s.get("metric") or {}
+        thost = m.get("agent_hostname") or ""
+        ttarget = m.get("target") or m.get("server") or ""
+        if ttarget and _is_probe_tombstoned(thost, ttarget):
+            continue
         pname = _probe_label(m)
         if pname in seen_probe_names:
             continue
@@ -1294,12 +1415,12 @@ def get_live_alerts(env: str, auth_header: str, force: bool = False) -> dict:
     return _cached_compute(
         cache_key,
         force,
-        lambda: _compute_live_alerts(env_norm, auth_header),
+        lambda: _compute_live_alerts(env_norm, auth_header, force=force),
         ttl_sec=CACHE_TTL_ALERTS_LIVE,
     )
 
 
-def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
+def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -> dict:
     now = time.time()
     env_sel = _env_matcher(env_norm)
     q_proc_down = _with_matcher("procstat_lookup_count", "", env_sel) + " == 0"
@@ -1310,11 +1431,13 @@ def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
     proc_down_res: list[dict] = []
     probe_fail_res: list[dict] = []
     alerts_data: dict = {"total": 0, "p1": 0, "p2": 0, "p3": 0, "items": [], "available": False}
+    ssl_data: dict = {"total": 0, "certs": [], "available": False}
 
     with nullcontext(_VM_POOL) as pool:
         f_proc = pool.submit(_vm_query, q_proc_down)
         f_probe = pool.submit(_vm_query, q_probe_fail)
         f_alerts = pool.submit(_fetch_n9e_alerts, auth_header)
+        f_ssl = pool.submit(_fetch_ssl_summary_cached, force)
         try:
             proc_down_res = f_proc.result() or []
         except Exception:
@@ -1329,6 +1452,10 @@ def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
                 n9e_degraded = True
         except Exception:
             n9e_degraded = True
+        try:
+            ssl_data = f_ssl.result() or ssl_data
+        except Exception:
+            ssl_data = {"total": 0, "certs": [], "available": False}
 
     items: list[dict] = []
     seen_fp: set[str] = set()
@@ -1367,7 +1494,7 @@ def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
         m = row.get("metric") or {}
         host = (m.get("agent_hostname") or "").strip()
         target = (m.get("target") or m.get("server") or "").strip()
-        if not target:
+        if not target or _is_probe_tombstoned(host, target):
             continue
         item_env = (m.get("env") or env_norm or "prod").strip().lower()
         pname = m.get("probe") or m.get("probe_name") or target
@@ -1424,6 +1551,17 @@ def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
             "first_seen": int(ev.get("trigger_time") or now),
         })
 
+    ssl_3d_certs = [
+        c for c in (ssl_data.get("certs") or [])
+        if c.get("days_left") is not None and int(c.get("days_left")) < 3
+    ]
+    ssl_3d_certs.sort(key=lambda x: int(x.get("days_left") or 0))
+    ssl_urgent_3d = {
+        "count": len(ssl_3d_certs),
+        "domains": [(c.get("domain") or c.get("name") or "") for c in ssl_3d_certs[:10]],
+        "available": bool(ssl_data.get("available")),
+    }
+
     items.sort(key=lambda x: (0 if x["level"] == "crit" else 1, 0 if x["kind"] == "process_down" else 1, -int(x.get("first_seen") or 0)))
     crit_cnt = sum(1 for x in items if x["level"] == "crit")
     warn_cnt = len(items) - crit_cnt
@@ -1433,7 +1571,223 @@ def _compute_live_alerts(env_norm: str, auth_header: str) -> dict:
         "cached": False,
         "degraded": {"vm": vm_degraded, "n9e": n9e_degraded},
         "counts": {"crit": crit_cnt, "warn": warn_cnt, "total": len(items)},
+        "ssl_urgent_3d": ssl_urgent_3d,
         "items": items[:30],
+    }
+
+
+def _extract_hostname(raw: str) -> str:
+    s = (raw or "").strip().lower()
+    if not s:
+        return ""
+    if "://" not in s:
+        s = "https://" + s
+    try:
+        host = (urllib.parse.urlsplit(s).hostname or "").strip().lower()
+    except Exception:
+        return ""
+    return host
+
+
+def _is_recommendable_domain(domain: str) -> bool:
+    d = (domain or "").strip().lower()
+    if not d or "*" in d or "." not in d:
+        return False
+    if d in ("localhost", "127.0.0.1", "0.0.0.0"):
+        return False
+    return True
+
+
+def get_probe_candidates(db) -> dict:
+    """Return SSL-monitored domains suitable for one-click HTTP probe onboarding."""
+    import collector_hub
+
+    ssl_data = _fetch_ssl_summary()
+    existing = collector_hub.list_http_probes(db)
+    monitored_hosts: set[str] = set()
+    for p in existing:
+        for t in p.get("targets") or []:
+            h = _extract_hostname(str(t))
+            if h:
+                monitored_hosts.add(h)
+
+    nodes = collector_hub.list_nodes(db)
+    online_hosts = [n["host"] for n in nodes if n.get("online") and n.get("host")]
+    all_hosts = [n["host"] for n in nodes if n.get("host")]
+    hosts = online_hosts or all_hosts or ["*"]
+    default_host = next((h for h in hosts if "erp" in h.lower()), hosts[0])
+
+    seen_domains: set[str] = set()
+    candidates = []
+    for cert in ssl_data.get("certs") or []:
+        raw_domain = (cert.get("domain") or "").strip().lower()
+        if not _is_recommendable_domain(raw_domain) or raw_domain in seen_domains:
+            continue
+        seen_domains.add(raw_domain)
+        cert_name = (cert.get("name") or "").strip()
+        suggested_name = cert_name if (cert_name and cert_name.lower() != raw_domain) else raw_domain.split(".")[0]
+        candidates.append({
+            "domain": raw_domain,
+            "suggested_name": suggested_name[:64],
+            "suggested_url": f"https://{raw_domain}/",
+            "source": "ssl_monitor",
+            "days_left": cert.get("days_left"),
+            "already_monitored": raw_domain in monitored_hosts,
+        })
+
+    candidates.sort(key=lambda c: (bool(c["already_monitored"]), c["domain"]))
+    return {
+        "candidates": candidates,
+        "ssl_available": bool(ssl_data.get("available")),
+        "ssl_total": int(ssl_data.get("total") or 0),
+        "hosts": hosts,
+        "default_host": default_host,
+        "existing_probes": [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "host": p["host"],
+                "targets": p["targets"],
+                "enabled": p["enabled"],
+            }
+            for p in existing
+        ],
+    }
+
+
+def quick_add_probes(db, actor, body: dict) -> dict:
+    """Batch-create HTTP probes from cockpit quick-add drawer (admin only)."""
+    import collector_hub
+    import logdata
+
+    logdata.require_admin(actor)
+    if not isinstance(body, dict):
+        logdata.fail("请求体格式错误")
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        logdata.fail("请至少选择一个域名或填写一个探测项")
+    if len(items) > 20:
+        logdata.fail("单次批量添加最多支持 20 项")
+
+    host = str(body.get("host") or "*").strip() or "*"
+    default_method = str(body.get("method") or "HEAD").strip().upper()
+    if default_method not in ("HEAD", "GET"):
+        default_method = "HEAD"
+    target_env = str(body.get("env") or "").strip().lower()
+    base_labels = {"env": target_env} if (target_env and target_env != "all" and _ENV_SAFE_RE.match(target_env)) else {}
+    interval_sec = body.get("interval_sec", 30)
+    timeout_sec = body.get("timeout_sec", 5)
+    expect_code = body.get("expect_code", 200)
+
+    existing = collector_hub.list_http_probes(db)
+    used_names = {str(p["name"]).strip().lower() for p in existing}
+    used_urls = {str(t).strip().rstrip("/").lower() for p in existing for t in (p.get("targets") or [])}
+
+    created = []
+    skipped = []
+    failed = []
+    for idx, raw_item in enumerate(items):
+        if not isinstance(raw_item, dict):
+            failed.append({"index": idx, "error": "条目格式无效"})
+            continue
+        url = str(raw_item.get("url") or "").strip()
+        base_name = str(raw_item.get("name") or "").strip() or _extract_hostname(url) or f"probe-{idx + 1}"
+        norm_url = url.rstrip("/").lower()
+        if norm_url and norm_url in used_urls:
+            skipped.append({"name": base_name, "url": url, "reason": "目标地址已存在拨测任务"})
+            continue
+
+        cand_name = base_name[:90]
+        suffix = 2
+        while cand_name.lower() in used_names:
+            cand_name = f"{base_name[:84]}-{suffix}"
+            suffix += 1
+
+        try:
+            res = collector_hub.save_http_probe(
+                db,
+                actor,
+                {
+                    "name": cand_name,
+                    "host": host,
+                    "category": str(raw_item.get("category") or "cdn"),
+                    "targets": [url],
+                    "method": str(raw_item.get("method") or default_method).strip().upper(),
+                    "interval_sec": interval_sec,
+                    "timeout_sec": timeout_sec,
+                    "expect_code": expect_code,
+                    "labels": dict(base_labels),
+                    "enabled": True,
+                },
+            )
+            used_names.add(cand_name.lower())
+            if norm_url:
+                used_urls.add(norm_url)
+            created.append({"id": res["id"], "name": res["name"], "url": url})
+        except Exception as exc:
+            failed.append({"name": cand_name, "url": url, "error": str(exc)})
+
+    with _CACHE_LOCK:
+        _CACHE.clear()
+    return {"created": created, "skipped": skipped, "failed": failed}
+
+
+def test_probe_connectivity(actor, body: dict) -> dict:
+    """Perform a single lightweight HTTP probe check for cockpit preflight (admin only)."""
+    import logdata
+
+    logdata.require_admin(actor)
+    url = str((body or {}).get("url") or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        logdata.fail("探测地址必须以 http:// 或 https:// 开头")
+    parsed = urllib.parse.urlsplit(url)
+    if not parsed.hostname:
+        logdata.fail("探测地址缺少有效域名或主机名")
+
+    req_method = str((body or {}).get("method") or "HEAD").strip().upper()
+    if req_method not in ("HEAD", "GET"):
+        req_method = "HEAD"
+
+    def _run_once(m: str) -> tuple[bool, int, float, str]:
+        t0 = time.time()
+        try:
+            if _HTTP_SESSION is not None:
+                resp = _HTTP_SESSION.request(m, url, timeout=3.0, allow_redirects=True)
+                code = int(resp.status_code)
+            else:
+                req = urllib.request.Request(url, method=m)
+                with urllib.request.urlopen(req, timeout=3.0) as resp:
+                    code = int(resp.status)
+            lat = round((time.time() - t0) * 1000, 1)
+            return (200 <= code < 400), code, lat, ""
+        except urllib.error.HTTPError as exc:
+            lat = round((time.time() - t0) * 1000, 1)
+            return False, int(exc.code), lat, f"HTTP {exc.code}"
+        except Exception as exc:
+            lat = round((time.time() - t0) * 1000, 1)
+            return False, 0, lat, str(exc)
+
+    ok, code, latency_ms, err = _run_once(req_method)
+    fallback_method = ""
+    if not ok and code == 405 and req_method == "HEAD":
+        ok2, code2, lat2, err2 = _run_once("GET")
+        if ok2:
+            return {
+                "ok": True,
+                "status_code": code2,
+                "latency_ms": lat2,
+                "method_used": "GET",
+                "fallback_method": "GET",
+                "error": "",
+            }
+        fallback_method = "GET"
+    return {
+        "ok": ok,
+        "status_code": code,
+        "latency_ms": latency_ms,
+        "method_used": req_method,
+        "fallback_method": fallback_method,
+        "error": err,
     }
 
 

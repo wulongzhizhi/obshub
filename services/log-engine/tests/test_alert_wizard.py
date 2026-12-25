@@ -58,6 +58,10 @@ class FakeNightingale:
                 return 404, {"err": "not found"}
             self.rules[rid] = {**payload, "id": rid}
             return 200, {"dat": self.rules[rid], "err": ""}
+        if method == "DELETE" and path.startswith("/api/n9e/busi-group/") and path.endswith("/alert-rules"):
+            for rid in (payload or {}).get("ids") or []:
+                self.rules.pop(int(rid), None)
+            return 200, {"dat": None, "err": ""}
         if method == "GET" and path.startswith("/api/n9e/targets"):
             return 200, {"dat": {"list": [{"ident": "prod-node-02", "host_ip": "10.0.0.22"}]}, "err": ""}
         return 200, {"dat": [], "err": ""}
@@ -244,6 +248,51 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
         self.assertEqual(ctx2.exception.status, 403)
         self.assertIn("CREATE TABLE IF NOT EXISTS rd_wizard_alert_bindings", alert_wizard.MYSQL_SCHEMA)
         self.assertNotIn("TEXT NOT NULL DEFAULT", alert_wizard.MYSQL_SCHEMA)
+
+    def test_toggle_and_delete_wizard_alert_and_readonly_403(self):
+        saved = alert_wizard.save_wizard_alert(
+            self.db,
+            ADMIN_ACTOR,
+            {"intent": "process_down", "target_name": "lms-admin-prod", "env": "prod", "threshold": 0},
+            n9e_req_fn=self.n9e.request,
+        )
+        bid = saved["id"]
+        n9e_id = saved["n9e_rule_id"]
+        self.assertTrue(alert_wizard.list_bindings(self.db)[0]["enabled"])
+        self.assertEqual(self.n9e.rules[n9e_id]["disabled"], 0)
+
+        # Readonly user cannot toggle or delete
+        with self.assertRaises(logdata.Problem) as ctx_t:
+            alert_wizard.toggle_wizard_alert(self.db, READONLY_ACTOR, bid, {"enabled": False}, n9e_req_fn=self.n9e.request)
+        self.assertEqual(ctx_t.exception.status, 403)
+        with self.assertRaises(logdata.Problem) as ctx_d:
+            alert_wizard.delete_wizard_alert(self.db, READONLY_ACTOR, bid, n9e_req_fn=self.n9e.request)
+        self.assertEqual(ctx_d.exception.status, 403)
+
+        # Admin toggle off -> updates N9E disabled=1 and local enabled=False
+        tog_off = alert_wizard.toggle_wizard_alert(self.db, ADMIN_ACTOR, bid, {"enabled": False}, n9e_req_fn=self.n9e.request)
+        self.assertFalse(tog_off["enabled"])
+        self.assertEqual(self.n9e.rules[n9e_id]["disabled"], 1)
+        self.assertFalse(alert_wizard.list_bindings(self.db)[0]["enabled"])
+
+        # Admin delete -> removes N9E rule and local binding row
+        deleted = alert_wizard.delete_wizard_alert(self.db, ADMIN_ACTOR, bid, n9e_req_fn=self.n9e.request)
+        self.assertEqual(deleted["deleted"], bid)
+        self.assertTrue(deleted["n9e_deleted"])
+        self.assertNotIn(n9e_id, self.n9e.rules)
+        self.assertEqual(alert_wizard.list_bindings(self.db), [])
+
+        # Deleting a binding whose N9E rule was already removed still cleans local DB gracefully
+        saved2 = alert_wizard.save_wizard_alert(
+            self.db,
+            ADMIN_ACTOR,
+            {"intent": "log_error_burst", "target_name": "oa-server", "threshold": 20},
+            n9e_req_fn=self.n9e.request,
+        )
+        self.n9e.rules.clear()
+        deleted2 = alert_wizard.delete_wizard_alert(self.db, ADMIN_ACTOR, saved2["id"], n9e_req_fn=self.n9e.request)
+        self.assertEqual(deleted2["deleted"], saved2["id"])
+        self.assertEqual(alert_wizard.list_bindings(self.db), [])
 
 
 if __name__ == "__main__":

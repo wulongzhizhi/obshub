@@ -311,6 +311,35 @@ class TestAiLogExplainer(unittest.TestCase):
         )
         self.assertEqual(cleaned_tid, "")
 
+    def test_info_room_uuid_does_not_false_match_oom_and_degraded_error_ttl_is_60s(self):
+        rtc_info = (
+            '2026-12-25 10:49:47.637 [meeting-listening-scheduled-4] INFO c.e.r.s.i.LocalRtcCaptureRuntime - '
+            '[logAudioProbeEvent,552] - [] [RTC-AUDIO-PROBE] {"stage":"SUMMARY","roomUuid":"375791424",'
+            '"diagnosticErrorsTotal":0,"outOfOrderArrivalsTotal":0}'
+        )
+        res_info = ai_log_explainer.explain_log(
+            {"mode": "translate", "message": rtc_info, "level": "INFO", "env": "prod", "service": "im-meeting-prod"},
+            db_runner=self._run_db,
+            n9e_llm_fetch_fn=lambda _: [{"enabled": True, "provider": "openai", "api_url": "https://x.test/v1", "api_key": "sk-t", "model": "m"}],
+            llm_call_fn=lambda *_a, **_kw: "not-json-truncated",
+        )
+        self.assertEqual(res_info["status"], "degraded_error")
+        self.assertNotIn("OutOfMemoryError", res_info["translation"])
+        self.assertNotIn("内存耗尽", res_info["translation"])
+
+        # Verify degraded_error DB TTL is short (60s)
+        row = self._run_db(lambda c: c.execute("SELECT created_at, expires_at FROM rd_ai_log_explains LIMIT 1").fetchone())
+        self.assertIsNotNone(row)
+        self.assertEqual(row[1] - row[0], 60)
+
+        # Real OutOfMemoryError still matches accurately
+        res_oom = ai_log_explainer.explain_log(
+            {"mode": "translate", "message": "2026-12-25 10:50:00 ERROR o.s.Boot - java.lang.OutOfMemoryError: Java heap space", "level": "ERROR", "env": "prod", "service": "demo"},
+            db_runner=self._run_db,
+            n9e_llm_fetch_fn=lambda _: [],
+        )
+        self.assertIn("OutOfMemoryError", res_oom["translation"])
+
     def test_http_endpoint_end_to_end(self):
         orig_state = log_app.STATE_DIR
         orig_secret = os.environ.get("OBSHUB_BRIDGE_SECRET")

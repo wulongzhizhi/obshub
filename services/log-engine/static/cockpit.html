@@ -1,4 +1,10 @@
 <!doctype html>
+<!--
+  ObsHub（观澜）统一监控驾驶舱
+  Version History:
+    - v0.4.13 (2026-12-26): 「+ 添加业务耗时」抽屉补充 Categraf Go 异步轻量 HEAD 探测说明与默认 HEAD/可选 GET 切换、405 自动降级提示并透传当前 env。
+    - v0.4.11 (2026-12-26): 顶部统一环境切换条（prod/test/全部），支持从 SSL 资产推荐域名一键添加拨测、隐藏/删除及单探针趋势图。
+-->
 <html lang="zh-CN" data-n9e-theme="dark">
 <head>
   <meta charset="utf-8" />
@@ -95,11 +101,50 @@
     }
     .seg button.active { background: var(--accent); color: #fff; font-weight: 600; }
     .seg button:hover:not(.active) { color: var(--text); }
+    .env-strip-inline { display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
+    .env-label { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+    .env-seg {
+      display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    }
+    .env-btn {
+      height: 26px; padding: 0 10px; border: 0; border-radius: 6px;
+      background: transparent; color: var(--muted); font-size: 12px; font-weight: 500;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s;
+    }
+    .env-btn:hover { color: var(--text); background: rgba(148, 163, 184, 0.14); }
+    .env-btn.active { font-weight: 600; }
+    .env-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: #64748b; }
+    .env-btn[data-color="blue"] .env-dot { background: #3b82f6; }
+    .env-btn[data-color="red"] .env-dot { background: #ef4444; }
+    .env-btn[data-color="orange"] .env-dot { background: #f59e0b; }
+    .env-btn[data-color="green"] .env-dot { background: #10b981; }
+    .env-btn[data-color="purple"] .env-dot { background: #8b5cf6; }
+    .env-btn[data-color="slate"] .env-dot { background: #64748b; }
+    .env-btn.active[data-color="blue"] { background: rgba(59, 130, 246, 0.15); color: #2563eb; }
+    .env-btn.active[data-color="red"] { background: rgba(239, 68, 68, 0.15); color: #dc2626; }
+    .env-btn.active[data-color="orange"] { background: rgba(245, 158, 11, 0.17); color: #d97706; }
+    .env-btn.active[data-color="green"] { background: rgba(16, 185, 129, 0.16); color: #059669; }
+    .env-btn.active[data-color="purple"] { background: rgba(139, 92, 246, 0.16); color: #7c3aed; }
+    .env-btn.active[data-color="slate"] { background: rgba(100, 116, 139, 0.18); color: var(--text); }
+    :root .env-btn.active[data-color="blue"], html[data-n9e-theme="dark"] .env-btn.active[data-color="blue"] { color: #60a5fa; }
+    :root .env-btn.active[data-color="red"], html[data-n9e-theme="dark"] .env-btn.active[data-color="red"] { color: #f87171; }
+    :root .env-btn.active[data-color="orange"], html[data-n9e-theme="dark"] .env-btn.active[data-color="orange"] { color: #fbbf24; }
+    :root .env-btn.active[data-color="green"], html[data-n9e-theme="dark"] .env-btn.active[data-color="green"] { color: #34d399; }
+    :root .env-btn.active[data-color="purple"], html[data-n9e-theme="dark"] .env-btn.active[data-color="purple"] { color: #a78bfa; }
+    html[data-n9e-theme="light"] .env-btn.active[data-color="blue"] { color: #2563eb; }
+    html[data-n9e-theme="light"] .env-btn.active[data-color="red"] { color: #dc2626; }
+    html[data-n9e-theme="light"] .env-btn.active[data-color="orange"] { color: #d97706; }
+    html[data-n9e-theme="light"] .env-btn.active[data-color="green"] { color: #059669; }
+    html[data-n9e-theme="light"] .env-btn.active[data-color="purple"] { color: #7c3aed; }
     .btn {
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
       padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; transition: border-color 0.15s;
     }
     .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    .btn.primary:hover { filter: brightness(1.08); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-link {
       border: none; background: transparent; color: var(--accent); padding: 0; font-size: 12px;
       cursor: pointer; font-weight: 600;
@@ -183,7 +228,10 @@
 
     /* Grafana BarGauge */
     .bg-list { display: flex; flex-direction: column; gap: 12px; }
-    .bg-item .bg-name { font-size: 13.5px; font-weight: 600; margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .bg-item .bg-name { font-size: 13.5px; font-weight: 600; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .bg-item .bg-hide-btn { opacity: 0; transition: opacity .15s ease; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 11px; padding: 1px 7px; border-radius: 5px; cursor: pointer; line-height: 1.4; }
+    .bg-item:hover .bg-hide-btn, .bg-item .bg-hide-btn:focus { opacity: 1; }
+    .bg-item .bg-hide-btn:hover { color: var(--text); border-color: var(--accent); }
     .bg-item .bg-row { display: flex; align-items: center; gap: 10px; }
     .bg-track { flex: 1; height: 22px; border-radius: 4px; background: rgba(148, 163, 184, 0.12); overflow: hidden; }
     .bg-fill { height: 100%; border-radius: 4px; transition: width 0.35s; }
@@ -391,10 +439,13 @@
       </div>
     </div>
     <div class="controls">
-      <div class="seg" id="envSeg">
-        <button data-env="prod" class="active">生产环境 (prod)</button>
-        <button data-env="test">测试环境 (test)</button>
-        <button data-env="all">全部</button>
+      <div class="env-strip-inline">
+        <span class="env-label">环境:</span>
+        <div class="env-seg" id="envSeg">
+          <button type="button" class="env-btn" data-env="test" data-color="blue"><span class="env-dot"></span><span>测试环境 (test)</span></button>
+          <button type="button" class="env-btn active" data-env="prod" data-color="red"><span class="env-dot"></span><span>生产环境 (prod)</span></button>
+          <button type="button" class="env-btn" data-env="all" data-color="slate"><span>全部</span></button>
+        </div>
       </div>
       <div class="seg" id="rangeSeg">
         <button data-range="15m">15m</button>
@@ -507,6 +558,7 @@
         <div class="panel-head">
           <div class="panel-title" id="bgAvgTitle">业务延时排行（3分钟平均）</div>
           <div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn primary" id="btnAddProbe" title="从已有域名推荐或自定义添加业务耗时拨测">+ 添加业务耗时</button>
             <button class="btn" id="btnProbeCfg" title="自定义统计窗口、Top N、阈值及参与排行的探测项">⚙ 排行设置</button>
             <button class="btn" id="btnGoProbes">配置拨测 ↗</button>
           </div>
@@ -874,6 +926,96 @@
     </div>
   </div>
 
+  <!-- Quick Add Business Probe Drawer -->
+  <div class="drawer-mask" id="probeAddMask">
+    <div class="drawer" style="width:min(560px,95vw);display:flex;flex-direction:column;">
+      <div class="drawer-head">
+        <div>
+          <div style="font-size:15px;font-weight:700;">添加业务耗时拨测</div>
+          <div style="font-size:11.5px;color:var(--muted);">由 Categraf Go 异步协程并发探测，默认轻量 HEAD 不下载正文，不阻塞生产业务</div>
+        </div>
+        <button class="btn" id="probeAddClose">关闭</button>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:12px;">
+        <button type="button" class="btn primary" id="probeTabBtnRec">已有域名推荐</button>
+        <button type="button" class="btn" id="probeTabBtnCustom">自定义添加</button>
+      </div>
+      <div id="probeTabRec" style="display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input class="search-input" id="probeRecSearch" type="text" placeholder="搜索域名或业务名..." style="flex:1;min-width:140px;" />
+          <select class="btn" id="probeRecHost" title="选择执行拨测的主机节点" style="min-width:120px;"></select>
+          <select class="btn" id="probeRecMethod" title="请求方式（默认轻量 HEAD 异步探测）">
+            <option value="HEAD" selected>HEAD（轻量异步）</option>
+            <option value="GET">GET（完整页面）</option>
+          </select>
+          <select class="btn" id="probeRecInterval" title="探测周期">
+            <option value="15">每 15s</option>
+            <option value="30" selected>每 30s</option>
+            <option value="60">每 60s</option>
+          </select>
+        </div>
+        <div id="probeRecHint" style="font-size:11.5px;color:var(--muted);">正在加载已有域名资产...</div>
+        <div id="probeRecList" style="flex:1;min-height:180px;max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2);"></div>
+        <div id="probeRecMsg" style="font-size:12px;min-height:18px;"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="font-size:12px;color:var(--muted);" id="probeRecSelCount">已选 0 项</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn" id="probeRecCancel">取消</button>
+            <button type="button" class="btn primary" id="probeRecSubmit">一键添加到拨测</button>
+          </div>
+        </div>
+      </div>
+      <div id="probeTabCustom" style="display:none;flex-direction:column;gap:10px;">
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+          <span>业务名称 *</span>
+          <input class="search-input" id="probeCustName" type="text" placeholder="例如：供应链首页 / ERP 门户" maxlength="90" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+          <span>探测地址（URL）*</span>
+          <div style="display:flex;gap:6px;">
+            <input class="search-input" id="probeCustUrl" type="url" placeholder="https://example.com/api/health" style="flex:1;" />
+            <button type="button" class="btn" id="probeCustTestBtn">测试连通性</button>
+          </div>
+        </label>
+        <div id="probeCustTestRes" style="font-size:12px;min-height:18px;"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+            <span>请求方式</span>
+            <select class="btn" id="probeCustMethod" style="width:100%;">
+              <option value="HEAD" selected>HEAD（推荐 · 轻量异步）</option>
+              <option value="GET">GET（测完整网页）</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+            <span>执行节点</span>
+            <select class="btn" id="probeCustHost" style="width:100%;"></select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+            <span>探测周期</span>
+            <select class="btn" id="probeCustInterval" style="width:100%;">
+              <option value="15">每 15 秒</option>
+              <option value="30" selected>每 30 秒</option>
+              <option value="60">每 60 秒</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+            <span>超时阈值（秒）</span>
+            <input class="search-input" id="probeCustTimeout" type="number" value="5" min="1" max="60" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);">
+            <span>期望状态码</span>
+            <input class="search-input" id="probeCustExpect" type="number" value="200" min="100" max="599" />
+          </label>
+        </div>
+        <div id="probeCustMsg" style="font-size:12px;min-height:18px;"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+          <button type="button" class="btn" id="probeCustCancel">取消</button>
+          <button type="button" class="btn primary" id="probeCustSubmit">保存并添加</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Service Detail Drawer -->
   <div class="drawer-mask" id="drawerMask">
     <div class="drawer">
@@ -962,14 +1104,18 @@
         } catch (e) { return ""; }
       }
 
-      async function apiGet(url) {
+      async function fetchJson(url, opts = {}) {
         const token = getToken();
-        const headers = { Accept: "application/json" };
-        if (token) headers["Authorization"] = "Bearer " + token;
-        const resp = await fetch(url, { headers });
+        const headers = Object.assign({ Accept: "application/json" }, opts.headers || {});
+        if (token && !headers["Authorization"]) headers["Authorization"] = "Bearer " + token;
+        const resp = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
         const json = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(json.error || ("HTTP " + resp.status));
         return json;
+      }
+
+      async function apiGet(url) {
+        return fetchJson(url);
       }
 
       function esc(s) {
@@ -1043,7 +1189,7 @@
       function renderSvgChart(container, seriesList, opts = {}) {
         const valid = (seriesList || []).filter((s) => s.points && s.points.length > 0);
         if (!valid.length) {
-          container.innerHTML = '<div class="empty-box">暂无时序数据</div>';
+          container.innerHTML = `<div class="empty-box">${esc(opts.emptyText || "暂无时序数据")}</div>`;
           return [];
         }
         const W = Math.max(400, container.clientWidth || 500);
@@ -1690,7 +1836,10 @@
               <div class="bg-item" title="${esc(p.target)} (${esc(p.host)})">
                 <div class="bg-name">
                   <span>${esc(p.probe_name)}</span>
-                  <span style="font-size:11px;color:var(--muted);">${esc(p.host)} · HTTP ${p.status_code || (p.ok ? 200 : "ERR")}</span>
+                  <span style="display:inline-flex;align-items:center;gap:6px;">
+                    <button type="button" class="bg-hide-btn" data-hide-probe="${esc(probeIdOf(p))}" title="取消在可视化内展示（保留后台拨测与告警）">隐藏</button>
+                    <span style="font-size:11px;color:var(--muted);">${esc(p.host)} · HTTP ${p.status_code || (p.ok ? 200 : "ERR")}</span>
+                  </span>
                 </div>
                 <div class="bg-row">
                   <div class="bg-track"><div class="bg-fill ${cls}" style="width:${w.toFixed(1)}%"></div></div>
@@ -1835,7 +1984,16 @@
         document.getElementById("probeTrendTitle").textContent = isPhase
           ? "当前探测链路耗时分解（DNS / TCP / TLS / 首包 TTFB，ms）"
           : "探测延迟趋势（按探测项，ms）";
-        const series = isPhase ? (tr.probe_phases || []) : (tr.probe_latency || []);
+        const pc = state.probeCfg || {};
+        const hiddenSet = new Set((pc.hiddenByEnv && pc.hiddenByEnv[state.env]) || []);
+        const allProbes = d.probes || [];
+        const visibleNames = new Set(allProbes.filter((p) => !hiddenSet.has(probeIdOf(p))).map((p) => p.probe_name));
+        let series = isPhase ? (tr.probe_phases || []) : (tr.probe_latency || []);
+        if (!isPhase && allProbes.length) {
+          series = series.filter((s) => visibleNames.has(s.name));
+        } else if (isPhase && allProbes.length && visibleNames.size === 0) {
+          series = [];
+        }
         const leg = renderSvgChart(document.getElementById("probeTrendChart"), series, {
           unit: "ms", height: 220, area: true, gradPrefix: "ptrend"
         });
@@ -2481,8 +2639,11 @@
         document.getElementById("drawerMemChart").innerHTML = '<div class="empty-box">加载趋势中...</div>';
         try {
           const d = await apiGet(`/rd/cockpit/service-detail?env=${encodeURIComponent(state.env)}&host=${encodeURIComponent(svc.host)}&service=${encodeURIComponent(svc.service)}&range=6h`);
-          renderSvgChart(document.getElementById("drawerCpuChart"), [{ name: "CPU %", points: d.cpu }], { unit: "%", height: 145, area: true, gradPrefix: "dcpu" });
-          renderSvgChart(document.getElementById("drawerMemChart"), [{ name: "内存 %", points: d.mem_pct }], { unit: "%", height: 145, area: true, gradPrefix: "dmem" });
+          const emptyHint = svc.count === 0
+            ? "近 6 小时暂无指标采样点（当前进程数为 0），可点击右上角「查实时日志 ↗」排查停服原因"
+            : "近 6 小时暂无指标采样点，可点击右上角「查实时日志 ↗」查看近期运行日志";
+          renderSvgChart(document.getElementById("drawerCpuChart"), [{ name: "CPU %", points: d.cpu }], { unit: "%", height: 145, area: true, gradPrefix: "dcpu", emptyText: emptyHint });
+          renderSvgChart(document.getElementById("drawerMemChart"), [{ name: "内存 %", points: d.mem_pct }], { unit: "%", height: 145, area: true, gradPrefix: "dmem", emptyText: emptyHint });
         } catch (e) {
           document.getElementById("drawerCpuChart").innerHTML = `<div class="empty-box">加载失败：${esc(e.message)}</div>`;
         }
@@ -2680,13 +2841,14 @@
           const d = await apiGet("/rd/search/envs");
           const items = Array.isArray(d.items) && d.items.length ? d.items : [];
           if (!items.length) return;
-          const ordered = [...items].sort((a, b) => (a.code === "prod" ? -1 : b.code === "prod" ? 1 : (a.sort_order || 10) - (b.sort_order || 10)));
+          const ordered = [...items].sort((a, b) => (a.sort_order || 10) - (b.sort_order || 10));
           const seg = document.getElementById("envSeg");
           if (!seg) return;
           seg.innerHTML = ordered.map((it) => {
             const lbl = it.name && it.name !== it.code ? `${it.name} (${it.code})` : it.code;
-            return `<button data-env="${esc(it.code)}" class="${state.env === it.code ? "active" : ""}">${esc(lbl)}</button>`;
-          }).join("") + `<button data-env="all" class="${state.env === "all" ? "active" : ""}">全部</button>`;
+            const col = it.color || (it.code === "prod" ? "red" : it.code === "test" ? "blue" : "slate");
+            return `<button type="button" class="env-btn ${state.env === it.code ? "active" : ""}" data-env="${esc(it.code)}" data-color="${esc(col)}"><span class="env-dot"></span><span>${esc(lbl)}</span></button>`;
+          }).join("") + `<button type="button" class="env-btn ${state.env === "all" ? "active" : ""}" data-env="all" data-color="slate"><span>全部</span></button>`;
         } catch (_) {}
       }
 
@@ -2714,7 +2876,29 @@
         else document.exitFullscreen().catch(() => {});
       });
       // Latency Ranking Settings Modal Logic
-      function openProbeCfgModal() {
+      function hideProbeInCockpit(probeId) {
+        if (!probeId) return;
+        const hidden = Array.from(new Set([...((state.probeCfg.hiddenByEnv && state.probeCfg.hiddenByEnv[state.env]) || []), probeId]));
+        state.probeCfg = Object.assign({}, state.probeCfg, {
+          hiddenByEnv: Object.assign({}, state.probeCfg.hiddenByEnv, { [state.env]: hidden }),
+        });
+        saveProbeCfg(state.probeCfg);
+        if (state.data) renderBusiness(state.data);
+      }
+      ["bgAvgBox", "bgMaxBox"].forEach((boxId) => {
+        const box = document.getElementById(boxId);
+        if (box) {
+          box.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-hide-probe]");
+            if (!btn) return;
+            e.stopPropagation();
+            hideProbeInCockpit(btn.getAttribute("data-hide-probe"));
+          });
+        }
+      });
+
+      let cachedExistingProbes = [];
+      async function openProbeCfgModal() {
         const pc = state.probeCfg;
         document.getElementById("cfgProbeWin").value = pc.window;
         document.getElementById("cfgProbeTopN").value = String(pc.topN);
@@ -2723,24 +2907,62 @@
         const listEl = document.getElementById("cfgProbeList");
         const allProbes = (state.data && state.data.probes) || [];
         const hiddenSet = new Set((pc.hiddenByEnv && pc.hiddenByEnv[state.env]) || []);
+        try {
+          const candData = await fetchJson("/rd/cockpit/probe-candidates");
+          cachedExistingProbes = (candData && candData.existing_probes) || [];
+        } catch (_) {
+          cachedExistingProbes = [];
+        }
+        const findProbeRecordId = (p) => {
+          const match = cachedExistingProbes.find((ep) =>
+            ep.name === p.probe_name ||
+            ((ep.targets || []).some((t) => String(t).replace(/\/+$/, "") === String(p.target || "").replace(/\/+$/, "")) && (ep.host === "*" || ep.host === p.host))
+          );
+          return match ? match.id : null;
+        };
         if (!allProbes.length) {
           listEl.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:6px;">当前环境暂无探测项</div>';
         } else {
           listEl.innerHTML = allProbes.map((p) => {
             const id = probeIdOf(p);
             const checked = !hiddenSet.has(id) ? "checked" : "";
-            return `<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;cursor:pointer;padding:3px 4px;border-radius:5px;">
-              <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+            const recId = findProbeRecordId(p);
+            const delBtn = recId != null
+              ? `<button type="button" class="btn" data-del-probe-id="${recId}" data-del-probe-name="${esc(p.probe_name)}" style="padding:1px 7px;font-size:11px;color:var(--red);border-color:rgba(239,68,68,.35);">删除</button>`
+              : "";
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:3px 4px;border-radius:5px;">
+              <label style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;cursor:pointer;">
                 <input type="checkbox" class="cfg-probe-cb" value="${esc(id)}" ${checked} />
                 <b style="white-space:nowrap;">${esc(p.probe_name)}</b>
                 <span style="color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.target)}</span>
+              </label>
+              <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">
+                <span style="color:var(--muted);font-size:11px;">${esc(p.host)}</span>
+                ${delBtn}
               </span>
-              <span style="color:var(--muted);font-size:11px;white-space:nowrap;">${esc(p.host)}</span>
-            </label>`;
+            </div>`;
           }).join("");
         }
         document.getElementById("probeCfgMask").classList.add("open");
       }
+      document.getElementById("cfgProbeList").addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-del-probe-id]");
+        if (!btn) return;
+        const pid = btn.getAttribute("data-del-probe-id");
+        const pname = btn.getAttribute("data-del-probe-name") || pid;
+        if (!confirm(`确定从采集中心彻底删除拨测任务「${pname}」？\n\n提示：彻底删除将停止后台 Categraf 探测；若仅想不在大屏展示，请取消勾选即可。`)) return;
+        btn.disabled = true;
+        btn.textContent = "删除中...";
+        try {
+          await fetchJson(`/rd/collectors/http-probes/${encodeURIComponent(pid)}`, { method: "DELETE" });
+          closeProbeCfgModal();
+          await loadData(true);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "删除";
+          alert(`删除失败：${err.message || err}`);
+        }
+      });
       function closeProbeCfgModal() {
         document.getElementById("probeCfgMask").classList.remove("open");
       }
@@ -2784,6 +3006,213 @@
       });
 
       document.getElementById("btnGoProbes").addEventListener("click", () => navParentHref("/view/collectors"));
+
+      // Quick Add Probe Drawer (Recommend from SSL Domains + Custom Add)
+      let probeCandidatesCache = [];
+      function switchProbeAddTab(tab) {
+        const isRec = tab === "rec";
+        document.getElementById("probeTabRec").style.display = isRec ? "flex" : "none";
+        document.getElementById("probeTabCustom").style.display = isRec ? "none" : "flex";
+        document.getElementById("probeTabBtnRec").className = isRec ? "btn primary" : "btn";
+        document.getElementById("probeTabBtnCustom").className = isRec ? "btn" : "btn primary";
+      }
+      function updateProbeRecCount() {
+        const cnt = document.querySelectorAll(".probe-rec-cb:checked").length;
+        document.getElementById("probeRecSelCount").textContent = `已选 ${cnt} 项`;
+        document.getElementById("probeRecSubmit").disabled = cnt === 0;
+      }
+      function renderProbeCandidatesList() {
+        const kw = (document.getElementById("probeRecSearch").value || "").trim().toLowerCase();
+        const listEl = document.getElementById("probeRecList");
+        const filtered = probeCandidatesCache.filter((c) => !kw || c.domain.toLowerCase().includes(kw) || (c.suggested_name || "").toLowerCase().includes(kw));
+        if (!filtered.length) {
+          listEl.innerHTML = '<div style="color:var(--muted);font-size:12px;padding:10px;">暂无匹配的推荐域名，可切换至「自定义添加」手动录入。</div>';
+          updateProbeRecCount();
+          return;
+        }
+        listEl.innerHTML = filtered.map((c, idx) => {
+          const disabled = c.already_monitored ? "disabled" : "";
+          const badge = c.already_monitored
+            ? '<span class="badge ok" style="font-size:10.5px;">已纳管</span>'
+            : `<span class="badge info" style="font-size:10.5px;">SSL 剩余 ${c.days_left != null ? c.days_left + "天" : "—"}</span>`;
+          return `<div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border);opacity:${c.already_monitored ? "0.6" : "1"};">
+            <input type="checkbox" class="probe-rec-cb" data-idx="${idx}" data-domain="${esc(c.domain)}" data-url="${esc(c.suggested_url)}" ${disabled} />
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <input class="search-input probe-rec-name" data-domain="${esc(c.domain)}" value="${esc(c.suggested_name)}" ${disabled} style="padding:2px 6px;font-size:12px;height:24px;flex:1;min-width:0;" />
+                ${badge}
+              </div>
+              <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(c.suggested_url)}</div>
+            </div>
+          </div>`;
+        }).join("");
+        updateProbeRecCount();
+      }
+      async function openProbeAddDrawer() {
+        document.getElementById("probeAddMask").classList.add("open");
+        switchProbeAddTab("rec");
+        document.getElementById("probeRecMsg").textContent = "";
+        document.getElementById("probeCustMsg").textContent = "";
+        document.getElementById("probeCustTestRes").textContent = "";
+        document.getElementById("probeRecHint").textContent = "正在加载已有域名资产...";
+        try {
+          const data = await fetchJson("/rd/cockpit/probe-candidates");
+          probeCandidatesCache = data.candidates || [];
+          const hosts = data.hosts && data.hosts.length ? data.hosts : ["*"];
+          const defHost = data.default_host || hosts[0];
+          const hostOpts = hosts.map((h) => `<option value="${esc(h)}" ${h === defHost ? "selected" : ""}>${esc(h)}</option>`).join("");
+          document.getElementById("probeRecHost").innerHTML = hostOpts;
+          document.getElementById("probeCustHost").innerHTML = hostOpts;
+          const availCnt = probeCandidatesCache.filter((c) => !c.already_monitored).length;
+          document.getElementById("probeRecHint").textContent = data.ssl_available
+            ? `已从 SSL 证书监控（共 ${data.ssl_total || 0} 项）发现 ${availCnt} 个未纳管有效域名，勾选即可一键添加：`
+            : "SSL 证书服务暂不可用，请切换至「自定义添加」手动录入。";
+          renderProbeCandidatesList();
+        } catch (err) {
+          document.getElementById("probeRecHint").textContent = `加载推荐域名失败：${err.message || err}`;
+          probeCandidatesCache = [];
+          renderProbeCandidatesList();
+        }
+      }
+      function closeProbeAddDrawer() {
+        document.getElementById("probeAddMask").classList.remove("open");
+      }
+      document.getElementById("btnAddProbe").addEventListener("click", openProbeAddDrawer);
+      document.getElementById("probeAddClose").addEventListener("click", closeProbeAddDrawer);
+      document.getElementById("probeRecCancel").addEventListener("click", closeProbeAddDrawer);
+      document.getElementById("probeCustCancel").addEventListener("click", closeProbeAddDrawer);
+      document.getElementById("probeAddMask").addEventListener("click", (e) => {
+        if (e.target.id === "probeAddMask") closeProbeAddDrawer();
+      });
+      document.getElementById("probeTabBtnRec").addEventListener("click", () => switchProbeAddTab("rec"));
+      document.getElementById("probeTabBtnCustom").addEventListener("click", () => switchProbeAddTab("custom"));
+      document.getElementById("probeRecSearch").addEventListener("input", renderProbeCandidatesList);
+      document.getElementById("probeRecList").addEventListener("change", (e) => {
+        if (e.target.classList.contains("probe-rec-cb")) updateProbeRecCount();
+      });
+      document.getElementById("probeRecSubmit").addEventListener("click", async () => {
+        const msgEl = document.getElementById("probeRecMsg");
+        const cbs = Array.from(document.querySelectorAll(".probe-rec-cb:checked"));
+        if (!cbs.length) return;
+        const items = cbs.map((cb) => {
+          const dom = cb.getAttribute("data-domain");
+          const nameInput = document.querySelector(`.probe-rec-name[data-domain="${CSS.escape(dom)}"]`);
+          return {
+            name: (nameInput && nameInput.value.trim()) || dom,
+            url: cb.getAttribute("data-url"),
+            category: "cdn",
+          };
+        });
+        const btn = document.getElementById("probeRecSubmit");
+        btn.disabled = true;
+        msgEl.style.color = "var(--muted)";
+        msgEl.textContent = "正在下发拨测任务...";
+        try {
+          const res = await fetchJson("/rd/cockpit/probes/quick-add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              host: document.getElementById("probeRecHost").value || "*",
+              method: document.getElementById("probeRecMethod").value || "HEAD",
+              env: state.env !== "all" ? state.env : "",
+              interval_sec: Number(document.getElementById("probeRecInterval").value) || 30,
+              items,
+            }),
+          });
+          const createdCnt = (res.created || []).length;
+          const skippedCnt = (res.skipped || []).length;
+          const failedCnt = (res.failed || []).length;
+          msgEl.style.color = failedCnt ? "var(--amber)" : "var(--green)";
+          msgEl.textContent = `完成：成功新增 ${createdCnt} 项（异步探测已下发，约 15~30s 上报首轮数据），跳过 ${skippedCnt} 项，失败 ${failedCnt} 项`;
+          if (createdCnt > 0) {
+            await loadData(true);
+            setTimeout(closeProbeAddDrawer, 900);
+          }
+        } catch (err) {
+          msgEl.style.color = "var(--red)";
+          msgEl.textContent = `添加失败：${err.message || err}`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      document.getElementById("probeCustTestBtn").addEventListener("click", async () => {
+        const url = (document.getElementById("probeCustUrl").value || "").trim();
+        const resEl = document.getElementById("probeCustTestRes");
+        if (!/^https?:\/\//i.test(url)) {
+          resEl.style.color = "var(--red)";
+          resEl.textContent = "请输入以 http:// 或 https:// 开头的有效地址";
+          return;
+        }
+        resEl.style.color = "var(--muted)";
+        resEl.textContent = "正在探测连通性...";
+        const reqMethod = document.getElementById("probeCustMethod").value || "HEAD";
+        try {
+          const r = await fetchJson("/rd/cockpit/probes/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, method: reqMethod }),
+          });
+          if (r.fallback_method === "GET" && r.ok) {
+            document.getElementById("probeCustMethod").value = "GET";
+            resEl.style.color = "var(--amber)";
+            resEl.textContent = `目标不支持 HEAD(405)，已自动切换为 GET 测通：HTTP ${r.status_code} · 耗时 ${r.latency_ms} ms`;
+          } else {
+            resEl.style.color = r.ok ? "var(--green)" : "var(--red)";
+            resEl.textContent = r.ok
+              ? `连通正常(${r.method_used || reqMethod})：HTTP ${r.status_code} · 耗时 ${r.latency_ms} ms`
+              : `探测异常：${r.error || ("HTTP " + r.status_code)} (${r.latency_ms} ms)`;
+          }
+        } catch (err) {
+          resEl.style.color = "var(--red)";
+          resEl.textContent = `预检失败：${err.message || err}`;
+        }
+      });
+      document.getElementById("probeCustSubmit").addEventListener("click", async () => {
+        const name = (document.getElementById("probeCustName").value || "").trim();
+        const url = (document.getElementById("probeCustUrl").value || "").trim();
+        const msgEl = document.getElementById("probeCustMsg");
+        if (!name || !/^https?:\/\//i.test(url)) {
+          msgEl.style.color = "var(--red)";
+          msgEl.textContent = "请填写业务名称及有效的 http(s):// 地址";
+          return;
+        }
+        const btn = document.getElementById("probeCustSubmit");
+        btn.disabled = true;
+        msgEl.style.color = "var(--muted)";
+        msgEl.textContent = "正在保存并下发...";
+        try {
+          const res = await fetchJson("/rd/cockpit/probes/quick-add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              host: document.getElementById("probeCustHost").value || "*",
+              method: document.getElementById("probeCustMethod").value || "HEAD",
+              env: state.env !== "all" ? state.env : "",
+              interval_sec: Number(document.getElementById("probeCustInterval").value) || 30,
+              timeout_sec: Number(document.getElementById("probeCustTimeout").value) || 5,
+              expect_code: Number(document.getElementById("probeCustExpect").value) || 200,
+              items: [{ name, url, category: "cdn" }],
+            }),
+          });
+          if ((res.failed || []).length) {
+            msgEl.style.color = "var(--red)";
+            msgEl.textContent = `保存失败：${res.failed[0].error}`;
+          } else if ((res.skipped || []).length) {
+            msgEl.style.color = "var(--amber)";
+            msgEl.textContent = `已跳过：${res.skipped[0].reason}`;
+          } else {
+            msgEl.style.color = "var(--green)";
+            msgEl.textContent = "已异步下发拨测任务，约 15~30s 采集首轮耗时数据";
+            await loadData(true);
+            setTimeout(closeProbeAddDrawer, 900);
+          }
+        } catch (err) {
+          msgEl.style.color = "var(--red)";
+          msgEl.textContent = `保存失败：${err.message || err}`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
       document.getElementById("btnGoSsl").addEventListener("click", () => navParentHref("/ssl-console"));
       document.getElementById("drawerClose").addEventListener("click", () => document.getElementById("drawerMask").classList.remove("open"));
       document.getElementById("drawerMask").addEventListener("click", (e) => {

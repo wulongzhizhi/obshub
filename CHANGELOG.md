@@ -2,6 +2,50 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.14] - 2026-12-26
+
+### Vector / Categraf 默认测试环境 & 独立「一键配告警」工作台拆出（OpenSpec `collectors-default-test-and-split-alert-wizard`）
+- **采集工作台默认聚焦测试环境（`services/log-engine/engine/collector_hub.py`, `services/log-engine/static/operations-workspace.js`, `services/log-engine/static/index.html`）**：
+  - `collector_hub.overview()` 返回 `default_env` 字段（缺省 `"test"`），`/view/collectors` 首次打开默认激活 `测试环境 (test)` 并在增/删/改重绘后保留当前选中环境；
+  - 修复工具栏「预览合并配置 / 预览配置包 / 预览下发配置」按钮优先预览当前环境过滤后的节点 `(nodes[0] || allNodes[0])?.host`，并在 `openHttpProbeModal()` 新建时自动预填当前环境的 `env=` 指标标签，静态缓存戳同步至 `?v=0.4.14`。
+- **「快速接入业务」彻底剥离告警项（`services/log-engine/static/onboarding.html`）**：
+  - 移除右上角 `#btnOpenAlertWizard` 按钮、Step 2 `#chkAlerts`（同步开启基础保底告警包）、实时预览 `保底告警包` 徽标、提交回执 `alert_pack` 提示、探活区 `#btnConfigAlertForSvc` 与列表行告警按钮，提交固定传 `default_alerts_enabled: false`，聚焦日志、OTel 链路、HTTP 拨测与 SSL 证书四位一体接入。
+- **同级独立入口与宽屏零代码告警工作台（`services/n9e-extension/obshub-menu.js`, `services/log-engine/static/alert-wizard.html`, `services/log-engine/engine/alert_wizard.py`, `services/log-engine/app.py`）**：
+  - 在左侧「快速接入」分组内、紧邻「快速接入业务」下方同级挂载「一键配告警」（`/view/alert-wizard`），新建明暗双主题宽屏页面 `alert-wizard.html`（6 类故障模板卡片、候选对象与环境推荐、24h 基线大图、PromQL 实时预览、未覆盖资产一键防护包与已配规则台账）；
+  - 新增 `POST /rd/wizard/alerts/<id>/toggle` 与 `DELETE /rd/wizard/alerts/<id>` 完成工作台规则启停与删除闭环（含 `403` 只读守卫与 Nightingale 容错），快捷抽屉头部新增「完整工作台 ↗」带参跳转。
+
+## [v0.4.13] - 2026-12-26
+
+### 修复已删拨测残影、CDN 多节点聚合失真与轻量异步 HEAD 拨测默认化（OpenSpec `fix-probe-delete-ghost-cdn-aggregation-and-lightweight-async`）
+- **删除 Tombstone 瞬时屏蔽（`services/log-engine/engine/cockpit_bff.py`, `services/log-engine/engine/collector_hub.py`）**：新增 600s 内存 Tombstone（`mark_probe_deleted` / `clear_probe_deleted` / `is_host_probe_tombstoned`），删除拨测后驾驶舱与实时告警立即剔除 VictoriaMetrics 3~5 分钟回溯幽灵序列；仅对删除过末项的托管主机下发空清理 `input.http_response/http_response.toml`，严禁误覆未托管主机静态配置。
+- **CDN 多边缘 IP（`remote_addr`）聚合修复（`cockpit_bff.py`）**：将 HTTP 拨测 PromQL 升级为 `avg by (...)` / `max by (...)` 并在 Python 装配端对多边缘序列取均值，消除最后一条慢边缘节点覆盖全局均值导致的虚高延迟。
+- **轻量 `HEAD` 异步探测默认化与 405 回退（`cockpit_bff.py`, `services/log-engine/static/cockpit.html`）**：快速加入与「+ 添加业务耗时」抽屉默认选用 `HEAD`（Go 异步协程并发，不下载正文），并在连通性预检遇到目标返回 `405` 时自动降级试探 `GET` 返回 `fallback_method`。
+
+## [v0.4.12] - 2026-12-26
+
+### 采集工作台环境筛选与外部拨测发现、证书台账极简收口与 `<3` 天侧栏红点（OpenSpec `collectors-env-filter-and-external-probe-discovery`, `ssl-console-simplify-and-3d-sidebar-badge`）
+- **Vector / Categraf 分环境切换与外部非托管拨测发现（`collector_hub.py`, `operations-workspace.js`）**：顶部新增分环境胶囊切换与 VictoriaMetrics 活跃外部拨测只读发现面板（支持一键预填转入托管）。
+- **证书管理极简与 `<3` 天侧栏徽标（`services/ssl-monitor/console.html`, `services/n9e-extension/obshub-menu.js`, `cockpit_bff.py`）**：去除证书管理冗余的一键配告警按钮，在左侧「证书监控」旁实时显示剩余有效期不足 3 天的证书数量徽标，并在台账高亮紧急状态。
+
+## [v0.4.11] - 2026-12-26
+
+### 驾驶舱业务延时自服务、链路图标矢量统一与全局分环境联动（OpenSpec `cockpit-probe-visibility-and-lifecycle`, `trace-svg-icons-and-empty-state`, `cockpit-probe-domain-recommend-and-create`, `cockpit-unified-env-strip`）
+- 驾驶舱顶部统一为环境切换胶囊条，业务延时排行支持从 SSL 资产推荐域名一键加入、自定义新增拨测、面板隐藏/删除及单探针趋势图。
+- 链路追踪详情卡点提示全面替换为线性 SVG 图标并修复空态重置。
+
+## [v0.4.7] - 2026-12-25
+
+### 冒烟测试缺陷修复与高 ROI 体验打磨（OpenSpec `fix-smoke-search-storm-ai-rules-and-ux-polish`）
+- **根治驾驶舱预热隐藏日志页触发无限分页风暴（`services/n9e-extension/obshub-menu.js`, `services/log-engine/static/app.js`）**：
+  - `prewarmLogIframe()` 后台预热 `/view/search` 时追加 `&defer=1` 延后首查，用户真正点击进入日志查询时再按需拉取首屏数据；
+  - `onResultScroll()` 增加可见性熔断护栏（`document.hidden || !resultList.offsetParent || resultList.clientHeight <= 0 || resultList.scrollHeight <= 0` 直接跳过），并限制非人工滚动触发的自动补屏至多 1 页，彻底消除 `display: none` 下 `0 <= 300` 死循环触发 200+ 次 `/rd/search?offset=...` 请求的问题。
+- **修复 AI 规则 `"oom"` 无词边界误判并提升翻译降级恢复能力（`services/log-engine/engine/ai_log_explainer.py`, `services/log-engine/engine/ai_alert_diagnoser.py`）**：
+  - 将本地兜底规则中的 `"oom"` / `"memory"` 宽泛子串匹配改为严格词边界正则（`_RE_OOM_ERR` / `_RE_ALERT_OOM_ERR`），并增加 `INFO`/`DEBUG`/`TRACE` 无异常栈级别门控，杜绝 `"roomUuid"`、`classroom` 等正常业务 JSON 日志被误译为 `OutOfMemoryError`；
+  - 将 `translate` 模式 `max_tokens` 由 `380` 提升至 `520` 降低长结构化 JSON 截断风险，同时将 `degraded_error` / `degraded_timeout` 负向缓存 TTL 缩短至 `60s`，支持瞬时异常后快速刷新恢复。
+- **深浅主题切换护栏、品牌收口与空态指引优化（`services/n9e-extension/obshub-menu.js`, `services/log-engine/static/app.js`, `services/log-engine/static/operations-workspace.js`, `services/log-engine/static/cockpit.html`）**：
+  - 在 `document.body` 的 `class` `MutationObserver` 中守护 `obshub-embed-active` 类，避免 Nightingale 原生切换深/浅主题重写 `body.className` 时漏出原生菜单高亮重影；
+  - 将 `app.js` 残余 `"yxl"` / `" · yxl"` 统一为 `"ObsHub"` / `" · ObsHub"`；将 `/view/stores` 表列正名为「旧版文件任务（启用 / 全部）」并附带「查看 Vector 采集节点 ↗」入口；优化驾驶舱 0 进程无采样点服务抽屉的空态日志跳转提示。
+
 ## [v0.4.6] - 2026-12-24
 
 ### 链路降噪与关联修复、日志 SRE 深度排查升级、链路慢请求 AI 诊断（OpenSpec `fix-trace-correlation-and-sre-ai-log-trace-diagnosis`）

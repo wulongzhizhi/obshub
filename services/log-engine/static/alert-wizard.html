@@ -1,0 +1,1359 @@
+<!doctype html>
+<!--
+  ObsHub（观澜）一键配告警（零代码告警工作台）
+  Version History:
+    - v0.4.14 (2026-12-26): 从「快速接入业务」完全拆出，独立置于「快速接入业务」下方同级别：
+      1) 6 类故障症状模板卡片 + 动态条件 + 通知团队/渠道 + AI 多维根因 + L1~L3 自愈策略；
+      2) 24 小时 VictoriaMetrics 真实历史基线图表 + PromQL 实时编译预览 + 未覆盖资产“裸奔检测”批量补配；
+      3) 已配置零代码规则台账（筛选、回填编辑微调、启用/停用切换、二次确认删除）。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>一键配告警 · ObsHub</title>
+<script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("theme");
+      var dark = q === "dark" || (!q && window.parent && window.parent !== window && window.parent.document.body.classList.contains("theme-dark"));
+      document.documentElement.dataset.n9eTheme = dark ? "dark" : "light";
+    } catch (e) {
+      document.documentElement.dataset.n9eTheme = "light";
+    }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --sub-bg: #f4f5f8;
+    --hover-bg: #f9fafc;
+    --text: #181c25;
+    --muted: #657386;
+    --border: #e3e5ea;
+    --input-bg: #ffffff;
+    --primary: #6c53b1;
+    --primary-hover: #5b439c;
+    --primary-soft: #f3eefc;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --warn: #d97706;
+    --warn-bg: #fef3c7;
+    --err: #dc2626;
+    --err-bg: #fee2e2;
+    --code-bg: #151822;
+    --code-text: #e5e7eb;
+  }
+  html[data-n9e-theme="dark"] {
+    --bg: #0c0c0e;
+    --card: #161618;
+    --sub-bg: #1c1c20;
+    --hover-bg: #232329;
+    --text: #f2f2f2;
+    --muted: #9ca3af;
+    --border: #2c2c32;
+    --input-bg: #222228;
+    --primary: #9470ff;
+    --primary-hover: #a587ff;
+    --primary-soft: rgba(148, 112, 255, 0.16);
+    --ok: #4ade80;
+    --ok-bg: rgba(33, 196, 93, 0.16);
+    --warn: #fbbf24;
+    --warn-bg: rgba(245, 194, 10, 0.16);
+    --err: #f87171;
+    --err-bg: rgba(239, 67, 67, 0.16);
+    --code-bg: #0b0d12;
+    --code-text: #e5e7eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.55;
+    padding: 18px 24px 48px;
+  }
+  .wrap { width: 100%; max-width: 1520px; margin: 0 auto; }
+  .header {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .header h1 { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .header p { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .title-badge {
+    width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--primary-soft); color: var(--primary); flex-shrink: 0;
+  }
+  .ico { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .ico-sm { width: 13px; height: 13px; }
+  .ico-lg { width: 17px; height: 17px; }
+
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px;
+  }
+  @media (max-width: 960px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 11px;
+    padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .kpi-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .kpi-val { font-size: 21px; font-weight: 700; line-height: 1.2; margin-top: 2px; }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .kpi-ico {
+    width: 34px; height: 34px; border-radius: 9px; background: var(--primary-soft); color: var(--primary);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+
+  .grid-main {
+    display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); gap: 16px; align-items: start;
+  }
+  @media (max-width: 1100px) { .grid-main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; margin-bottom: 16px;
+  }
+  .card-title {
+    font-size: 14px; font-weight: 700; margin-bottom: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .card-title-left { display: inline-flex; align-items: center; gap: 7px; }
+  .card-title-left .ico { color: var(--primary); }
+
+  .alert-warn-banner {
+    display: none; background: var(--warn-bg); color: var(--warn);
+    border: 1px solid var(--warn); border-radius: 9px; padding: 9px 13px; margin-bottom: 14px; font-size: 12.5px; font-weight: 500;
+  }
+  .edit-mode-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary);
+    border-radius: 9px; padding: 8px 12px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600;
+  }
+  .edit-mode-bar.is-open { display: flex; }
+
+  .intent-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 13px;
+  }
+  @media (max-width: 680px) { .intent-grid { grid-template-columns: 1fr; } }
+  .intent-card {
+    text-align: left; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--sub-bg); color: var(--text); cursor: pointer; transition: border-color 120ms, background 120ms;
+  }
+  .intent-card:hover { border-color: var(--primary); }
+  .intent-card.active { background: var(--primary-soft); border-color: var(--primary); }
+  .intent-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 700; }
+  .intent-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+  .intent-unit { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); color: var(--muted); flex-shrink: 0; }
+  .intent-card.active .intent-unit { border-color: var(--primary); color: var(--primary); }
+
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+  .row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .row-2, .row-3 { grid-template-columns: 1fr; } }
+
+  input[type="text"], input[type="number"], input[type="search"], select {
+    width: 100%; height: 35px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--input-bg); color: var(--text); font-size: 13px; font-family: inherit; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--sub-bg); font-size: 11.5px; cursor: pointer;
+    color: var(--text); transition: border-color 120ms, background 120ms;
+  }
+  .chip:hover { border-color: var(--primary); }
+  .chip.selected { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 11px; background: var(--sub-bg); border: 1px solid var(--border); border-radius: 9px; margin-bottom: 12px;
+  }
+  .toggle-row input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary); cursor: pointer; }
+
+  .sub-panel {
+    background: var(--sub-bg); border: 1px solid var(--border); border-radius: 9px; padding: 11px 12px; margin-bottom: 12px;
+  }
+
+  .btn {
+    height: 35px; padding: 0 14px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; border: 1px solid var(--border); background: var(--sub-bg); color: var(--text);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--primary); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-sm { height: 27px; padding: 0 10px; font-size: 11.5px; border-radius: 6px; }
+  .btn-danger-ghost { background: transparent; border-color: var(--border); color: var(--err); }
+  .btn-danger-ghost:hover:not(:disabled) { border-color: var(--err); background: var(--err-bg); }
+
+  .msg-banner { display: none; padding: 9px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; }
+  .msg-banner.is-ok { display: block; background: var(--ok-bg); color: var(--ok); }
+  .msg-banner.is-err { display: block; background: var(--err-bg); color: var(--err); }
+  .msg-banner.is-warn { display: block; background: var(--warn-bg); color: var(--warn); }
+
+  .baseline-box {
+    background: var(--sub-bg); border: 1px solid var(--border); border-radius: 9px; padding: 11px 13px; margin-bottom: 12px;
+  }
+  .stat-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
+  .stat-pill {
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; background: var(--card); border: 1px solid var(--border);
+  }
+  .code-block {
+    background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+    word-break: break-all; white-space: pre-wrap; margin-top: 6px; line-height: 1.5;
+  }
+
+  .uncov-list { display: flex; flex-direction: column; gap: 7px; max-height: 280px; overflow-y: auto; margin-top: 8px; }
+  .uncov-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px;
+    border-radius: 8px; background: var(--sub-bg); border: 1px solid var(--border);
+  }
+  .uncov-item label { display: flex; align-items: center; gap: 7px; cursor: pointer; min-width: 0; flex: 1; }
+  .uncov-item input[type="checkbox"] { accent-color: var(--primary); flex-shrink: 0; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .badge-ok { background: var(--ok-bg); color: var(--ok); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn); }
+  .badge-err { background: var(--err-bg); color: var(--err); }
+  .badge-muted { background: var(--sub-bg); color: var(--muted); border: 1px solid var(--border); }
+
+  .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: 11.5px; color: var(--muted); font-weight: 600; background: var(--sub-bg); white-space: nowrap; }
+  .ops-cell { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .prom-cell {
+    max-width: 300px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  .modal-mask {
+    position: fixed; inset: 0; z-index: 1200; background: rgba(12, 14, 20, 0.56);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-mask.is-open { display: flex; }
+  .modal-box {
+    width: min(440px, 94vw); background: var(--card); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  }
+  .toast {
+    position: fixed; right: 22px; bottom: 22px; z-index: 1300; display: none;
+    background: #181c25; color: #fff; padding: 10px 15px; border-radius: 9px; font-size: 12.5px; font-weight: 500;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  }
+  html[data-n9e-theme="dark"] .toast { background: #262630; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>
+        <span class="title-badge" aria-hidden="true">
+          <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        </span>
+        <span>一键配告警（零代码向导）</span>
+      </h1>
+      <p>独立完成业务进程、接口 P95 / 5xx、日志 ERROR、主机资源与 SSL 证书临期告警配置，联动 24 小时真实历史基线、AI 根因诊断与分级自愈剧本。</p>
+    </div>
+    <div class="toolbar">
+      <button type="button" class="btn btn-sm" id="btnRefreshAll">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span>刷新数据</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="kpi-strip">
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">零代码纳管规则</div>
+        <div class="kpi-val" id="kpiRulesTotal">0</div>
+        <div class="kpi-sub" id="kpiRulesSub">启用 0 · 停用 0</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">待防护“裸奔”资产</div>
+        <div class="kpi-val" id="kpiUncovTotal">-</div>
+        <div class="kpi-sub" id="kpiUncovSub">服务 0 · 主机 0</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">监控资产总盘</div>
+        <div class="kpi-val" id="kpiAssetsTotal">-</div>
+        <div class="kpi-sub" id="kpiAssetsSub">发现服务 0 · 主机 0</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/></svg></div>
+    </div>
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">AI 自动根因联动</div>
+        <div class="kpi-val" id="kpiAiCount">0</div>
+        <div class="kpi-sub" id="kpiAiSub">支持回调多维诊断</div>
+      </div>
+      <div class="kpi-ico"><svg class="ico ico-lg" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+    </div>
+  </div>
+
+  <div class="alert-warn-banner" id="readonlyBanner">
+    当前账号为只读权限，可查询 24 小时历史基线、PromQL 预览与已配置规则；如需创建、启用/停用或删除告警规则，请使用管理员账号登录。
+  </div>
+
+  <div class="grid-main">
+    <!-- Left: Zero-Code Rule Composer -->
+    <div class="card">
+      <div class="card-title">
+        <span class="card-title-left">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span id="formCardTitle">1. 创建零代码告警规则</span>
+        </span>
+      </div>
+
+      <div class="edit-mode-bar" id="editModeBar">
+        <span id="editModeLabel">正在编辑规则</span>
+        <button type="button" class="btn btn-sm" id="btnExitEdit">退出编辑（新建）</button>
+      </div>
+
+      <div class="msg-banner" id="formMsg"></div>
+
+      <div class="field">
+        <label>选择故障症状模板 *</label>
+        <div class="intent-grid" id="intentGrid"></div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="inpTarget" id="lblTarget">监控对象（服务/主机/域名）*</label>
+          <input type="text" id="inpTarget" list="targetSuggestions" placeholder="例如 order-service" autocomplete="off" />
+          <datalist id="targetSuggestions"></datalist>
+          <div class="hint" id="targetHint">支持输入或从下方推荐资产点选。</div>
+        </div>
+        <div class="field">
+          <label for="inpEnv">运行环境（可选）</label>
+          <input type="text" id="inpEnv" list="envSuggestions" placeholder="留空表示全部环境，如 prod / test" autocomplete="off" />
+          <datalist id="envSuggestions"></datalist>
+        </div>
+      </div>
+
+      <div class="chip-row" id="quickTargetChips" style="margin-bottom:12px;"></div>
+
+      <div class="field" id="extraHostField" style="display:none;">
+        <label for="inpHostFilter">限定宿主机（可选，agent_hostname）</label>
+        <input type="text" id="inpHostFilter" placeholder="留空匹配该服务所在全部节点，如 jn-erp01" autocomplete="off" />
+      </div>
+      <div class="field" id="extraSpanField" style="display:none;">
+        <label for="inpSpanName">限定接口端点（可选）</label>
+        <input type="text" id="inpSpanName" placeholder="例如 POST /api/orders/checkout" autocomplete="off" />
+      </div>
+      <div class="field" id="extraKwField" style="display:none;">
+        <label for="inpKeyword">异常关键词（可选，写入规则说明）</label>
+        <input type="text" id="inpKeyword" placeholder="例如 DB lock wait timeout" autocomplete="off" />
+      </div>
+      <div class="field" id="extraMetricField" style="display:none;">
+        <label for="selMetricKind">服务器资源指标项</label>
+        <select id="selMetricKind">
+          <option value="cpu">CPU 使用率 (%)</option>
+          <option value="mem">内存使用率 (%)</option>
+          <option value="disk">磁盘使用率 (/ 与 /data %)</option>
+        </select>
+      </div>
+
+      <div class="row-3">
+        <div class="field">
+          <label for="inpThreshold">告警阈值 <span id="lblUnit">(个)</span> *</label>
+          <input type="number" step="any" id="inpThreshold" value="0" />
+        </div>
+        <div class="field">
+          <label for="inpDuration">持续时长（秒）</label>
+          <input type="number" min="0" max="86400" id="inpDuration" value="60" />
+        </div>
+        <div class="field">
+          <label for="selSeverity">告警级别</label>
+          <select id="selSeverity">
+            <option value="1">P1 · 紧急故障</option>
+            <option value="2" selected>P2 · 重要警告</option>
+            <option value="3">P3 · 一般提示</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="selBusiGroup">归属业务组</label>
+          <select id="selBusiGroup"><option value="1">Default Busi Group (#1)</option></select>
+        </div>
+        <div class="field">
+          <label for="inpRuleName">规则名称（留空自动生成）</label>
+          <input type="text" id="inpRuleName" placeholder="自动按服务名与阈值生成规范名称" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="sub-panel">
+        <div style="font-size:12px;font-weight:700;margin-bottom:6px;">通知接收与渠道（可选）</div>
+        <div class="row-2">
+          <div>
+            <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">通知团队</div>
+            <div class="chip-row" id="notifyGroupsBox"></div>
+          </div>
+          <div>
+            <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">通知渠道</div>
+            <div class="chip-row" id="notifyChannelsBox"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="toggle-row">
+        <div>
+          <div style="font-weight:600;font-size:12.5px;">触发告警时自动回调 AI 多维根因诊断</div>
+          <div style="font-size:11px;color:var(--muted);">聚合指标异常 × ERROR 日志 × 慢/错 Trace 自动生成排障结论。</div>
+        </div>
+        <input type="checkbox" id="chkAiDiagnose" checked />
+      </div>
+
+      <div class="sub-panel">
+        <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">分级受控自愈策略（白名单剧本 · 留证优先）</div>
+        <div class="row-2">
+          <div class="field" style="margin-bottom:8px;">
+            <label for="selHealLevel">自愈等级</label>
+            <select id="selHealLevel">
+              <option value="" selected>不绑定自愈（仅告警通知）</option>
+              <option value="L1">L1 · 仅 AI 诊断（不改状态）</option>
+              <option value="L2">L2 · 低风险自动留证自愈</option>
+              <option value="L3">L3 · 生成方案待人工一键审批</option>
+            </select>
+          </div>
+          <div class="field" id="healPlaybookWrap" style="margin-bottom:8px;display:none;">
+            <label for="selHealPlaybook">白名单自愈剧本</label>
+            <select id="selHealPlaybook">
+              <option value="disk_safe_cleanup">磁盘安全清理 (L2/L3)</option>
+              <option value="container_forensic_restart">无状态容器留证重启 (L2/L3)</option>
+              <option value="collector_self_recover">采集器自恢复 (L2/L3)</option>
+              <option value="gateway_ip_rate_limit">异常 IP 临时限流 (仅 L3)</option>
+            </select>
+          </div>
+        </div>
+        <div id="healParamsWrap" style="display:none;">
+          <div class="row-2">
+            <div class="field" style="margin-bottom:4px;">
+              <label for="inpHealHost">目标宿主机 / 来源 IP</label>
+              <input type="text" id="inpHealHost" placeholder="宿主机 ident（限流剧本填来源 IP）" />
+            </div>
+            <div class="field" style="margin-bottom:4px;">
+              <label for="inpHealArg">目录 / 容器名 / 采集器</label>
+              <input type="text" id="inpHealArg" placeholder="如 /data/logs 或容器名或 vector" />
+            </div>
+          </div>
+          <div class="hint">自动启用：前置现场留证 + 15m 单目标冷却锁 + 30% 集群爆炸半径熔断保护。</div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn" id="btnResetForm">清空重置</button>
+        <button type="button" class="btn btn-primary" id="btnSaveRule">保存并启用告警</button>
+      </div>
+    </div>
+
+    <!-- Right: 24h Baseline + PromQL Preview + Uncovered Assets Protection -->
+    <div>
+      <div class="card">
+        <div class="card-title">
+          <span class="card-title-left">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>24 小时真实历史基线与 PromQL 预览</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btnApplyBaseline" style="display:none;">应用建议阈值</button>
+        </div>
+        <div class="baseline-box">
+          <div id="baselineMsg" style="font-size:12px;color:var(--muted);">请选择或填写监控对象后查看 VictoriaMetrics 过去 24h 实测基线…</div>
+          <div class="stat-row" id="baselineStats" style="display:none;"></div>
+          <div id="baselineSvgWrap" style="margin-top:6px;"></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+          <span style="font-size:12px;font-weight:600;">自动编译 PromQL（免手写）</span>
+          <button type="button" class="btn btn-sm" id="btnCopyProm">复制 PromQL</button>
+        </div>
+        <pre class="code-block" id="promPreviewCode">等待填写监控对象…</pre>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span class="card-title-left">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>未覆盖资产“裸奔”检测与标准防护包</span>
+          </span>
+          <span class="badge badge-muted" id="uncovCountBadge">检测中…</span>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+          自动比对已接入业务、日志库、OTel Trace 服务与主机，为尚未设置核心告警的资产一键开通标准防护规则包（幂等不重复）。
+        </div>
+        <div class="msg-banner" id="packMsg"></div>
+        <div class="toolbar" id="uncovToolbar" style="margin-bottom:8px;display:none;">
+          <button type="button" class="btn btn-sm" id="btnSelectAllUncov">全选</button>
+          <button type="button" class="btn btn-sm" id="btnInvertUncov">反选</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnApplyPack" style="margin-left:auto;">一键开启标准防护包</button>
+        </div>
+        <div class="uncov-list" id="uncovList">
+          <div style="color:var(--muted);font-size:12px;padding:12px 0;">正在扫描未覆盖资产…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom: Managed Wizard Alert Rules Table -->
+  <div class="card">
+    <div class="card-title">
+      <span class="card-title-left">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <span>已配置的零代码告警规则台账</span>
+      </span>
+      <div class="toolbar">
+        <input type="search" id="inpFilterRule" placeholder="搜索规则名 / 对象…" style="width:180px;height:30px;font-size:12px;" />
+        <select id="selFilterIntent" style="width:155px;height:30px;font-size:12px;">
+          <option value="">全部症状模板</option>
+        </select>
+        <span style="font-size:12px;color:var(--muted);" id="rulesCountText">0 条</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>规则名称</th>
+            <th>故障意图</th>
+            <th>监控对象 / 环境</th>
+            <th>触发条件与 PromQL</th>
+            <th>级别 / 联动</th>
+            <th>启用状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="rulesTbody">
+          <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">正在加载零代码告警规则…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Two-Step Delete Confirmation Modal -->
+<div class="modal-mask" id="delModalMask">
+  <div class="modal-box" role="alertdialog" aria-modal="true" aria-label="确认删除零代码告警规则">
+    <div style="font-size:15px;font-weight:700;margin-bottom:6px;">确认删除告警规则？</div>
+    <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;" id="delModalDesc"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn btn-sm" id="btnCancelDel">取消</button>
+      <button type="button" class="btn btn-sm btn-primary" id="btnConfirmDel" style="background:var(--err);border-color:var(--err);">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const INTENT_META = {
+    process_down: { title: "业务/中间件进程停止", unit: "个", desc: "监测 Categraf procstat 存活进程数为 0 时触发 P1", defaultThreshold: 0, defaultDuration: 60, defaultSeverity: 1 },
+    trace_error_rate: { title: "业务接口异常/5xx 比例过高", unit: "%", desc: "基于 OTel spanmetrics 统计近 5 分钟接口错误率", defaultThreshold: 5, defaultDuration: 120, defaultSeverity: 2 },
+    trace_p95_latency: { title: "业务接口 P95 响应变慢", unit: "ms", desc: "基于 OTel 直方图统计服务/端点 P95 耗时", defaultThreshold: 500, defaultDuration: 120, defaultSeverity: 2 },
+    log_error_burst: { title: "业务日志 ERROR / 关键词激增", unit: "条/5m", desc: "检测近 5 分钟内 ERROR 或指定关键词突发增长", defaultThreshold: 20, defaultDuration: 60, defaultSeverity: 2 },
+    host_resource_high: { title: "服务器 CPU / 内存 / 磁盘超限", unit: "%", desc: "监测宿主机 CPU、内存或核心磁盘分区使用率", defaultThreshold: 85, defaultDuration: 180, defaultSeverity: 2 },
+    ssl_expiry_soon: { title: "SSL 证书剩余有效天数不足", unit: "天", desc: "监测 HTTPS 域名证书临期天数提前预警", defaultThreshold: 15, defaultDuration: 60, defaultSeverity: 2 },
+  };
+
+  const state = {
+    meta: null,
+    envs: [],
+    rules: [],
+    uncovered: null,
+    canWrite: true,
+    intent: "process_down",
+    editingBinding: null,
+    pendingDelete: null,
+    selectedChannels: new Set(),
+    selectedNotifyGroups: new Set(),
+    baselineTimer: null,
+    previewTimer: null,
+    lastPromQl: "",
+  };
+
+  function authToken() {
+    try {
+      return localStorage.getItem("access_token") ||
+        (window.parent && window.parent !== window && window.parent.localStorage.getItem("access_token")) || "";
+    } catch (_) { return ""; }
+  }
+
+  async function api(path, opts) {
+    const tok = authToken();
+    const headers = Object.assign({ Accept: "application/json" }, (opts && opts.headers) || {});
+    if (tok) headers["Authorization"] = "Bearer " + tok;
+    if (opts && opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const resp = await fetch(path, Object.assign({}, opts || {}, { headers }));
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.style.display = "block";
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = "none"; }, 2800);
+  }
+
+  function setMsg(id, kind, text) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!text) {
+      el.className = "msg-banner";
+      el.textContent = "";
+      return;
+    }
+    el.className = "msg-banner " + kind;
+    el.textContent = text;
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast("已复制到剪贴板")).catch(() => showToast("复制失败"));
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+    showToast("已复制到剪贴板");
+  }
+
+  function renderIntentCards(applyDefaults) {
+    const tpls = (state.meta && state.meta.templates && state.meta.templates.length)
+      ? state.meta.templates
+      : Object.keys(INTENT_META).map((id) => Object.assign({ id }, INTENT_META[id]));
+    const grid = document.getElementById("intentGrid");
+    grid.innerHTML = tpls.map((t) => {
+      const m = INTENT_META[t.id] || {};
+      const active = t.id === state.intent ? " active" : "";
+      return `<button type="button" class="intent-card${active}" data-intent="${esc(t.id)}">
+        <div class="intent-head">
+          <span>${esc(t.title || m.title || t.id)}</span>
+          <span class="intent-unit">${esc(t.unit || m.unit || "")}</span>
+        </div>
+        <div class="intent-desc">${esc(t.description || m.desc || "")}</div>
+      </button>`;
+    }).join("");
+    grid.querySelectorAll("[data-intent]").forEach((b) => {
+      b.onclick = () => {
+        state.intent = b.dataset.intent;
+        renderIntentCards(true);
+        scheduleBaselineAndPreview(true);
+      };
+    });
+
+    const cur = tpls.find((x) => x.id === state.intent) || tpls[0];
+    const m = INTENT_META[state.intent] || {};
+    const unit = (cur && cur.unit) || m.unit || "";
+    document.getElementById("lblUnit").textContent = unit ? `(${unit})` : "";
+
+    const targetLabels = {
+      process_down: "业务 / 中间件服务名 *",
+      trace_error_rate: "业务服务名 *",
+      trace_p95_latency: "业务服务名 *",
+      log_error_burst: "业务服务 / 日志库名 *",
+      host_resource_high: "服务器主机名 (ident) *",
+      ssl_expiry_soon: "SSL 域名（* 表示全部）*",
+    };
+    const placeholders = {
+      process_down: "例如 lms-admin-prod 或 nginx",
+      trace_error_rate: "例如 easybiz-oa-prod",
+      trace_p95_latency: "例如 order-service",
+      log_error_burst: "例如 lms-admin-prod",
+      host_resource_high: "例如 jn-erp01 或 dev02-hz",
+      ssl_expiry_soon: "例如 api.eysscm.com 或 *",
+    };
+    document.getElementById("lblTarget").textContent = targetLabels[state.intent] || "监控对象 *";
+    document.getElementById("inpTarget").placeholder = placeholders[state.intent] || "填写监控对象";
+
+    document.getElementById("extraHostField").style.display = state.intent === "process_down" ? "block" : "none";
+    document.getElementById("extraSpanField").style.display = (state.intent === "trace_error_rate" || state.intent === "trace_p95_latency") ? "block" : "none";
+    document.getElementById("extraKwField").style.display = state.intent === "log_error_burst" ? "block" : "none";
+    document.getElementById("extraMetricField").style.display = state.intent === "host_resource_high" ? "block" : "none";
+
+    if (applyDefaults && !state.editingBinding) {
+      document.getElementById("inpThreshold").value = String(cur && cur.default_threshold !== undefined ? cur.default_threshold : (m.defaultThreshold ?? 5));
+      document.getElementById("inpDuration").value = String(cur && cur.default_duration_sec !== undefined ? cur.default_duration_sec : (m.defaultDuration ?? 120));
+      document.getElementById("selSeverity").value = String(cur && cur.default_severity !== undefined ? cur.default_severity : (m.defaultSeverity ?? 2));
+    }
+    renderQuickTargetChips();
+  }
+
+  function renderQuickTargetChips() {
+    const box = document.getElementById("quickTargetChips");
+    const uncov = state.uncovered || {};
+    const items = state.intent === "host_resource_high"
+      ? (uncov.uncovered_hosts || []).map((h) => ({ name: h.name, env: "" }))
+      : (uncov.uncovered_services || []).map((s) => ({ name: s.name, env: s.env || "" }));
+    const seen = new Set(items.map((i) => i.name));
+    (state.rules || []).forEach((r) => {
+      if (state.intent === "host_resource_high" && r.target_type === "host" && !seen.has(r.target_name)) {
+        seen.add(r.target_name);
+        items.push({ name: r.target_name, env: r.env || "" });
+      } else if (state.intent !== "host_resource_high" && r.target_type !== "host" && !seen.has(r.target_name)) {
+        seen.add(r.target_name);
+        items.push({ name: r.target_name, env: r.env || "" });
+      }
+    });
+    const dl = document.getElementById("targetSuggestions");
+    dl.innerHTML = items.slice(0, 40).map((it) => `<option value="${esc(it.name)}"></option>`).join("");
+    if (!items.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML = '<span style="font-size:11px;color:var(--muted);align-self:center;">快捷选对象：</span>' +
+      items.slice(0, 8).map((it) => `<button type="button" class="chip" data-tname="${esc(it.name)}" data-tenv="${esc(it.env)}">${esc(it.name)}${it.env ? " (" + esc(it.env) + ")" : ""}</button>`).join("");
+    box.querySelectorAll("[data-tname]").forEach((btn) => {
+      btn.onclick = () => {
+        document.getElementById("inpTarget").value = btn.dataset.tname || "";
+        if (btn.dataset.tenv) document.getElementById("inpEnv").value = btn.dataset.tenv;
+        scheduleBaselineAndPreview(true);
+      };
+    });
+  }
+
+  function renderNotifyChips() {
+    const ng = (state.meta && state.meta.notify_groups) || [];
+    const ch = (state.meta && state.meta.notify_channels) || [];
+    const gBox = document.getElementById("notifyGroupsBox");
+    const cBox = document.getElementById("notifyChannelsBox");
+    gBox.innerHTML = ng.length
+      ? ng.map((g) => `<button type="button" class="chip${state.selectedNotifyGroups.has(String(g.id)) ? " selected" : ""}" data-gid="${esc(g.id)}">${esc(g.name)}</button>`).join("")
+      : '<span style="font-size:11px;color:var(--muted);">沿用业务组默认接收团队</span>';
+    cBox.innerHTML = ch.length
+      ? ch.map((c) => `<button type="button" class="chip${state.selectedChannels.has(String(c)) ? " selected" : ""}" data-ch="${esc(c)}">${esc(c)}</button>`).join("")
+      : '<span style="font-size:11px;color:var(--muted);">暂无通知渠道</span>';
+    gBox.querySelectorAll("[data-gid]").forEach((b) => {
+      b.onclick = () => {
+        const id = b.dataset.gid;
+        if (state.selectedNotifyGroups.has(id)) state.selectedNotifyGroups.delete(id);
+        else state.selectedNotifyGroups.add(id);
+        renderNotifyChips();
+      };
+    });
+    cBox.querySelectorAll("[data-ch]").forEach((b) => {
+      b.onclick = () => {
+        const c = b.dataset.ch;
+        if (state.selectedChannels.has(c)) state.selectedChannels.delete(c);
+        else state.selectedChannels.add(c);
+        renderNotifyChips();
+      };
+    });
+  }
+
+  function syncHealUi() {
+    const hl = document.getElementById("selHealLevel").value;
+    const pbSel = document.getElementById("selHealPlaybook");
+    const showPb = hl === "L2" || hl === "L3";
+    document.getElementById("healPlaybookWrap").style.display = showPb ? "block" : "none";
+    document.getElementById("healParamsWrap").style.display = showPb ? "block" : "none";
+    if (showPb && pbSel.value === "gateway_ip_rate_limit" && hl === "L2") {
+      document.getElementById("selHealLevel").value = "L3";
+    }
+  }
+
+  function collectPayload() {
+    const hl = document.getElementById("selHealLevel").value;
+    const pb = document.getElementById("selHealPlaybook").value;
+    const hHost = document.getElementById("inpHealHost").value.trim();
+    const hArg = document.getElementById("inpHealArg").value.trim();
+    const tgt = document.getElementById("inpTarget").value.trim();
+    let healBlock = {};
+    if (hl) {
+      let hp = {};
+      if (hl !== "L1") {
+        if (pb === "disk_safe_cleanup") hp = { host: hHost || tgt, target_dir: hArg || "/data/logs", retain_days: 7, clean_tmp: true };
+        else if (pb === "container_forensic_restart") hp = { host: hHost || tgt, container_name: hArg || tgt, tail_lines: 300 };
+        else if (pb === "collector_self_recover") hp = { host: hHost || tgt, agent_service: (hArg === "categraf" || hArg === "both") ? hArg : "vector" };
+        else if (pb === "gateway_ip_rate_limit") hp = { source_ip: hHost, rate_rps: 20, ttl_minutes: 30 };
+      }
+      healBlock = { heal_level: hl, heal_playbook_id: hl === "L1" ? "" : pb, heal_params: hp };
+    }
+    return Object.assign({
+      intent: state.intent,
+      target_name: tgt,
+      env: document.getElementById("inpEnv").value.trim(),
+      host: document.getElementById("inpHostFilter").value.trim(),
+      span_name: document.getElementById("inpSpanName").value.trim(),
+      keyword: document.getElementById("inpKeyword").value.trim(),
+      metric_kind: document.getElementById("selMetricKind").value,
+      threshold: document.getElementById("inpThreshold").value,
+      duration_sec: Number(document.getElementById("inpDuration").value || 120),
+      severity: Number(document.getElementById("selSeverity").value || 2),
+      busi_group_id: Number(document.getElementById("selBusiGroup").value || 1),
+      name: document.getElementById("inpRuleName").value.trim(),
+      notify_groups: Array.from(state.selectedNotifyGroups),
+      notify_channels: Array.from(state.selectedChannels),
+      ai_diagnose_enabled: document.getElementById("chkAiDiagnose").checked,
+      enabled: state.editingBinding ? Boolean(state.editingBinding.enabled) : true,
+    }, healBlock);
+  }
+
+  function renderBaselineSvg(points, recVal) {
+    if (!points || points.length < 2) return "";
+    const vals = points.map((p) => Number(p.value) || 0);
+    const maxV = Math.max.apply(null, vals.concat([Number(recVal) || 0, 1]));
+    const minV = Math.min.apply(null, vals.concat([0]));
+    const span = Math.max(0.001, maxV - minV);
+    const w = 540, h = 126, pad = 10;
+    const coords = vals.map((v, i) => {
+      const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((v - minV) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const recNum = Number(recVal);
+    let recLine = "";
+    if (Number.isFinite(recNum) && recNum >= minV && recNum <= maxV) {
+      const ry = (h - pad - ((recNum - minV) / span) * (h - pad * 2)).toFixed(1);
+      recLine = `<line x1="${pad}" y1="${ry}" x2="${w - pad}" y2="${ry}" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="4 4"/>`;
+    }
+    const areaPts = `${pad},${h - pad} ${coords.join(" ")} ${w - pad},${h - pad}`;
+    return `<svg width="100%" viewBox="0 0 ${w} ${h}" style="display:block;overflow:visible;">
+      <polygon fill="rgba(108,83,177,0.12)" points="${areaPts}" />
+      ${recLine}
+      <polyline fill="none" stroke="var(--primary)" stroke-width="2" points="${coords.join(" ")}" />
+    </svg>`;
+  }
+
+  function refreshPromPreviewOnly() {
+    clearTimeout(state.previewTimer);
+    state.previewTimer = setTimeout(async () => {
+      const p = collectPayload();
+      const pre = document.getElementById("promPreviewCode");
+      if (!p.target_name) {
+        state.lastPromQl = "";
+        pre.textContent = "等待填写监控对象…";
+        return;
+      }
+      const { ok, data } = await api("/rd/wizard/alert-preview", { method: "POST", body: JSON.stringify(p) });
+      if (ok && data.prom_ql) {
+        state.lastPromQl = data.prom_ql;
+        pre.textContent = data.prom_ql;
+      } else {
+        state.lastPromQl = "";
+        pre.textContent = data.error || "PromQL 预览失败";
+      }
+    }, 150);
+  }
+
+  function scheduleBaselineAndPreview(autoFill) {
+    clearTimeout(state.baselineTimer);
+    state.baselineTimer = setTimeout(async () => {
+      const p = collectPayload();
+      const msgEl = document.getElementById("baselineMsg");
+      const statsEl = document.getElementById("baselineStats");
+      const svgEl = document.getElementById("baselineSvgWrap");
+      const applyBtn = document.getElementById("btnApplyBaseline");
+
+      if (!p.target_name) {
+        msgEl.textContent = "请选择或填写监控对象后查看 VictoriaMetrics 过去 24h 实测基线…";
+        statsEl.style.display = "none";
+        svgEl.innerHTML = "";
+        applyBtn.style.display = "none";
+        refreshPromPreviewOnly();
+        return;
+      }
+      msgEl.textContent = "正在查询 VictoriaMetrics 过去 24 小时历史基线…";
+      const qs = new URLSearchParams({
+        intent: p.intent, target_name: p.target_name, env: p.env,
+        span_name: p.span_name, metric_kind: p.metric_kind, keyword: p.keyword,
+      });
+      const { ok, data } = await api("/rd/wizard/alert-baseline?" + qs.toString());
+      if (!ok) {
+        msgEl.textContent = "基线查询暂不可用，可直接设定经验阈值。";
+        statsEl.style.display = "none";
+        svgEl.innerHTML = "";
+        applyBtn.style.display = "none";
+        refreshPromPreviewOnly();
+        return;
+      }
+      msgEl.textContent = data.message || "";
+      if (data.has_history) {
+        const u = esc(data.unit || "");
+        statsEl.style.display = "flex";
+        statsEl.innerHTML = [
+          data.avg != null ? `<span class="stat-pill">24h 均值 <strong>${esc(data.avg)}${u}</strong></span>` : "",
+          data.p95 != null ? `<span class="stat-pill">P95 <strong>${esc(data.p95)}${u}</strong></span>` : "",
+          data.peak != null ? `<span class="stat-pill">峰值 <strong>${esc(data.peak)}${u}</strong></span>` : "",
+          data.recommended_threshold != null ? `<span class="stat-pill" style="border-color:var(--warn);">建议阈值 <strong>${esc(data.recommended_threshold)}${u}</strong></span>` : "",
+        ].join("");
+        svgEl.innerHTML = renderBaselineSvg(data.points || [], data.recommended_threshold);
+      } else {
+        statsEl.style.display = "none";
+        svgEl.innerHTML = "";
+      }
+      if (data.recommended_threshold !== undefined && data.recommended_threshold !== null) {
+        if (autoFill && !state.editingBinding) {
+          document.getElementById("inpThreshold").value = String(data.recommended_threshold);
+        }
+        applyBtn.style.display = "inline-flex";
+        applyBtn.textContent = `应用建议 ${data.recommended_threshold}${data.unit || ""}`;
+        applyBtn.onclick = () => {
+          document.getElementById("inpThreshold").value = String(data.recommended_threshold);
+          refreshPromPreviewOnly();
+        };
+      } else {
+        applyBtn.style.display = "none";
+      }
+      refreshPromPreviewOnly();
+    }, 220);
+  }
+
+  function updateKpis() {
+    const rules = state.rules || [];
+    const activeCnt = rules.filter((r) => r.enabled).length;
+    const disabledCnt = rules.length - activeCnt;
+    const aiCnt = rules.filter((r) => !(r.params && r.params.ai_diagnose_enabled === false)).length;
+    const uncov = state.uncovered || {};
+    const uncovSvcs = (uncov.uncovered_services || []).length;
+    const uncovHosts = (uncov.uncovered_hosts || []).length;
+    const uncovTotal = uncov.uncovered_count != null ? uncov.uncovered_count : (uncovSvcs + uncovHosts);
+    const totSvcs = uncov.total_services != null ? uncov.total_services : "-";
+    const totHosts = uncov.total_hosts != null ? uncov.total_hosts : "-";
+
+    document.getElementById("kpiRulesTotal").textContent = String(rules.length);
+    document.getElementById("kpiRulesSub").textContent = `启用 ${activeCnt} · 停用 ${disabledCnt}`;
+    document.getElementById("kpiUncovTotal").textContent = uncov.uncovered_count != null ? String(uncovTotal) : "-";
+    document.getElementById("kpiUncovSub").textContent = `未覆盖服务 ${uncovSvcs} · 主机 ${uncovHosts}`;
+    document.getElementById("kpiAssetsTotal").textContent = (typeof totSvcs === "number" && typeof totHosts === "number") ? String(totSvcs + totHosts) : "-";
+    document.getElementById("kpiAssetsSub").textContent = `已发现服务 ${totSvcs} · 主机 ${totHosts}`;
+    document.getElementById("kpiAiCount").textContent = String(aiCnt);
+  }
+
+  function renderUncoveredPanel() {
+    const data = state.uncovered;
+    const badge = document.getElementById("uncovCountBadge");
+    const tb = document.getElementById("uncovToolbar");
+    const listEl = document.getElementById("uncovList");
+    if (!data) {
+      badge.textContent = "查询失败";
+      listEl.innerHTML = '<div style="color:var(--muted);font-size:12px;">未覆盖资产扫描暂不可用</div>';
+      return;
+    }
+    const items = []
+      .concat((data.uncovered_services || []).map((s) => ({ target_type: "service", target_name: s.name, env: s.env || "", tag: "业务", sub: (s.sources || []).join("/") })))
+      .concat((data.uncovered_hosts || []).map((h) => ({ target_type: "host", target_name: h.name, env: "", tag: "主机", sub: h.ip || "" })));
+
+    if (!items.length) {
+      badge.className = "badge badge-ok";
+      badge.textContent = "全部已覆盖";
+      tb.style.display = "none";
+      listEl.innerHTML = '<div style="color:var(--ok);font-size:12px;padding:10px 0;">已发现的所有服务与主机均已配置告警规则，当前无“裸奔”资产。</div>';
+      return;
+    }
+    badge.className = "badge badge-warn";
+    badge.textContent = `${items.length} 项待防护`;
+    tb.style.display = state.canWrite ? "flex" : "none";
+    listEl.innerHTML = items.map((it, idx) => `
+      <div class="uncov-item">
+        <label>
+          <input type="checkbox" class="uncov-chk" checked data-uidx="${idx}" />
+          <span class="badge badge-muted">${esc(it.tag)}</span>
+          <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.target_name)}</strong>
+          ${it.env ? `<span class="badge badge-muted">${esc(it.env)}</span>` : ""}
+          ${it.sub ? `<span style="font-size:11px;color:var(--muted);">${esc(it.sub)}</span>` : ""}
+        </label>
+        <button type="button" class="btn btn-sm uncov-pick" data-uidx="${idx}">单条配置</button>
+      </div>
+    `).join("");
+
+    listEl.querySelectorAll(".uncov-pick").forEach((btn) => {
+      btn.onclick = () => {
+        const it = items[Number(btn.dataset.uidx)];
+        if (!it) return;
+        exitEditMode(true);
+        state.intent = it.target_type === "host" ? "host_resource_high" : "process_down";
+        renderIntentCards(true);
+        document.getElementById("inpTarget").value = it.target_name;
+        document.getElementById("inpEnv").value = it.env || "";
+        scheduleBaselineAndPreview(true);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      };
+    });
+
+    document.getElementById("btnSelectAllUncov").onclick = () => {
+      listEl.querySelectorAll(".uncov-chk").forEach((c) => { c.checked = true; });
+    };
+    document.getElementById("btnInvertUncov").onclick = () => {
+      listEl.querySelectorAll(".uncov-chk").forEach((c) => { c.checked = !c.checked; });
+    };
+    document.getElementById("btnApplyPack").onclick = async () => {
+      const picked = [];
+      listEl.querySelectorAll(".uncov-chk:checked").forEach((c) => {
+        const it = items[Number(c.dataset.uidx)];
+        if (it) picked.push({ target_type: it.target_type, target_name: it.target_name, env: it.env });
+      });
+      if (!picked.length) {
+        setMsg("packMsg", "is-warn", "请先勾选至少一个待防护资产");
+        return;
+      }
+      const btn = document.getElementById("btnApplyPack");
+      btn.disabled = true;
+      btn.textContent = "下发中…";
+      setMsg("packMsg", "", "");
+      try {
+        const { ok, data: res } = await api("/rd/wizard/alerts/pack", {
+          method: "POST",
+          body: JSON.stringify({
+            targets: picked,
+            busi_group_id: Number(document.getElementById("selBusiGroup").value || 1),
+          }),
+        });
+        if (!ok) {
+          setMsg("packMsg", "is-err", "批量开通失败：" + (res.error || "请检查 Nightingale 连接状态"));
+          return;
+        }
+        setMsg("packMsg", "is-ok", `标准防护包已生效：新建 ${res.created || 0} 条，更新 ${res.updated || 0} 条告警规则`);
+        showToast("标准防护包已生效");
+        await refreshDynamicLists();
+      } finally {
+        btn.disabled = !state.canWrite;
+        btn.textContent = "一键开启标准防护包";
+      }
+    };
+  }
+
+  function renderRulesTable() {
+    const q = (document.getElementById("inpFilterRule").value || "").trim().toLowerCase();
+    const intentFilter = document.getElementById("selFilterIntent").value || "";
+    const filtered = (state.rules || []).filter((r) => {
+      if (intentFilter && r.intent !== intentFilter) return false;
+      if (q) {
+        const hay = `${r.name || ""} ${r.target_name || ""} ${r.env || ""} ${r.prom_ql || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    document.getElementById("rulesCountText").textContent = `${filtered.length} / ${(state.rules || []).length} 条`;
+    const tbody = document.getElementById("rulesTbody");
+    if (!filtered.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">暂无匹配的零代码告警规则</td></tr>';
+      return;
+    }
+    tbody.innerHTML = filtered.map((r) => {
+      const m = INTENT_META[r.intent] || {};
+      const params = r.params || {};
+      const sevMap = { 1: ["P1", "badge-err"], 2: ["P2", "badge-warn"], 3: ["P3", "badge-muted"] };
+      const [sevTxt, sevCls] = sevMap[Number(r.severity)] || ["P2", "badge-warn"];
+      const aiOn = params.ai_diagnose_enabled !== false;
+      const disAttr = state.canWrite ? "" : "disabled";
+      const statusBtn = r.enabled
+        ? `<button type="button" class="btn btn-sm badge-ok" style="border-color:var(--ok);" data-act="toggle" data-id="${r.id}" ${disAttr}>已启用</button>`
+        : `<button type="button" class="btn btn-sm badge-muted" data-act="toggle" data-id="${r.id}" ${disAttr}>已停用</button>`;
+      const unit = m.unit || "";
+      return `<tr>
+        <td><strong>${esc(r.name)}</strong></td>
+        <td><span class="badge badge-muted">${esc(m.title || r.intent)}</span></td>
+        <td>
+          <div><code>${esc(r.target_name)}</code></div>
+          <div style="font-size:11px;color:var(--muted);">${r.env ? "env=" + esc(r.env) : "全部环境"}</div>
+        </td>
+        <td>
+          <div>阈值 <strong>${esc(params.threshold)}</strong>${esc(unit)} · 持续 ${esc(params.duration_sec || 60)}s</div>
+          <div class="prom-cell" title="${esc(r.prom_ql)}">${esc(r.prom_ql)}</div>
+        </td>
+        <td>
+          <span class="badge ${sevCls}">${sevTxt}</span>
+          ${aiOn ? '<span class="badge badge-ok" style="margin-left:3px;">AI 诊断</span>' : ""}
+        </td>
+        <td>${statusBtn}</td>
+        <td>
+          <div class="ops-cell">
+            <button type="button" class="btn btn-sm" data-act="edit" data-id="${r.id}">编辑微调</button>
+            <button type="button" class="btn btn-sm btn-danger-ghost" data-act="del" data-id="${r.id}" ${disAttr}>删除</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("");
+
+    tbody.querySelectorAll("button[data-act]").forEach((b) => {
+      const id = Number(b.dataset.id);
+      const act = b.dataset.act;
+      const row = (state.rules || []).find((x) => Number(x.id) === id);
+      if (!row) return;
+      if (act === "edit") {
+        b.onclick = () => loadBindingToForm(row);
+      } else if (act === "toggle") {
+        b.onclick = () => toggleBinding(row, b);
+      } else if (act === "del") {
+        b.onclick = () => openDeleteModal(row);
+      }
+    });
+  }
+
+  function loadBindingToForm(row) {
+    state.editingBinding = row;
+    const p = row.params || {};
+    state.intent = row.intent || "process_down";
+    renderIntentCards(false);
+    document.getElementById("formCardTitle").textContent = "编辑并同步告警规则";
+    document.getElementById("editModeLabel").textContent = `正在编辑：${row.name}`;
+    document.getElementById("editModeBar").classList.add("is-open");
+    document.getElementById("btnSaveRule").textContent = "更新并同步规则";
+
+    document.getElementById("inpTarget").value = row.target_name || "";
+    document.getElementById("inpEnv").value = row.env || "";
+    document.getElementById("inpHostFilter").value = p.host || "";
+    document.getElementById("inpSpanName").value = p.span_name || "";
+    document.getElementById("inpKeyword").value = p.keyword || "";
+    document.getElementById("selMetricKind").value = p.metric_kind || "cpu";
+    document.getElementById("inpThreshold").value = p.threshold !== undefined ? String(p.threshold) : "0";
+    document.getElementById("inpDuration").value = p.duration_sec !== undefined ? String(p.duration_sec) : "60";
+    document.getElementById("selSeverity").value = String(row.severity || p.severity || 2);
+    document.getElementById("selBusiGroup").value = String(row.busi_group_id || p.busi_group_id || 1);
+    document.getElementById("inpRuleName").value = row.name || "";
+    document.getElementById("chkAiDiagnose").checked = p.ai_diagnose_enabled !== false;
+
+    state.selectedNotifyGroups = new Set((p.notify_groups || []).map(String));
+    state.selectedChannels = new Set((p.notify_channels || []).map(String));
+    renderNotifyChips();
+    setMsg("formMsg", "", "");
+    scheduleBaselineAndPreview(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast("已回填规则参数至编辑区");
+  }
+
+  function exitEditMode(keepInputs) {
+    state.editingBinding = null;
+    document.getElementById("formCardTitle").textContent = "1. 创建零代码告警规则";
+    document.getElementById("editModeBar").classList.remove("is-open");
+    document.getElementById("btnSaveRule").textContent = "保存并启用告警";
+    if (!keepInputs) {
+      document.getElementById("inpTarget").value = "";
+      document.getElementById("inpEnv").value = "";
+      document.getElementById("inpHostFilter").value = "";
+      document.getElementById("inpSpanName").value = "";
+      document.getElementById("inpKeyword").value = "";
+      document.getElementById("inpRuleName").value = "";
+      document.getElementById("selHealLevel").value = "";
+      syncHealUi();
+      renderIntentCards(true);
+      scheduleBaselineAndPreview(false);
+    }
+  }
+
+  async function toggleBinding(row, btnEl) {
+    if (!state.canWrite) return;
+    btnEl.disabled = true;
+    const nextEnabled = !row.enabled;
+    try {
+      const { ok, data } = await api(`/rd/wizard/alerts/${row.id}/toggle`, {
+        method: "POST",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (!ok) {
+        showToast("状态切换失败：" + (data.error || "请稍后重试"));
+        return;
+      }
+      showToast(nextEnabled ? `已启用规则：${row.name}` : `已停用规则：${row.name}`);
+      await refreshDynamicLists();
+    } finally {
+      btnEl.disabled = !state.canWrite;
+    }
+  }
+
+  function openDeleteModal(row) {
+    state.pendingDelete = row;
+    document.getElementById("delModalDesc").textContent =
+      `将删除零代码告警规则「${row.name}」（监控对象：${row.target_name}）并尝试从 Nightingale 同步移除规则与空闲自愈绑定。`;
+    document.getElementById("delModalMask").classList.add("is-open");
+  }
+
+  function closeDeleteModal() {
+    state.pendingDelete = null;
+    document.getElementById("delModalMask").classList.remove("is-open");
+  }
+
+  async function refreshDynamicLists() {
+    const [rulesRes, uncovRes] = await Promise.all([
+      api("/rd/wizard/alerts"),
+      api("/rd/wizard/uncovered-assets"),
+    ]);
+    if (rulesRes.ok && Array.isArray(rulesRes.data.items)) {
+      state.rules = rulesRes.data.items;
+      if (rulesRes.data.can_write !== undefined) state.canWrite = Boolean(rulesRes.data.can_write);
+    }
+    if (uncovRes.ok && uncovRes.data) {
+      state.uncovered = uncovRes.data;
+    }
+    applyWritePermissions();
+    updateKpis();
+    renderQuickTargetChips();
+    renderUncoveredPanel();
+    renderRulesTable();
+  }
+
+  function applyWritePermissions() {
+    document.getElementById("readonlyBanner").style.display = state.canWrite ? "none" : "block";
+    document.getElementById("btnSaveRule").disabled = !state.canWrite;
+    const packBtn = document.getElementById("btnApplyPack");
+    if (packBtn) packBtn.disabled = !state.canWrite;
+  }
+
+  function applyPrefillParams(qp) {
+    if (!qp || typeof qp !== "object") return;
+    const hasPrefill = Boolean(qp.intent || qp.target_name || qp.service_name || qp.host || qp.domain);
+    if (!hasPrefill) return;
+    exitEditMode(true);
+    if (qp.intent && INTENT_META[qp.intent]) state.intent = qp.intent;
+    renderIntentCards(true);
+    const tgt = qp.target_name || qp.service_name || qp.host || qp.domain || "";
+    if (tgt) document.getElementById("inpTarget").value = tgt;
+    if (qp.env !== undefined) document.getElementById("inpEnv").value = qp.env || "";
+    if (qp.span_name !== undefined) document.getElementById("inpSpanName").value = qp.span_name || "";
+    if (qp.keyword !== undefined) document.getElementById("inpKeyword").value = qp.keyword || "";
+    if (qp.metric_kind) document.getElementById("selMetricKind").value = qp.metric_kind;
+    scheduleBaselineAndPreview(true);
+  }
+
+  window.obshubAlertWizardPrefill = function (qp) {
+    applyPrefillParams(qp);
+    refreshDynamicLists();
+  };
+
+  async function init() {
+    const [metaRes, envRes, rulesRes, uncovRes] = await Promise.all([
+      api("/rd/wizard/alert-meta"),
+      api("/rd/search/envs"),
+      api("/rd/wizard/alerts"),
+      api("/rd/wizard/uncovered-assets"),
+    ]);
+    if (metaRes.ok && metaRes.data) {
+      state.meta = metaRes.data;
+      state.canWrite = metaRes.data.can_write !== false;
+      const bgSel = document.getElementById("selBusiGroup");
+      if (Array.isArray(metaRes.data.busi_groups) && metaRes.data.busi_groups.length) {
+        bgSel.innerHTML = metaRes.data.busi_groups.map((g) => `<option value="${g.id}">${esc(g.name)} (#${g.id})</option>`).join("");
+      }
+      const filterInt = document.getElementById("selFilterIntent");
+      filterInt.innerHTML = '<option value="">全部症状模板</option>' +
+        (metaRes.data.templates || []).map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("");
+    }
+    if (envRes.ok && envRes.data && Array.isArray(envRes.data.items)) {
+      state.envs = envRes.data.items;
+      document.getElementById("envSuggestions").innerHTML = state.envs.map((e) => `<option value="${esc(e.code)}">${esc(e.name || e.code)}</option>`).join("");
+    }
+    if (rulesRes.ok && Array.isArray(rulesRes.data.items)) state.rules = rulesRes.data.items;
+    if (uncovRes.ok && uncovRes.data) state.uncovered = uncovRes.data;
+
+    applyWritePermissions();
+    renderIntentCards(true);
+    renderNotifyChips();
+    updateKpis();
+    renderUncoveredPanel();
+    renderRulesTable();
+
+    const qp = Object.fromEntries(new URLSearchParams(location.search));
+    applyPrefillParams(qp);
+  }
+
+  ["inpTarget", "inpEnv", "inpHostFilter", "inpSpanName", "inpKeyword"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", () => scheduleBaselineAndPreview(true));
+  });
+  document.getElementById("selMetricKind").addEventListener("change", () => scheduleBaselineAndPreview(true));
+  ["inpThreshold", "inpDuration", "selSeverity", "inpRuleName", "selBusiGroup"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", refreshPromPreviewOnly);
+    document.getElementById(id).addEventListener("change", refreshPromPreviewOnly);
+  });
+  document.getElementById("selHealLevel").addEventListener("change", syncHealUi);
+  document.getElementById("selHealPlaybook").addEventListener("change", syncHealUi);
+  document.getElementById("btnCopyProm").onclick = () => copyText(state.lastPromQl);
+  document.getElementById("btnExitEdit").onclick = () => exitEditMode(false);
+  document.getElementById("btnResetForm").onclick = () => exitEditMode(false);
+  document.getElementById("btnRefreshAll").onclick = async () => { await refreshDynamicLists(); showToast("已刷新告警台账与资产状态"); };
+  document.getElementById("inpFilterRule").addEventListener("input", renderRulesTable);
+  document.getElementById("selFilterIntent").addEventListener("change", renderRulesTable);
+  document.getElementById("btnCancelDel").onclick = closeDeleteModal;
+  document.getElementById("delModalMask").onclick = (e) => { if (e.target.id === "delModalMask") closeDeleteModal(); };
+
+  document.getElementById("btnConfirmDel").onclick = async () => {
+    const row = state.pendingDelete;
+    if (!row) return;
+    const btn = document.getElementById("btnConfirmDel");
+    btn.disabled = true;
+    btn.textContent = "删除中…";
+    try {
+      const { ok, data } = await api(`/rd/wizard/alerts/${row.id}`, { method: "DELETE" });
+      if (!ok) {
+        showToast("删除失败：" + (data.error || "请稍后重试"));
+        return;
+      }
+      if (state.editingBinding && Number(state.editingBinding.id) === Number(row.id)) {
+        exitEditMode(false);
+      }
+      closeDeleteModal();
+      showToast(`已删除告警规则：${row.name}`);
+      await refreshDynamicLists();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "确认删除";
+    }
+  };
+
+  document.getElementById("btnSaveRule").onclick = async () => {
+    setMsg("formMsg", "", "");
+    if (!state.canWrite) {
+      setMsg("formMsg", "is-warn", "权限不足：当前只读账号无权创建或修改告警规则");
+      return;
+    }
+    const p = collectPayload();
+    if (!p.target_name) {
+      setMsg("formMsg", "is-err", "请先填写或选择告警监控对象");
+      return;
+    }
+    const btn = document.getElementById("btnSaveRule");
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "保存中…";
+    try {
+      const { ok, data } = await api("/rd/wizard/alerts", { method: "POST", body: JSON.stringify(p) });
+      if (!ok) {
+        setMsg("formMsg", "is-err", data.error || "保存告警规则失败");
+        return;
+      }
+      const msg = (data.action === "updated" ? "已更新并同步告警规则：" : "已创建并启用告警规则：") + (data.name || "");
+      setMsg("formMsg", "is-ok", msg);
+      showToast(msg);
+      exitEditMode(true);
+      await refreshDynamicLists();
+    } finally {
+      btn.disabled = !state.canWrite;
+      btn.textContent = state.editingBinding ? "更新并同步规则" : prevTxt;
+    }
+  };
+
+  init();
+})();
+</script>
+</body>
+</html>

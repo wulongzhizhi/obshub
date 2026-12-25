@@ -1,4 +1,9 @@
 <!doctype html>
+<!--
+  ObsHub（观澜）SSL 证书监控台账
+  Version History:
+    - v0.4.12 (2026-12-26): 去除冗余一键配告警按钮保持台账简洁；不足 3 天临期证书高亮紧急状态并通知侧栏徽标。
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -383,9 +388,6 @@
         </svg>
         <span id="autoCheckText">自动检查</span>
       </button>
-      <button id="sslAlertWizardBtn" onclick="openSslAlertWizard('')" title="一键配置 SSL 证书临期告警">
-        <span>⚡ 一键配告警</span>
-      </button>
       <button class="primary" onclick="openAddModal()">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -399,7 +401,7 @@
   <div class="kpis">
     <div class="kpi"><div class="lbl">受管证书总数</div><div class="val" id="kTotal">-</div><div class="sub" id="kHealthSub"></div></div>
     <div class="kpi"><div class="lbl">正常（&gt;30天）</div><div class="val" style="color:var(--ok)" id="kNormal">-</div></div>
-    <div class="kpi"><div class="lbl">即将到期（≤30天）</div><div class="val" style="color:var(--warn)" id="kWarn">-</div></div>
+    <div class="kpi"><div class="lbl">即将到期（≤30天）</div><div class="val" style="color:var(--warn)" id="kWarn">-</div><div class="sub" id="kWarnSub" style="color:var(--err);font-weight:600;"></div></div>
     <div class="kpi"><div class="lbl">已过期</div><div class="val" style="color:var(--err)" id="kExpired">-</div></div>
   </div>
 
@@ -747,23 +749,8 @@ function openDetail(id) {
       <div class="detail-k">探测状态</div><div class="detail-v">${errHtml}</div>
       <div class="detail-k">最后检测</div><div class="detail-v">${esc(fmtLocal(c.last_checked_at))}</div>
       <div class="detail-k">负责人 / 备注</div><div class="detail-v">${esc(c.owner || "-")} ${c.note ? "· " + esc(c.note) : ""}</div>
-    </div>
-    <div style="margin-top:14px;display:flex;justify-content:flex-end;">
-      <button class="primary" type="button" onclick="openSslAlertWizard('${esc(c.domain)}')">⚡ 为此域名一键配临期告警</button>
     </div>`;
   document.getElementById("detailModal").classList.add("open");
-}
-
-function openSslAlertWizard(domain) {
-  const payload = {
-    intent: "ssl_expiry_soon",
-    target_type: "domain",
-    target_name: domain || "*",
-    source: "ssl-console",
-  };
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
-  }
 }
 
 function setMode(mode) {
@@ -799,6 +786,13 @@ function applyData(d) {
   if (s.san_mismatch > 0) extra.push(`SAN不匹配 ${s.san_mismatch}`);
   if (s.probe_error > 0) extra.push(`探测异常 ${s.probe_error}`);
   document.getElementById("kHealthSub").textContent = extra.length ? extra.join(" · ") : "状态正常";
+
+  const urgent3d = allItems.filter(c => typeof c.days_left === "number" && c.days_left < 3).length;
+  const warnSub = document.getElementById("kWarnSub");
+  if (warnSub) warnSub.textContent = urgent3d > 0 ? `含 ${urgent3d} 张不足 3 天紧急` : "";
+  if (window.parent && window.parent !== window) {
+    try { window.parent.postMessage({ type: "obshub-ssl-updated" }, window.location.origin); } catch (_) {}
+  }
 
   renderScheduleStatus();
   renderTable();
@@ -893,6 +887,9 @@ function renderTable() {
     const leftText = (c.days_left === 0 && typeof c.hours_left === "number" && c.hours_left >= 0)
       ? `${c.hours_left} 小时`
       : `${c.days_left} 天`;
+    const urgentTag = (typeof c.days_left === "number" && c.days_left < 3 && c.days_left > 0)
+      ? ` <span class="tag tag-err">不足3天</span>` : "";
+    const leftStyle = (typeof c.days_left === "number" && c.days_left < 3) ? ' style="color:var(--err)"' : "";
     const rel = fmtRelative(c.last_checked_at);
     const sanTag = (c.source === "probe" && c.san_match === false)
       ? ` <span class="tag tag-err" title="证书 SAN 未包含当前域名">SAN不匹配</span>` : "";
@@ -912,7 +909,7 @@ function renderTable() {
         <div>${esc(fmtLocal(c.valid_to))}</div>
         <div class="sub-line">UTC: ${esc(fmtUtc(c.valid_to))}</div>
       </td>
-      <td><strong>${esc(leftText)}</strong></td>
+      <td><strong${leftStyle}>${esc(leftText)}</strong>${urgentTag}</td>
       <td><span class="${c.source === 'probe' ? rel.cls : ''}" title="${esc(fmtLocal(c.last_checked_at))}">${esc(rel.text)}</span></td>
       <td><span class="tag ${cls}">${lbl}</span></td>
       <td>

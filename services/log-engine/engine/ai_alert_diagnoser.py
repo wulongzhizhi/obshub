@@ -48,6 +48,12 @@ DEBOUNCE_WINDOW_SEC = 300 # 5 minutes
 LLM_HARD_TIMEOUT_SEC = 12.0
 WEBHOOK_PUSH_TIMEOUT_SEC = 4.0
 
+_RE_ALERT_OOM_ERR = re.compile(
+    r"(?<![a-z0-9_])(?:java\.lang\.outofmemoryerror|outofmemoryerror|oomkilled|oom-killer|oom_kill|"
+    r"out\s+of\s+memory|cannot\s+allocate\s+memory|memory\s+limit\s+exceeded|oom)(?![a-z0-9_])",
+    re.I,
+)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rd_ai_diagnoses(
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1318,7 +1324,7 @@ def _build_deterministic_diagnosis(alert: dict, evidence: dict, degrade_reason: 
         low_msg = msg0.lower()
         if any(k in low_msg for k in ("timeout", "timed out", "lock wait", "deadline")):
             actions.append("优先排查下游依赖超时、慢 SQL 或数据库连接池打满情况，对照异常 Trace 定位慢 Span。")
-        elif any(k in low_msg for k in ("oom", "outofmemory", "killed", "memory")):
+        elif _RE_ALERT_OOM_ERR.search(msg0):
             actions.append("检查目标容器内存上限与 JVM/进程堆占用，必要时留证后扩容或滚动重启异常实例。")
         elif any(k in low_msg for k in ("connection refused", "econnrefused", "reset by peer", "502", "503")):
             actions.append("检查下游微服务/中间件存活状态与网关健康探活，确认是否存在节点重启或连接池耗尽。")

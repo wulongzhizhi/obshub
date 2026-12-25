@@ -105,6 +105,35 @@ class TestCockpitAlertsLiveAndEnv(unittest.TestCase):
             res = cockpit_bff._fetch_ssl_summary()
             self.assertEqual(len(res["urgent"]), 11)
 
+    def test_live_alerts_includes_ssl_urgent_3d_count_and_degrades(self):
+        mock_ssl = {
+            "total": 4,
+            "expired": 1,
+            "expiring": 2,
+            "ok": 1,
+            "urgent": [],
+            "available": True,
+            "certs": [
+                {"name": "expired.com", "domain": "expired.com", "days_left": -1},
+                {"name": "two-days.com", "domain": "two-days.com", "days_left": 2},
+                {"name": "three-days.com", "domain": "three-days.com", "days_left": 3},
+                {"name": "healthy.com", "domain": "healthy.com", "days_left": 40},
+            ],
+        }
+        with mock.patch.object(cockpit_bff, "_vm_query", return_value=[]), mock.patch.object(
+            cockpit_bff, "_fetch_n9e_alerts", return_value={"total": 0, "p1": 0, "p2": 0, "p3": 0, "items": [], "available": True}
+        ), mock.patch.object(cockpit_bff, "_fetch_ssl_summary_cached", return_value=mock_ssl):
+            res = cockpit_bff.get_live_alerts("prod", "Bearer x", force=True)
+            self.assertEqual(res["ssl_urgent_3d"]["count"], 2)
+            self.assertEqual(res["ssl_urgent_3d"]["domains"], ["expired.com", "two-days.com"])
+
+        with mock.patch.object(cockpit_bff, "_vm_query", return_value=[]), mock.patch.object(
+            cockpit_bff, "_fetch_n9e_alerts", return_value={"total": 0, "p1": 0, "p2": 0, "p3": 0, "items": [], "available": True}
+        ), mock.patch.object(cockpit_bff, "_fetch_ssl_summary_cached", side_effect=RuntimeError("ssl down")):
+            res_down = cockpit_bff.get_live_alerts("prod", "Bearer x", force=True)
+            self.assertEqual(res_down["ssl_urgent_3d"]["count"], 0)
+            self.assertFalse(res_down["ssl_urgent_3d"]["available"])
+
 
 if __name__ == "__main__":
     unittest.main()

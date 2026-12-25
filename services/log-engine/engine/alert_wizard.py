@@ -1,9 +1,9 @@
-"""ObsHub Zero-Code Alert Compiler, 24h Baseline Advisor & Uncovered Assets Inspector (v0.4.0 · Phase 1C).
+"""ObsHub Zero-Code Alert Compiler, 24h Baseline Advisor & Uncovered Assets Inspector (v0.4.0 -> v0.4.14).
 
 Turns declarative alert intents (no PromQL required) into valid Nightingale v9 alert rules:
-  1. 5 built-in intents: trace_error_rate, trace_p95_latency, log_error_burst, host_resource_high, ssl_expiry_soon.
+  1. 6 built-in intents: process_down, trace_error_rate, trace_p95_latency, log_error_burst, host_resource_high, ssl_expiry_soon.
   2. Real 24h VictoriaMetrics historical baseline query with honest degradation when no data exists.
-  3. Idempotent rule create/update in Nightingale + local `rd_wizard_alert_bindings` mapping for graphic re-editing.
+  3. Idempotent rule create/update/toggle/delete in Nightingale + local `rd_wizard_alert_bindings` mapping (v0.4.14 standalone CRUD).
   4. Non-blocking uncovered-assets inspection (`GET /rd/wizard/uncovered-assets`) & one-click standard protection pack.
 """
 
@@ -1078,6 +1078,95 @@ def apply_standard_pack(
     }
 
 
+def toggle_wizard_alert(
+    db,
+    actor: dict,
+    binding_id,
+    body: dict | None = None,
+    *,
+    auth_header: str = "",
+    n9e_req_fn=_n9e_request,
+) -> dict:
+    """Enable or disable a wizard-managed alert rule both in Nightingale and rd_wizard_alert_bindings."""
+    require_alert_write(actor)
+    bid = logdata.integer(binding_id, "规则绑定 ID", 1, 1_000_000_000)
+    row = db.execute("SELECT * FROM rd_wizard_alert_bindings WHERE id=?", (bid,)).fetchone()
+    if row is None:
+        logdata.fail(f"告警规则绑定 #{bid} 不存在", 404)
+    try:
+        params = json.loads(row["params_json"] or "{}")
+        if not isinstance(params, dict):
+            params = {}
+    except Exception:
+        params = {}
+    current_enabled = bool(row["enabled"])
+    next_enabled = bool((body or {}).get("enabled")) if isinstance(body, dict) and "enabled" in body else (not current_enabled)
+    params.update({
+        "intent": params.get("intent") or row["intent"],
+        "target_name": params.get("target_name") or row["target_name"],
+        "env": params.get("env") if "env" in params else row["env"],
+        "busi_group_id": int(params.get("busi_group_id") or row["busi_group_id"] or 1),
+        "name": row["name"],
+        "enabled": next_enabled,
+    })
+    res = save_wizard_alert(db, actor, params, auth_header=auth_header, n9e_req_fn=n9e_req_fn)
+    res["enabled"] = next_enabled
+    return res
+
+
+def delete_wizard_alert(
+    db,
+    actor: dict,
+    binding_id,
+    *,
+    auth_header: str = "",
+    n9e_req_fn=_n9e_request,
+) -> dict:
+    """Delete a wizard-managed binding and best-effort remove its Nightingale alert rule."""
+    require_alert_write(actor)
+    bid = logdata.integer(binding_id, "规则绑定 ID", 1, 1_000_000_000)
+    row = db.execute(
+        "SELECT id, binding_key, n9e_rule_id, busi_group_id, name FROM rd_wizard_alert_bindings WHERE id=?",
+        (bid,),
+    ).fetchone()
+    if row is None:
+        logdata.fail(f"告警规则绑定 #{bid} 不存在", 404)
+
+    n9e_rule_id = int(row["n9e_rule_id"] or 0)
+    bg_id = int(row["busi_group_id"] or 1)
+    binding_key = str(row["binding_key"] or "")
+    n9e_deleted = False
+    n9e_error = ""
+    if n9e_rule_id > 0:
+        st, res = n9e_req_fn(
+            "DELETE",
+            f"/api/n9e/busi-group/{bg_id}/alert-rules",
+            auth_header=auth_header,
+            payload={"ids": [n9e_rule_id]},
+        )
+        n9e_deleted = (st == 200 and not res.get("err"))
+        if not n9e_deleted:
+            n9e_error = str(res.get("err") or f"HTTP {st}")
+
+    db.execute("DELETE FROM rd_wizard_alert_bindings WHERE id=?", (bid,))
+    if binding_key:
+        try:
+            db.execute(
+                "UPDATE rd_heal_playbooks SET enabled=0, rule_id=0, binding_key='', updated_at=? WHERE binding_key=?",
+                (_now(), binding_key),
+            )
+        except Exception:
+            pass
+
+    return {
+        "deleted": bid,
+        "name": str(row["name"] or ""),
+        "n9e_rule_id": n9e_rule_id,
+        "n9e_deleted": n9e_deleted,
+        "n9e_error": n9e_error,
+    }
+
+
 def dispatch(db, method: str, path: str, qs: dict, body: dict, actor, *, auth_header: str = ""):
     if method == "GET" and path == "/rd/wizard/alert-meta":
         return (200, list_n9e_metadata(auth_header, actor))
@@ -1089,6 +1178,12 @@ def dispatch(db, method: str, path: str, qs: dict, body: dict, actor, *, auth_he
         return (200, {"items": list_bindings(db), "can_write": can_write_alerts(actor)})
     if method == "POST" and path == "/rd/wizard/alerts":
         return (200, save_wizard_alert(db, actor, body, auth_header=auth_header))
+    m_tog = re.fullmatch(r"/rd/wizard/alerts/(\d+)/toggle", path)
+    if m_tog and method == "POST":
+        return (200, toggle_wizard_alert(db, actor, m_tog.group(1), body, auth_header=auth_header))
+    m_del = re.fullmatch(r"/rd/wizard/alerts/(\d+)", path)
+    if m_del and method == "DELETE":
+        return (200, delete_wizard_alert(db, actor, m_del.group(1), auth_header=auth_header))
     if method == "GET" and path == "/rd/wizard/uncovered-assets":
         return (200, inspect_uncovered_assets(db, actor, auth_header=auth_header))
     if method == "POST" and path == "/rd/wizard/alerts/pack":

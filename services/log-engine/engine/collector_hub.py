@@ -12,6 +12,10 @@
      - 节点同步接口（/rd/collectors/heartbeat、/rd/collectors/sync）使用独立接入 Token
        （SHA-256 哈希存储）鉴权；
      - 页面预览接口始终对 X-YXL-Key 脱敏为 "••••••••"，仅向已认证节点下发真实密钥。
+  5. 迭代增强（v0.4.12 ~ v0.4.14）：
+     - v0.4.12：overview() 自动推导节点/任务环境并在 /rd/collectors/overview 只读发现未由 ObsHub 托管的外部静态拨测；
+     - v0.4.13：delete_http_probe()/save_http_probe() 联动驾驶舱 600s Tombstone 消除删后残影，仅对被删除末项的托管主机输出空清理 http_response.toml；
+     - v0.4.14：overview() 下发 default_env（缺省 "test"），支撑采集工作台默认聚焦测试环境。
 
 变更记录：
   - v0.3.14 (2026-12-22): 正式合入 File/Docker(限256事件)/K8s CRI 多行合并、空白行短路、
@@ -883,6 +887,11 @@ def save_http_probe(db, actor, body):
                 json.dumps(headers), json.dumps(labels), enabled, rev, now_ts, pid,
             ),
         )
+        try:
+            import cockpit_bff
+            cockpit_bff.clear_probe_deleted(host, targets)
+        except Exception:
+            pass
         return {"id": pid, "name": name, "revision": rev}
 
     cur = db.execute(
@@ -897,13 +906,26 @@ def save_http_probe(db, actor, body):
             json.dumps(headers), json.dumps(labels), enabled, now_ts,
         ),
     )
+    try:
+        import cockpit_bff
+        cockpit_bff.clear_probe_deleted(host, targets)
+    except Exception:
+        pass
     return {"id": cur.lastrowid, "name": name, "revision": 1}
 
 
 def delete_http_probe(db, actor, probe_id):
     logdata.require_admin(actor)
     pid = logdata.integer(probe_id, "拨测编号", 1)
+    row = db.execute("SELECT host, targets_json FROM collector_http_probes WHERE id=?", (pid,)).fetchone()
     db.execute("DELETE FROM collector_http_probes WHERE id=?", (pid,))
+    if row:
+        try:
+            import cockpit_bff
+            targets = json.loads(row["targets_json"] or "[]")
+            cockpit_bff.mark_probe_deleted(row["host"], targets)
+        except Exception:
+            pass
     return {"deleted": pid}
 
 
@@ -1013,6 +1035,13 @@ def render_categraf_bundle(db, host):
         files["input.http_response/http_response.toml"] = _render_http_response_toml(host, matched_probes)
         if "http_response" not in plugins:
             plugins.append("http_response")
+    else:
+        try:
+            import cockpit_bff
+            if cockpit_bff.is_host_probe_tombstoned(host):
+                files["input.http_response/http_response.toml"] = "# 由 ObsHub 自动清理：当前主机已无启用的 HTTP 拨测任务\n"
+        except Exception:
+            pass
 
     if cfg and cfg.get("extra_toml", "").strip():
         files["yxl_custom.toml"] = cfg["extra_toml"].strip() + "\n"
@@ -1176,17 +1205,137 @@ def audit_collector_health(db):
 # ---------------------------------------------------------------------------
 # 统一总览与 HTTP 路由分发
 # ---------------------------------------------------------------------------
+_HOST_TEST_RE = re.compile(r"(?:^|[-_])(test|dev\d*|dev|uat|staging|qa)(?:$|[-_])", re.I)
+_HOST_PROD_RE = re.compile(r"(?:^|[-_])(prod|prd|erp\d*|lms\d*)(?:$|[-_])", re.I)
+
+
+def _infer_node_env(host: str, host_group: str = "") -> str:
+    hg = (host_group or "").strip().lower()
+    if hg and hg not in ("default", "all", "*"):
+        return hg
+    h = (host or "").strip().lower()
+    if h == "*":
+        return "all"
+    if _HOST_TEST_RE.search(h):
+        return "test"
+    if _HOST_PROD_RE.search(h):
+        return "prod"
+    return "default"
+
+
+def _infer_name_env(name: str) -> str:
+    s = (name or "").strip().lower()
+    if not s:
+        return ""
+    if s.startswith("test-") or s.endswith("-test") or "-test-" in s:
+        return "test"
+    if s.startswith("prod-") or s.endswith("-prod") or "-prod-" in s:
+        return "prod"
+    return ""
+
+
+def _fetch_external_vm_probes(http_probes: list[dict]) -> list[dict]:
+    """Query VictoriaMetrics (2s budget, non-blocking fallback) for unmanaged static probes."""
+    managed_targets = {
+        str(t).strip().rstrip("/").lower()
+        for p in (http_probes or [])
+        for t in (p.get("targets") or [])
+        if str(t).strip()
+    }
+    try:
+        import urllib.parse
+        import cockpit_bff
+
+        qs = urllib.parse.urlencode({"query": "http_response_response_time"})
+        data = cockpit_bff._http_get_json(
+            f"{cockpit_bff._vm_base_url()}/api/v1/query?{qs}",
+            headers=cockpit_bff._vm_auth_headers(),
+            timeout=2.0,
+        )
+        raw = (data or {}).get("data", {}).get("result") or [] if (data or {}).get("status") == "success" else []
+    except Exception:
+        return []
+
+    out = []
+    seen = set()
+    for item in raw:
+        m = item.get("metric") or {}
+        target = (m.get("target") or m.get("server") or "").strip()
+        if not target:
+            continue
+        norm_target = target.rstrip("/").lower()
+        if norm_target in managed_targets:
+            continue
+        host = (m.get("agent_hostname") or m.get("ident") or m.get("host") or "").strip()
+        env_val = (m.get("env") or _infer_node_env(host)).strip().lower() or "default"
+        probe_name = (m.get("probe") or m.get("probe_name") or m.get("compare_group") or target).strip()
+        key = (env_val, host, norm_target)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            rt_ms = round(float((item.get("value") or [0, 0])[1]) * 1000, 1)
+        except Exception:
+            rt_ms = None
+        out.append({
+            "env": env_val,
+            "host": host,
+            "probe_name": probe_name,
+            "target": target,
+            "latency_ms": rt_ms,
+        })
+    out.sort(key=lambda x: (x["env"], x["host"], x["probe_name"]))
+    return out
+
+
 def overview(db, actor):
     logdata.require_admin(actor)
     stores = [dict(r) for r in db.execute("SELECT id, name FROM rdlog_stores ORDER BY id")]
+    store_map = {s["id"]: s["name"] for s in stores}
     tokens = [dict(r) for r in db.execute(
         "SELECT id, name, token_prefix, enabled, created_at FROM collector_tokens ORDER BY id DESC"
     )]
+    nodes = list_nodes(db)
+    node_env_map = {}
+    for n in nodes:
+        inferred = _infer_node_env(n.get("host", ""), n.get("host_group", ""))
+        n["env"] = inferred
+        if n.get("host"):
+            node_env_map[n["host"]] = inferred
+
+    vector_tasks = list_vector_tasks(db)
+    for vt in vector_tasks:
+        sname = store_map.get(vt.get("store_id"), "")
+        vt["env"] = _infer_name_env(sname) or _infer_name_env(vt.get("name", "")) or node_env_map.get(vt.get("host", ""), "all" if vt.get("host") == "*" else "default")
+
+    categraf_configs = list_categraf_configs(db)
+    for cc in categraf_configs:
+        cc["env"] = _infer_name_env(cc.get("name", "")) or node_env_map.get(cc.get("host", ""), "all" if cc.get("host") == "*" else "default")
+
+    http_probes = list_http_probes(db)
+    for hp in http_probes:
+        lbl_env = str((hp.get("labels") or {}).get("env") or "").strip().lower()
+        hp["env"] = lbl_env or _infer_name_env(hp.get("name", "")) or node_env_map.get(hp.get("host", ""), "all" if hp.get("host") == "*" else "default")
+
+    try:
+        env_resp = logdata.list_envs(db, actor, include_discovered=False) or {}
+        envs = env_resp.get("items") or []
+        default_env = str(env_resp.get("default_env") or "test").strip().lower() or "test"
+    except Exception:
+        envs = [
+            {"code": "test", "name": "测试环境", "color": "blue", "sort_order": 1},
+            {"code": "prod", "name": "生产环境", "color": "red", "sort_order": 2},
+        ]
+        default_env = "test"
+
     return {
-        "nodes": list_nodes(db),
-        "vector_tasks": list_vector_tasks(db),
-        "categraf_configs": list_categraf_configs(db),
-        "http_probes": list_http_probes(db),
+        "nodes": nodes,
+        "vector_tasks": vector_tasks,
+        "categraf_configs": categraf_configs,
+        "http_probes": http_probes,
+        "external_probes": _fetch_external_vm_probes(http_probes),
+        "envs": envs,
+        "default_env": default_env,
         "tokens": tokens,
         "stores": stores,
         "health_audit": audit_collector_health(db),

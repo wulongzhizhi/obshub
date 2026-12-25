@@ -321,6 +321,33 @@ class TestAiAlertDiagnoser(unittest.TestCase):
         )
         self.assertTrue(res_rec.get("skipped"))
 
+    def test_deterministic_diagnosis_avoids_oom_substring_false_positive(self):
+        alert = {
+            "rule_name": "高延迟告警",
+            "trigger_value": "520ms",
+            "host": "h1",
+            "target_name": "im-meeting-prod",
+            "target_type": "service",
+            "env": "prod",
+            "window_start": 0,
+            "window_end": 240,
+        }
+        ev_normal = {
+            "metrics": {"items": []},
+            "logs": {"total_matched": 3, "top_errors": [{"level": "WARN", "count": 3, "store_name": "prod-ack-im", "sample_message": '{"roomUuid":"375791424","inMemoryOnly":true}'}]},
+            "traces": {"top_traces": []},
+        }
+        diag_normal = ai_alert_diagnoser._build_deterministic_diagnosis(alert, ev_normal, "degraded_error")
+        self.assertFalse(any("JVM/进程堆占用" in a for a in diag_normal["recommended_actions"]))
+
+        ev_oom = {
+            "metrics": {"items": []},
+            "logs": {"total_matched": 1, "top_errors": [{"level": "ERROR", "count": 1, "store_name": "prod-app-core", "sample_message": "Container killed due to OOMKilled"}]},
+            "traces": {"top_traces": []},
+        }
+        diag_oom = ai_alert_diagnoser._build_deterministic_diagnosis(alert, ev_oom, "degraded_error")
+        self.assertTrue(any("JVM/进程堆占用" in a for a in diag_oom["recommended_actions"]))
+
     def test_mysql_ddl_and_alert_wizard_callback_wiring(self):
         self.assertIn("CREATE TABLE IF NOT EXISTS rd_ai_diagnoses", ai_alert_diagnoser.MYSQL_SCHEMA)
         self.assertNotIn("TEXT NOT NULL DEFAULT", ai_alert_diagnoser.MYSQL_SCHEMA)

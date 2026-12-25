@@ -2,6 +2,7 @@
 <!--
   ObsHub（观澜）快速接入业务向导
   Version History:
+    - v0.4.14 (2026-12-26): 彻底剥离页面内全部告警按钮、保底告警包开关与探活告警入口，聚焦日志 + OTel + HTTP 拨测 + SSL 证书四位一体接入；零代码配告警独立迁至同级菜单「一键配告警」(/view/alert-wizard)。
     - v0.4.2 (2026-12-24): OpenSpec `guided-onboarding-layout-and-capabilities`
       1) 解决宽屏排版浪费：容器放宽至 max-width: 1520px，新增顶部 4 格 KPI 概览条，将原 3 步合并为 2 步高密流
          （Step 1 服务名与环境横排 + 日志采集；Step 2 链路追踪 + HTTP 拨测/SSL 证书联动 + 保底告警）；
@@ -338,13 +339,7 @@
         </span>
         <span>快速接入业务</span>
       </h1>
-      <p>两步完成日志采集、分布式链路追踪、HTTP 拨测、SSL 证书监控与保底告警五位一体接入，提交前支持路径预检与样本解析试跑。</p>
-    </div>
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button class="btn btn-ghost" id="btnOpenAlertWizard" type="button">
-        <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-        <span>一键配告警</span>
-      </button>
+      <p>两步完成日志采集、分布式链路追踪、HTTP 拨测与 SSL 证书监控四位一体接入，提交前支持路径预检与样本解析试跑。</p>
     </div>
   </div>
 
@@ -396,7 +391,7 @@
     </div>
     <div class="step-pill" data-step="2" onclick="goStep(2)">
       <span class="step-num">2</span>
-      <div><div class="step-title">链路追踪、拨测证书与默认防护</div><div class="step-sub">OTel 零代码挂载、HTTP 拨测 / SSL 到期监控与保底告警包</div></div>
+      <div><div class="step-title">链路追踪与拨测证书</div><div class="step-sub">OTel 零代码挂载、HTTP 拨测与 SSL 证书到期监控</div></div>
     </div>
   </div>
 
@@ -480,13 +475,13 @@
         </div>
 
         <div class="form-footer">
-          <span style="font-size:12px;color:var(--muted)">完成日志配置后进入链路、拨测与防护</span>
-          <button class="btn btn-primary" type="button" onclick="goStep(2)">下一步：链路、拨测与防护 →</button>
+          <span style="font-size:12px;color:var(--muted)">完成日志配置后进入链路追踪与拨测证书</span>
+          <button class="btn btn-primary" type="button" onclick="goStep(2)">下一步：链路追踪与拨测证书 →</button>
         </div>
       </div>
 
       <div id="stepPane2" style="display:none;">
-        <div class="card-title"><span>Step 2 · 链路追踪、拨测证书与默认防护</span></div>
+        <div class="card-title"><span>Step 2 · 链路追踪与拨测证书</span></div>
 
         <div class="toggle-row">
           <div>
@@ -521,14 +516,6 @@
               <span>HTTPS 域名自动加入 SSL 证书到期监控</span>
             </label>
           </div>
-        </div>
-
-        <div class="toggle-row">
-          <div>
-            <div style="font-weight:600;">同步开启基础保底告警包</div>
-            <div style="font-size:11.5px;color:var(--muted);">幂等创建接口错误率（&gt;5%）、P95 慢响应与日志 ERROR 激增三条标准告警规则。</div>
-          </div>
-          <input type="checkbox" id="chkAlerts" checked />
         </div>
 
         <div class="field" id="fieldGeneralErr" style="margin-bottom:0;">
@@ -618,12 +605,6 @@
             <ul id="troubleList"></ul>
           </div>
           <div id="snippetsArea"></div>
-          <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" id="btnConfigAlertForSvc" type="button">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-              <span>为此业务定制告警</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>
@@ -912,7 +893,6 @@
     const paths = (document.getElementById("inpPaths").value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
     const presetObj = ((state.meta && state.meta.presets) || []).find((x) => x.id === state.preset);
     const traceOn = document.getElementById("chkTrace").checked;
-    const alertsOn = document.getElementById("chkAlerts").checked;
     const probeUrl = (document.getElementById("inpProbeUrl").value || "").trim();
     const httpProbeOn = probeUrl && document.getElementById("chkHttpProbe").checked;
     const sslOn = probeUrl.toLowerCase().startsWith("https://") && document.getElementById("chkSslMonitor").checked;
@@ -923,7 +903,6 @@
 
     const guardTags = [];
     if (traceOn) guardTags.push('<span class="badge badge-ok">OTel ' + esc(state.traceLang) + "</span>");
-    if (alertsOn) guardTags.push('<span class="badge badge-ok">保底告警包</span>');
     if (httpProbeOn) guardTags.push('<span class="badge badge-ok">HTTP 拨测</span>');
     if (sslOn) guardTags.push('<span class="badge badge-ok">SSL 证书监控</span>');
     if (!guardTags.length) guardTags.push('<span class="badge badge-muted">仅日志采集</span>');
@@ -1000,7 +979,7 @@
     if (!hintEl) return;
     const on = document.getElementById("chkTrace").checked;
     if (!on && state.preset === "nginx-access") {
-      hintEl.innerHTML = ICO.info + " 已为 Nginx 日志自动关闭默认 OTel 链路（原生 Nginx 无需应用探针，仅采集日志与告警即可）；如已编译 <code>ngx_otel_module</code>，可手动勾选上方开关。";
+      hintEl.innerHTML = ICO.info + " 已为 Nginx 日志自动关闭默认 OTel 链路（原生 Nginx 无需应用探针，仅采集日志即可）；如已编译 <code>ngx_otel_module</code>，可手动勾选上方开关。";
       hintEl.style.display = "block";
     } else if (!on && state.preset === "plain-multiline") {
       hintEl.innerHTML = ICO.info + " 通用纯文本日志默认关闭 OTel 链路；如该服务为应用进程并需调用链追踪，可手动勾选上方开关。";
@@ -1257,7 +1236,6 @@
             <button class="btn btn-ghost btn-sm" onclick="editRecord(${r.id})">${isDisabled ? "恢复/编辑" : "编辑"}</button>
             <button class="btn btn-ghost btn-sm" onclick="inspectRecord(${r.id})">探活</button>
             <button class="btn btn-ghost btn-sm" onclick="cloneRecord(${r.id})" title="克隆配置到另一环境（自动清空主机防误配）">克隆</button>
-            <button class="btn btn-ghost btn-sm" onclick="openAlertDrawer('${esc(r.service_name)}', '${esc(r.env)}')">${ICO.bell}告警</button>
             ${disableBtn}
           </div>
         </td>
@@ -1306,7 +1284,6 @@
       });
     }
     toggleTraceLang(false);
-    document.getElementById("chkAlerts").checked = Boolean(rec.default_alerts_enabled);
     updateEditModeUI();
     checkDuplicateService();
     updateStorePreview();
@@ -1347,7 +1324,6 @@
       });
     }
     toggleTraceLang(false);
-    document.getElementById("chkAlerts").checked = Boolean(rec.default_alerts_enabled);
     updateEditModeUI();
     syncStoreSelector();
     checkDuplicateService();
@@ -1393,21 +1369,6 @@
     }
   });
 
-  window.openAlertDrawer = function (serviceName, env) {
-    const payload = {
-      intent: "trace_p95_latency",
-      target_type: "service",
-      target_name: serviceName || "",
-      env: env || "",
-      source: "onboarding",
-    };
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "obshub-open-alert-wizard", payload }, window.location.origin);
-    } else if (window.ObsHubAlertDrawer) {
-      window.ObsHubAlertDrawer.open(payload);
-    }
-  };
-
   window.copyText = function (text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => showToast("已复制到剪贴板")).catch(() => showToast("复制失败，请手动选中"));
@@ -1439,11 +1400,6 @@
       sumHtml += res.ssl_monitor.ok
         ? `<div style="color:var(--ok);margin-top:3px;">${ICO.check} SSL 证书监控已注册：<code>${esc(res.ssl_monitor.domain)}</code></div>`
         : `<div style="color:var(--warn);margin-top:3px;">${ICO.warn} SSL 证书监控暂未同步（${esc(res.ssl_monitor.domain)}）：${esc(res.ssl_monitor.error || "服务暂不可达")}</div>`;
-    }
-    if (res.alert_pack) {
-      sumHtml += res.alert_pack.ok
-        ? `<div style="color:var(--ok);margin-top:3px;">${ICO.check} 保底告警包已生效（新建 ${res.alert_pack.created || 0} 条，更新 ${res.alert_pack.updated || 0} 条）</div>`
-        : `<div style="color:var(--warn);margin-top:3px;">${ICO.warn} 保底告警包暂未同步：${esc(res.alert_pack.error || "请稍后在告警抽屉重试")}</div>`;
     }
     document.getElementById("resultSummary").innerHTML = sumHtml;
 
@@ -1481,7 +1437,6 @@
       }
     });
 
-    document.getElementById("btnConfigAlertForSvc").onclick = () => openAlertDrawer(rec.service_name, rec.env);
     startVerifyLoop(Boolean(manualToast));
   }
 
@@ -1680,7 +1635,7 @@
           log_preset: state.preset,
           trace_enabled: document.getElementById("chkTrace").checked,
           trace_lang: state.traceLang,
-          default_alerts_enabled: document.getElementById("chkAlerts").checked,
+          default_alerts_enabled: false,
           probe_url: probeUrl,
           enable_http_probe: Boolean(probeUrl) && document.getElementById("chkHttpProbe").checked,
           enable_ssl_monitor: Boolean(probeUrl) && document.getElementById("chkSslMonitor").checked,
@@ -1732,11 +1687,6 @@
   document.getElementById("inpProbeUrl").addEventListener("input", renderLivePreview);
   document.getElementById("chkHttpProbe").addEventListener("change", renderLivePreview);
   document.getElementById("chkSslMonitor").addEventListener("change", renderLivePreview);
-  document.getElementById("chkAlerts").addEventListener("change", renderLivePreview);
-  document.getElementById("btnOpenAlertWizard").addEventListener("click", () => {
-    const svc = (document.getElementById("inpService").value || "").trim().toLowerCase();
-    openAlertDrawer(svc, state.env);
-  });
 
   loadMeta();
 })();

@@ -1,0 +1,12 @@
+schema: spec-driven
+created: 2026-12-26
+goal: 消除多维聚合503、采集器假报错、OTel丢Span与VM并发排队，并通过纯配置/运维治理解决告警失联与日志磁盘压力
+x-target-repo: /Users/shiguang/Documents/vscode_workerspace/obshub
+x-baseline-version: v0.4.14
+x-target-release: v0.4.15
+x-delivery-phases:
+  - phase-0-baseline-and-roi-review
+  - phase-1-code-fixes-and-test-env-hardening
+  - phase-2-otel-batch-and-alert-closure
+  - phase-3-prod-isolation-and-source-governance
+  - phase-4-verification-and-archive

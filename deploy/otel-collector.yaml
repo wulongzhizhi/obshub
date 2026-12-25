@@ -12,24 +12,33 @@ processors:
     limit_mib: 384
     spike_limit_mib: 96
 
-  # v0.4.6: 标记高频定时轮询/批处理任务 Span，正常执行时由 tail_sampling 排除（异常 100% 保留）
+  # v0.4.15: 标记高频定时轮询/批处理任务与 xxl-job 线程 Span，正常执行时由 tail_sampling 排除（异常 100% 保留）
   transform/tag-noisy-jobs:
     error_mode: ignore
     trace_statements:
       - context: span
         statements:
-          - set(attributes["obshub.noisy_job"], "true") where IsMatch(name, "^[A-Za-z0-9_]+(XxlJob|BusinessJob|EventJobs|ScanWorker|EventPublisher|SyncDispatcher|SyncJob)\\.")
+          - set(attributes["obshub.noisy_job"], "true") where IsMatch(name, "^[A-Za-z0-9_]+(XxlJob|BusinessJob|EventJobs|ScanWorker|EventPublisher|SyncDispatcher|SyncJob)\\.") or IsMatch(attributes["thread.name"], "^xxl-job,")
 
-  # v0.4.6: 过滤 OTLP 自追踪回环（/v1/traces）、高频健康检查与短耗时 (<5ms) JDBC/事务噪声 Span
+  # v0.4.15: 过滤 OTLP 自追踪回环（/v1/traces）、高频健康检查、短耗时 (<5ms) JDBC/事务噪声及无报错 xxl-job 高频 DB 子 Span
   filter/drop-noise:
     error_mode: ignore
     traces:
       span:
         - 'IsMatch(attributes["url.full"], ":431[78](/v1/traces)?$") or IsMatch(attributes["http.url"], ":431[78](/v1/traces)?$")'
         - 'parent_span_id == SpanID(0x0000000000000000) and status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 50000000 and (name == "PING" or name == "Commit")'
-        - 'status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 5000000 and (name == "Set variable ''autocommit''" or name == "Get variable ''@@session.transaction_read_only''" or name == "Set transaction isolation" or name == "Set transaction access mode ''read-only''" or name == "Commit" or name == "Rollback" or name == "Prepare statement" or name == "Ping")'
+        - 'status.code != STATUS_CODE_ERROR and (end_time_unix_nano - start_time_unix_nano) < 5000000 and (name == "Set variable ''autocommit''" or name == "Get variable ''@@session.transaction_read_only''" or name == "Set transaction isolation" or name == "Set transaction access mode ''read-only''" or name == "Commit" or name == "Rollback" or name == "Prepare statement" or name == "Execute prepared statement" or name == "Ping")'
+        - 'status.code != STATUS_CODE_ERROR and attributes["db.system"] != nil and IsMatch(attributes["thread.name"], "^xxl-job,")'
 
-  # 保留全部错误/5xx/慢请求(>=500ms)，正常请求按 10% 概率采样
+  # v0.4.15: 仅针对 spanmetrics 过滤内部与 DB 高频子 Span，防止 SQL 表名引发 VM 序列基数爆炸
+  filter/spanmetrics-drop-high-card:
+    error_mode: ignore
+    traces:
+      span:
+        - 'kind == SPAN_KIND_INTERNAL'
+        - 'kind == SPAN_KIND_CLIENT and attributes["db.system"] != nil'
+
+  # 保留全部错误/5xx 与非定时批处理慢请求(>=500ms)，正常请求按 10% 概率采样并排除 noisy_job
   tail_sampling:
     decision_wait: 5s
     num_traces: 20000
@@ -52,17 +61,38 @@ processors:
           min_value: 500
           max_value: 599
       - name: slow-traces-policy
-        type: latency
-        latency:
-          threshold_ms: 500
+        type: and
+        and:
+          and_sub_policy:
+            - name: latency-gte-500ms
+              type: latency
+              latency:
+                threshold_ms: 500
+            - name: exclude-noisy-jobs-slow
+              type: string_attribute
+              string_attribute:
+                key: obshub.noisy_job
+                values: ["true"]
+                invert_match: true
       - name: normal-probabilistic-10pct
-        type: probabilistic
-        probabilistic:
-          sampling_percentage: 10
+        type: and
+        and:
+          and_sub_policy:
+            - name: prob-10pct
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: 10
+            - name: exclude-noisy-jobs-normal
+              type: string_attribute
+              string_attribute:
+                key: obshub.noisy_job
+                values: ["true"]
+                invert_match: true
 
   batch:
     timeout: 2s
-    send_batch_size: 256
+    send_batch_size: 128
+    send_batch_max_size: 256
 
 connectors:
   # 将 OTLP 调用链实时聚合为服务/接口级 RED 黄金指标 (Rate / Errors / Duration)
@@ -93,7 +123,7 @@ exporters:
     endpoint: ${env:OBSHUB_VM_WRITE_URL:-http://victoriametrics:8428/api/v1/write}
     timeout: 10s
     resource_to_telemetry_conversion:
-      enabled: true
+      enabled: false
     remote_write_queue:
       enabled: true
       num_consumers: 2
@@ -117,7 +147,7 @@ service:
     # 全量去噪调用链实时聚合为 RED 指标（不经 tail_sampling 避免 QPS/错误率失真）
     traces/spanmetrics:
       receivers: [otlp]
-      processors: [memory_limiter, filter/drop-noise]
+      processors: [memory_limiter, filter/drop-noise, filter/spanmetrics-drop-high-card]
       exporters: [spanmetrics]
     metrics/spanmetrics:
       receivers: [spanmetrics]

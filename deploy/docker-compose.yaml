@@ -17,7 +17,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-config-init
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-1234}"
@@ -93,6 +93,7 @@ services:
     command:
       - "-storageDataPath=/victoria-metrics-data"
       - "-retentionPeriod=7d"
+      - "-search.maxConcurrentRequests=${OBSHUB_VM_MAX_CONCURRENT_REQUESTS:-16}"
     networks:
       - obshub-net
 
@@ -100,7 +101,7 @@ services:
     build:
       context: ../services/n9e
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-n9e:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-n9e:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-n9e
     restart: unless-stopped
     environment:
@@ -119,7 +120,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-bootstrap
     restart: "no"
     environment:
@@ -149,7 +150,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-log-engine
     restart: unless-stopped
     environment:
@@ -208,7 +209,7 @@ services:
     build:
       context: ../services/log-engine
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-log-engine:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-log-transfer
     restart: unless-stopped
     environment:
@@ -247,7 +248,7 @@ services:
     build:
       context: ../services/ssl-monitor
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-ssl-monitor:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-ssl-monitor
     restart: unless-stopped
     environment:
@@ -267,7 +268,7 @@ services:
     build:
       context: ../services/categraf
       dockerfile: Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-categraf:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-self-categraf
     restart: unless-stopped
     environment:
@@ -303,6 +304,8 @@ services:
       ES_MAX_SPAN_AGE: "48h0m0s"
       QUERY_BASE_PATH: "/jaeger"
       COLLECTOR_OTLP_ENABLED: "true"
+    command:
+      - "--collector.otlp.grpc.max-message-size=${JAEGER_OTLP_GRPC_MAX_MESSAGE_SIZE:-16777216}"
     networks:
       - obshub-net
 
@@ -327,7 +330,7 @@ services:
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
-    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-gateway:${OBSHUB_TAG:-v0.4.14}"
+    image: "${OBSHUB_REGISTRY:-ghcr.io/wulongzhizhi}/obshub-gateway:${OBSHUB_TAG:-v0.4.15}"
     container_name: obshub-gateway
     restart: unless-stopped
     ports:
@@ -376,6 +379,7 @@ services:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.5.3
     container_name: obshub-elasticsearch
     restart: unless-stopped
+    mem_limit: "${OBSHUB_ES_MEM_LIMIT:-4g}"
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"

@@ -103,7 +103,18 @@ def is_host_probe_tombstoned(host: str) -> bool:
             _DELETED_PROBE_HOSTS.pop(h, None)
     return False
 
-_VM_POOL = ThreadPoolExecutor(max_workers=24)
+def _resolve_vm_pool_size() -> int:
+    raw = os.environ.get("OBSHUB_VM_POOL_SIZE", "12").strip()
+    try:
+        val = int(raw)
+    except ValueError:
+        return 12
+    if val <= 0:
+        return 12
+    return max(2, min(val, 32))
+
+
+_VM_POOL = ThreadPoolExecutor(max_workers=_resolve_vm_pool_size())
 
 if requests is not None:
     _HTTP_SESSION = requests.Session()

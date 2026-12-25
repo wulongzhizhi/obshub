@@ -45,16 +45,45 @@ def _container_cli():
     return shutil.which("docker") or shutil.which("nerdctl") or "docker"
 
 
+_VERSION_CACHE_TTL = 600.0
+_VERSION_CACHE = {}
+
+
+def _clear_version_cache():
+    _VERSION_CACHE.clear()
+
+
+def _probe_version_cached(kind, key, status, fetch_fn):
+    """稳态仅在首次、offline->online 恢复或超过 600s 时触发重型 --version 子进程。"""
+    if status != "online":
+        _VERSION_CACHE[kind] = (0.0, key, status, "")
+        return ""
+    now = time.monotonic()
+    cached = _VERSION_CACHE.get(kind)
+    if cached:
+        c_ts, c_key, c_status, c_ver = cached
+        if c_key == key and c_status == "online" and c_ver and (now - c_ts) < _VERSION_CACHE_TTL:
+            return c_ver
+    ver = fetch_fn()
+    _VERSION_CACHE[kind] = (now, key, status, ver)
+    return ver
+
+
 def _probe_vector(container):
     if not container:
         return "disabled", ""
     cli = _container_cli()
     rc, out, _ = _run([cli, "inspect", "-f", "{{.State.Status}}", container], timeout=5)
     if rc != 0:
+        _probe_version_cached("vector", container, "offline", lambda: "")
         return "offline", ""
     status = "online" if out == "running" else "offline"
-    rc_v, ver, _ = _run([cli, "exec", container, "vector", "--version"], timeout=5)
-    return status, (ver.splitlines()[0] if rc_v == 0 and ver else "")
+
+    def _fetch():
+        rc_v, ver, _ = _run([cli, "exec", container, "vector", "--version"], timeout=5)
+        return ver.splitlines()[0] if rc_v == 0 and ver else ""
+
+    return status, _probe_version_cached("vector", container, status, _fetch)
 
 
 def _probe_vector_health(container, app_root="/data/application", oversize_mb=200):
@@ -152,13 +181,17 @@ def _probe_categraf(service):
         return "disabled", ""
     rc, out, _ = _run(["systemctl", "is-active", service], timeout=5)
     status = "online" if rc == 0 and out == "active" else "offline"
-    for cand in (shutil.which("categraf"), "/data/software/categraf/categraf", "/usr/local/bin/categraf"):
-        if cand and os.path.isfile(cand):
-            rc_v, ver, err_v = _run([cand, "--version"], timeout=5)
-            txt = ver or err_v
-            if rc_v == 0 and txt:
-                return status, txt.splitlines()[0][:60]
-    return status, ""
+
+    def _fetch():
+        for cand in (shutil.which("categraf"), "/data/software/categraf/categraf", "/usr/local/bin/categraf"):
+            if cand and os.path.isfile(cand):
+                rc_v, ver, err_v = _run([cand, "--version"], timeout=5)
+                txt = ver or err_v
+                if rc_v == 0 and txt:
+                    return txt.splitlines()[0][:60]
+        return ""
+
+    return status, _probe_version_cached("categraf", service, status, _fetch)
 
 
 def _http_json(method, url, token, body=None, timeout=15):
@@ -239,6 +272,70 @@ def _apply_categraf(bundle, conf_dir, service, only_plugins=None):
     return True, ""
 
 
+def sync_tick(args, state, ip, *, only_plugins=None):
+    base = args.server.rstrip("/")
+    v_status, v_ver = _probe_vector(args.vector_container)
+    c_status, c_ver = _probe_categraf(args.categraf_service)
+    now_ts = int(time.time())
+    if now_ts - state["last_health_ts"] >= 60:
+        try:
+            state["vector_health"] = _probe_vector_health(args.vector_container)
+        except Exception:
+            state["vector_health"] = {}
+        state["last_health_ts"] = now_ts
+
+    try:
+        q = {"host": args.host, "api_addr": args.vector_api_addr, "prom_addr": args.vector_prom_addr}
+        if args.ingest_uri:
+            q["ingest_uri"] = args.ingest_uri
+        sync_url = f"{base}/rd/collectors/sync?{urllib.parse.urlencode(q)}"
+        bundle = _http_json("GET", sync_url, args.token)
+
+        # /sync 成功即自动清除历史瞬时连接/拉取异常，防止假报错在配置无变化时粘滞锁死
+        if state["v_err"].startswith("sync error:"):
+            state["v_err"] = ""
+
+        v_cfg = bundle.get("vector") or {}
+        v_rev = int(v_cfg.get("revision") or 0)
+        if args.vector_config and v_rev and v_rev != state["applied_v_rev"] and v_cfg.get("toml"):
+            ok, err = _apply_vector(v_cfg["toml"], args.vector_config, args.vector_container)
+            if ok:
+                state["applied_v_rev"] = v_rev
+                state["v_err"] = ""
+            else:
+                state["v_err"] = err
+
+        c_cfg = bundle.get("categraf") or {}
+        c_rev = int(c_cfg.get("revision") or 0)
+        if c_rev and c_rev != state["applied_c_rev"]:
+            ok, err = _apply_categraf(c_cfg, args.categraf_conf_dir, args.categraf_service, only_plugins=only_plugins)
+            if ok:
+                state["applied_c_rev"] = c_rev
+                state["c_err"] = ""
+            else:
+                state["c_err"] = err
+    except Exception as exc:
+        state["v_err"] = f"sync error: {exc}"[:300]
+
+    try:
+        _http_json("POST", f"{base}/rd/collectors/heartbeat", args.token, {
+            "host": args.host,
+            "ip": ip,
+            "host_group": args.group,
+            "vector_status": v_status,
+            "vector_version": v_ver,
+            "vector_rev": state["applied_v_rev"],
+            "vector_error": state["v_err"],
+            "categraf_status": c_status,
+            "categraf_version": c_ver,
+            "categraf_rev": state["applied_c_rev"],
+            "categraf_error": state["c_err"],
+            "meta": {"vector_health": state["vector_health"]} if state["vector_health"] else {},
+        })
+    except Exception as exc:
+        print(f"[yxl-collector-sync] heartbeat failed: {exc}", file=sys.stderr, flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--server", required=True, help="ObsHub / YXL 管理端地址，如 http://<OBSHUB_HOST>:18090")
@@ -258,73 +355,18 @@ def main():
     args = p.parse_args()
     only_plugins = [x.strip() for x in args.categraf_plugins.split(",") if x.strip()] or None
 
-    base = args.server.rstrip("/")
     ip = _detect_ip()
-    applied_v_rev = 0
-    applied_c_rev = 0
-    v_err = ""
-    c_err = ""
-    last_health_ts = 0
-    vector_health = {}
+    state = {
+        "applied_v_rev": 0,
+        "applied_c_rev": 0,
+        "v_err": "",
+        "c_err": "",
+        "last_health_ts": 0,
+        "vector_health": {},
+    }
 
     while True:
-        v_status, v_ver = _probe_vector(args.vector_container)
-        c_status, c_ver = _probe_categraf(args.categraf_service)
-        now_ts = int(time.time())
-        if now_ts - last_health_ts >= 60:
-            try:
-                vector_health = _probe_vector_health(args.vector_container)
-            except Exception:
-                vector_health = {}
-            last_health_ts = now_ts
-
-        try:
-            q = {"host": args.host, "api_addr": args.vector_api_addr, "prom_addr": args.vector_prom_addr}
-            if args.ingest_uri:
-                q["ingest_uri"] = args.ingest_uri
-            sync_url = f"{base}/rd/collectors/sync?{urllib.parse.urlencode(q)}"
-            bundle = _http_json("GET", sync_url, args.token)
-
-            v_cfg = bundle.get("vector") or {}
-            v_rev = int(v_cfg.get("revision") or 0)
-            if args.vector_config and v_rev and v_rev != applied_v_rev and v_cfg.get("toml"):
-                ok, err = _apply_vector(v_cfg["toml"], args.vector_config, args.vector_container)
-                if ok:
-                    applied_v_rev = v_rev
-                    v_err = ""
-                else:
-                    v_err = err
-
-            c_cfg = bundle.get("categraf") or {}
-            c_rev = int(c_cfg.get("revision") or 0)
-            if c_rev and c_rev != applied_c_rev:
-                ok, err = _apply_categraf(c_cfg, args.categraf_conf_dir, args.categraf_service, only_plugins=only_plugins)
-                if ok:
-                    applied_c_rev = c_rev
-                    c_err = ""
-                else:
-                    c_err = err
-        except Exception as exc:
-            v_err = f"sync error: {exc}"[:300]
-
-        try:
-            _http_json("POST", f"{base}/rd/collectors/heartbeat", args.token, {
-                "host": args.host,
-                "ip": ip,
-                "host_group": args.group,
-                "vector_status": v_status,
-                "vector_version": v_ver,
-                "vector_rev": applied_v_rev,
-                "vector_error": v_err,
-                "categraf_status": c_status,
-                "categraf_version": c_ver,
-                "categraf_rev": applied_c_rev,
-                "categraf_error": c_err,
-                "meta": {"vector_health": vector_health} if vector_health else {},
-            })
-        except Exception as exc:
-            print(f"[yxl-collector-sync] heartbeat failed: {exc}", file=sys.stderr, flush=True)
-
+        sync_tick(args, state, ip, only_plugins=only_plugins)
         if args.once:
             break
         time.sleep(max(5, args.interval))

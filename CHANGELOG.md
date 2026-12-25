@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.15] - 2026-12-26
+
+### 全链路卡点治理：ES 多维聚合原生列存化、采集同步自愈与 OTel/VM 并发护栏（OpenSpec `fix-obshub-dev02-bottlenecks-and-alert-closure`）
+- **ES 多维 `count` 聚合绕过 Painless 脚本超时（`services/log-engine/engine/pilot_search.py`）**：
+  - 新增 `_supports_docvalues_count()` 判定与原生列存路径：当 `POST /rd/query`（`metric="count"`）分组仅由 `level`/`trace_id`/`store_id`/`id`/`bytes`/`ts`、`hour`/`day` 及非派生 `fields.*`（依赖 ES `flattened` 映射原生 `doc_values`）构成时，直接构造无 `runtime_mappings`、无 `PIT` 的原生 `composite` / `terms` 聚合，并借助 `_scoped_index_path` 裁剪索引范围；在千万级文档日志库下将 `['fields.service', 'level']` 从 `3s` `503 Time exceeded` 压降至亚秒级 `200 OK`。
+- **采集同步器假报错自清零与版本探测缓存（`services/log-engine/engine/tools/yxl_collector_sync.py`）**：
+  - 抽取单轮 `sync_tick()` 函数：当 `/rd/collectors/sync` 恢复成功且目标配置 `revision` 无变化时自动清除前序以 `sync error:` 开头的瞬时错误，同时保留真实的 `vector validate` 校验失败报错；为 `_probe_vector` 与 `_probe_categraf` 增加 `600s` + 状态变更版本探测缓存，消除每 15s 拉起 `docker exec vector --version` 与 `categraf --version` 的重型子进程开销。
+- **Cockpit BFF 线程池与 VictoriaMetrics / Jaeger / OTel 护栏对齐（`cockpit_bff.py`, `deploy/docker-compose.yaml`, `deploy/otel-collector.yaml`）**：
+  - `cockpit_bff._VM_POOL` 默认并发收敛至 `12`（支持 `OBSHUB_VM_POOL_SIZE` 环境变量与 `[2, 32]` 边界回退），同步为 `victoriametrics` Compose 固化 `-search.maxConcurrentRequests=${OBSHUB_VM_MAX_CONCURRENT_REQUESTS:-16}`；
+  - `deploy/otel-collector.yaml` 新增 `batch.send_batch_max_size: 256`、`thread.name =~ "^xxl-job,"` 前置 DB 降噪与 `obshub.noisy_job` 标记、`filter/spanmetrics-drop-high-card` 以及关闭 `resource_to_telemetry_conversion`；`deploy/docker-compose.yaml` 为 `obshub-jaeger` 放宽 `--collector.otlp.grpc.max-message-size=16777216`（16 MiB）并为 `obshub-elasticsearch` 增加 `mem_limit`。
+
 ## [v0.4.14] - 2026-12-26
 
 ### Vector / Categraf 默认测试环境 & 独立「一键配告警」工作台拆出（OpenSpec `collectors-default-test-and-split-alert-wizard`）

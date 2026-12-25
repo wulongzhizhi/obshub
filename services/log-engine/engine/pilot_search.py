@@ -373,11 +373,40 @@ def indexed_histogram(db, actor, data, bucket):
     }
 
 
-def aggregation_field(field, names, alias, derived_names, *, numeric=False):
+_DOCVALUE_COUNT_FIELDS = frozenset({"level", "trace_id", "store_id", "id", "bytes", "ts"})
+
+
+def _docvalue_field(field):
+    return "ts.order" if field == "ts" else field
+
+
+def _supports_docvalues_count(groups, metric, derived_names):
+    if metric != "count" or not groups:
+        return False
+    for group in groups:
+        if group in ("hour", "day") or group in _DOCVALUE_COUNT_FIELDS:
+            continue
+        if isinstance(group, str) and group.startswith("fields.") and group[7:] not in derived_names:
+            continue
+        return False
+    return True
+
+
+def _validate_aggregate_field(field, derived_names, *, numeric=False):
     logdata.expr(field)
     if field.startswith("fields."):
         if field[7:] in derived_names:
             logdata.fail("Elasticsearch 聚合请选用原始日志字段，派生字段支持在查询结果中查看", 409)
+        return
+    if numeric and field not in ("id", "store_id", "bytes"):
+        logdata.fail("此聚合指标需要数值字段")
+    if field == "message":
+        logdata.fail("Elasticsearch 聚合请选用日志正文之外的字段", 409)
+
+
+def aggregation_field(field, names, alias, derived_names, *, numeric=False):
+    _validate_aggregate_field(field, derived_names, numeric=numeric)
+    if field.startswith("fields."):
         script = (
             "def fields = params['_source'].get('fields'); if (fields == null) return; "
             "def value = fields.get(params.name); "
@@ -392,28 +421,26 @@ def aggregation_field(field, names, alias, derived_names, *, numeric=False):
         names[alias] = {"type": "double" if numeric else "keyword",
                         "script": {"source": script, "params": {"name": field[7:]}}}
         return alias
-    if numeric and field not in ("id", "store_id", "bytes"):
-        logdata.fail("此聚合指标需要数值字段")
-    if field == "message":
-        logdata.fail("Elasticsearch 聚合请选用日志正文之外的字段", 409)
-    return "ts.order" if field == "ts" else field
+    return _docvalue_field(field)
 
 
-def aggregation_buckets(db, actor, data, selection, sources, payload):
+def aggregation_buckets(db, actor, data, selection, sources, payload, *, use_pit=True, allow_partial=False, deadline_sec=6.0):
     composite = {"size": 500, "sources": sources}
     aggs = {"composite": composite}
     if "aggs" in payload:
         aggs["aggs"] = payload["aggs"]
     body = dict(payload, aggs={"groups": aggs})
-    deadline = time.monotonic() + 6
+    deadline = time.monotonic() + deadline_sec
     single_store = selection[0] if len(selection) == 1 else None
-    with point_in_time(db, single_store, allow_empty=True) as pit:
+    pit_cm = point_in_time(db, single_store, allow_empty=True) if use_pit else contextlib.nullcontext(None)
+    with pit_cm as pit:
         while True:
-            result = scoped_documents(db, actor, data, body, selection, pit=pit)
+            result = scoped_documents(db, actor, data, body, selection, pit=pit, allow_partial=allow_partial)
             page = result.get("aggregations", {}).get("groups", {})
-            yield from page.get("buckets", [])
+            buckets = page.get("buckets", [])
+            yield from buckets
             after = page.get("after_key")
-            if not after or not page.get("buckets"):
+            if not after or not buckets or len(buckets) < composite["size"]:
                 return
             if after == composite.get("after") or time.monotonic() >= deadline:
                 logdata.fail("聚合查询未在时限内完成，请缩小日志库或时间范围", 503)
@@ -436,24 +463,12 @@ def indexed_aggregate(db, actor, data):
     if selection and any(isinstance(field, str) and field.startswith("fields.") for field in [*groups, metric_field]):
         definitions = logdata.derived_defs(db, actor)
         derived_names = {entry["name"] for sid in selection for entry in definitions.get(sid, ())}
-    runtime = {}
-    sources = []
-    for idx, group in enumerate(groups):
-        key = f"d{idx}"
-        if group in ("hour", "day"):
-            sources.append({key: {"date_histogram": {"field": "ts", "calendar_interval": group}}})
-        else:
-            field = aggregation_field(group, runtime, f"yxl_aggregate_{key}", derived_names)
-            sources.append({key: {"terms": {"field": field, "missing_bucket": True}}})
-    payload = {"size": 0, "timeout": "3s"}
+    for group in groups:
+        if group not in ("hour", "day"):
+            _validate_aggregate_field(group, derived_names)
     if metric != "count":
-        field = aggregation_field(metric_field, runtime, "yxl_aggregate_metric", derived_names, numeric=metric != "distinct")
-        if metric == "distinct":
-            sources.append({"metric": {"terms": {"field": field, "missing_bucket": True}}})
-        else:
-            payload["aggs"] = {"statistics": {"stats": {"field": field}}}
-    if runtime:
-        payload["runtime_mappings"] = runtime
+        _validate_aggregate_field(metric_field, derived_names, numeric=metric != "distinct")
+
     def value(count, statistics):
         if metric == "count":
             return count
@@ -464,20 +479,15 @@ def indexed_aggregate(db, actor, data):
         items = [] if groups else [{"dimensions": {}, "value": 0 if metric in ("count", "distinct") else None, "count": 0}]
         return {"items": items, "metric": metric}
 
-    # 性能快路径：单字段 fields.* 的 count 分组（如 server_name / service_name / host / service 标签候选值）
-    # 直接利用 ES flattened 字段的原生 doc_values terms 聚合，跳过 Painless _source 脚本解压与 PIT 分页，
-    # 百万级日志下耗时由 3s+ 超时降至 ~20ms，且不影响数值/distinct 等需要类型区分的聚合路径。
+    agg_timeout = os.environ.get("RD_ES_LABEL_AGG_TIMEOUT", "10s")
+
+    # 性能快路径 1：单字段 fields.* 的 count 分组，单次 terms 聚合按 _count desc 截断（~20ms）
     if metric == "count" and len(groups) == 1 and isinstance(groups[0], str) and groups[0].startswith("fields."):
         group_field = groups[0]
-        logdata.expr(group_field)
-        if group_field[7:] in derived_names:
-            logdata.fail("Elasticsearch 聚合请选用原始日志字段，派生字段支持在查询结果中查看", 409)
-        # 优化（yxl-0.018-ha-rc.1）：放宽标签聚合超时（默认 10s，RD_ES_LABEL_AGG_TIMEOUT 可配）并允许部分分片结果，避免大索引 503
-        label_timeout = os.environ.get("RD_ES_LABEL_AGG_TIMEOUT", "10s")
         fast_payload = {
             "size": 0,
             "track_total_hits": False,
-            "timeout": label_timeout,
+            "timeout": agg_timeout,
             "aggs": {"groups": {"terms": {"field": group_field, "size": limit}}},
         }
         try:
@@ -493,6 +503,33 @@ def indexed_aggregate(db, actor, data):
             "metric": metric,
         }
 
+    # 性能快路径 2：原生 doc_values count 聚合（支持单字段内置维度及最多 3 维交叉分组），跳过 Painless _source 脚本与 PIT
+    use_docvalues = _supports_docvalues_count(groups, metric, derived_names)
+    runtime = {}
+    sources = []
+    for idx, group in enumerate(groups):
+        key = f"d{idx}"
+        if group in ("hour", "day"):
+            sources.append({key: {"date_histogram": {"field": "ts", "calendar_interval": group}}})
+        elif use_docvalues:
+            sources.append({key: {"terms": {"field": _docvalue_field(group), "missing_bucket": True}}})
+        else:
+            field = aggregation_field(group, runtime, f"yxl_aggregate_{key}", derived_names)
+            sources.append({key: {"terms": {"field": field, "missing_bucket": True}}})
+
+    if use_docvalues:
+        payload = {"size": 0, "track_total_hits": False, "timeout": agg_timeout}
+    else:
+        payload = {"size": 0, "timeout": "3s"}
+        if metric != "count":
+            field = aggregation_field(metric_field, runtime, "yxl_aggregate_metric", derived_names, numeric=metric != "distinct")
+            if metric == "distinct":
+                sources.append({"metric": {"terms": {"field": field, "missing_bucket": True}}})
+            else:
+                payload["aggs"] = {"statistics": {"stats": {"field": field}}}
+        if runtime:
+            payload["runtime_mappings"] = runtime
+
     if not sources:
         result = scoped_documents(db, actor, data, dict(payload, track_total_hits=True), selection)
         count = result.get("hits", {}).get("total", {}).get("value", 0)
@@ -505,12 +542,17 @@ def indexed_aggregate(db, actor, data):
         if group in ("hour", "day"):
             fmt = "%Y-%m-%dT%H" if group == "hour" else "%Y-%m-%d"
             return datetime.fromtimestamp(raw / 1000, timezone.utc).strftime(fmt)
-        if group.startswith("fields."):
+        if not use_docvalues and group.startswith("fields."):
             return raw[1:] if raw.startswith("s") else json.loads(raw[1:])
         return raw
 
     def matching_groups():
-        buckets = aggregation_buckets(db, actor, data, selection, sources, payload)
+        buckets = aggregation_buckets(
+            db, actor, data, selection, sources, payload,
+            use_pit=not use_docvalues,
+            allow_partial=use_docvalues,
+            deadline_sec=12.0 if use_docvalues else 6.0,
+        )
         for keys, group in groupby(buckets, key=lambda bucket: tuple(bucket["key"].get(f"d{i}") for i in range(len(groups)))):
             dimensions = {name: dimension(name, key) for name, key in zip(groups, keys)}
             if metric == "distinct":

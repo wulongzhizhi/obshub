@@ -2,6 +2,13 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.20] - 2026-12-30
+
+### 驾驶舱页内标签切换同步浏览器地址栏（`OBS-SMOKE-01`）
+- **页内 Tab 与地址栏双向一致（`services/log-engine/static/cockpit.html` `switchTab`）**：
+  - 修复在监控驾驶舱内容区顶部切换「监控总屏 / 业务监控 / 基础设施 / 中间件监控」时，仅高亮左侧菜单而未同步更新浏览器地址栏 `#/view/cockpit?tab=<tab>` 与 iframe URL 的问题（原行为在刷新页面或复制链接分享后会回退至原标签）。
+  - 现在 `switchTab()` 会通过无刷新 `history.replaceState` 同步更新自身 `tab` 参数及父壳层 `#/view/cockpit?tab=<tab>`（严格限定仅当父页面处于 `#/view/cockpit` 路由时生效，防止预热隐藏 iframe 误改其他页面地址）；新增单元测试回归验证。
+
 ## [v0.4.19] - 2026-12-30
 
 ### Kafka 日志摄取毒丸隔离、分区独立提交与消费者复用退避（OpenSpec `fix-kafka-intake-poison-pill-and-ilm-readonly`）

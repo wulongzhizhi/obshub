@@ -1172,14 +1172,35 @@
         document.querySelectorAll("#viewNav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
         document.querySelectorAll(".view-section").forEach((s) => s.classList.toggle("active", s.id === "sec-" + tab));
         document.getElementById("viewHint").textContent = TAB_HINTS[tab] || "";
-        // Sync active state in parent sidebar if embedded
+        // Sync active state in parent sidebar & browser URL (v0.4.20 / OBS-SMOKE-01)
+        try {
+          const selfUrl = new URL(window.location.href);
+          if (selfUrl.searchParams.get("tab") !== tab) {
+            selfUrl.searchParams.set("tab", tab);
+            window.history.replaceState(null, "", selfUrl.pathname + selfUrl.search + selfUrl.hash);
+          }
+        } catch (e) {}
         try {
           const targetHref = "/view/cockpit?tab=" + tab;
-          parent.document.querySelectorAll(".obshub-subitem").forEach((a) => {
-            if (a.dataset.href && a.dataset.href.startsWith("/view/cockpit")) {
-              a.classList.toggle("is-active", a.dataset.href === targetHref);
+          if (window.parent && window.parent !== window) {
+            parent.document.querySelectorAll(".obshub-subitem").forEach((a) => {
+              if (a.dataset.href && a.dataset.href.startsWith("/view/cockpit")) {
+                a.classList.toggle("is-active", a.dataset.href === targetHref);
+              }
+            });
+            // 仅在父页面当前处于驾驶舱路由时同步地址栏 hash，避免预热隐藏 iframe 误改其他页面地址
+            const pHash = parent.location.hash || "";
+            if (pHash.startsWith("#/view/cockpit")) {
+              const qIdx = pHash.indexOf("?");
+              const hashPath = qIdx >= 0 ? pHash.slice(0, qIdx) : pHash;
+              const hp = new URLSearchParams(qIdx >= 0 ? pHash.slice(qIdx + 1) : "");
+              if (hp.get("tab") !== tab) {
+                hp.set("tab", tab);
+                const nextUrl = parent.location.pathname + parent.location.search + hashPath + "?" + hp.toString();
+                parent.history.replaceState(null, "", nextUrl);
+              }
             }
-          });
+          }
         } catch (e) {}
         if (state.data) renderActiveView();
         if (tab === "infra") loadInfra(false);

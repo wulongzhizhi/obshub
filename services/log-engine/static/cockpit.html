@@ -2079,9 +2079,27 @@
         document.getElementById("infraHostBadge").textContent = `${hosts.length} 台`;
         if (state.infraHost !== "all" && !hosts.some((h) => h.host === state.infraHost)) state.infraHost = "all";
 
+        // v0.4.21: 统计每台主机当前的活跃告警数，在「基础设施」主机切换栏中直接标红/琥珀提示
+        const hostAlertCounts = {};
+        const alertItems = (d && d.alerts && Array.isArray(d.alerts.items)) ? d.alerts.items : [];
+        for (const a of alertItems) {
+          const target = String(a.target_ident || a.host || "").trim();
+          if (!target) continue;
+          const cur = hostAlertCounts[target] || { total: 0, crit: 0 };
+          cur.total += 1;
+          if (Number(a.severity) === 1 || a.level === "crit") cur.crit += 1;
+          hostAlertCounts[target] = cur;
+        }
+
         const seg = document.getElementById("infraHostSeg");
         seg.innerHTML = `<button data-h="all" class="${state.infraHost === "all" ? "active" : ""}">全部汇总</button>` +
-          hosts.map((h) => `<button data-h="${esc(h.host)}" class="${state.infraHost === h.host ? "active" : ""}">${esc(h.host)}</button>`).join("");
+          hosts.map((h) => {
+            const ac = hostAlertCounts[h.host];
+            const badge = ac && ac.total > 0
+              ? ` <span title="该主机当前有 ${ac.total} 条活跃告警" style="display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:15px;padding:0 4px;border-radius:999px;background:${ac.crit > 0 ? "#ef4444" : "#f59e0b"};color:#fff;font-size:10px;font-weight:700;margin-left:4px;vertical-align:middle;">${ac.total}</span>`
+              : "";
+            return `<button data-h="${esc(h.host)}" class="${state.infraHost === h.host ? "active" : ""}">${esc(h.host)}${badge}</button>`;
+          }).join("");
 
         // Top 4 Infrastructure KPI Ring Cards (Cluster Avg/Peak or Focused Host)
         const kpiHosts = (inf && inf.hosts) || hosts || [];

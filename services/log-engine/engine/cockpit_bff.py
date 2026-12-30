@@ -1431,6 +1431,69 @@ def get_live_alerts(env: str, auth_header: str, force: bool = False) -> dict:
     )
 
 
+_ALERT_DOMAIN_LABELS = {
+    "infra": "基础设施",
+    "business": "业务监控",
+    "middleware": "中间件监控",
+    "overview": "监控总屏",
+}
+_MW_ALERT_KEYWORDS = (
+    "mysql", "mysqld", "redis", "kafka", "elasticsearch", "es_", "nginx",
+    "postgres", "postgresql", "qdrant", "zookeeper", "nacos", "mongodb",
+    "rabbitmq", "minio", "victoriametrics", "jaeger",
+)
+_BIZ_ALERT_KEYWORDS = (
+    "http_response", "probe", "procstat", "log_error", "trace", "latency",
+    "5xx", "qps", "error_rate", "apdex", "拨测", "业务",
+)
+_INFRA_ALERT_KEYWORDS = (
+    "mem", "memory", "cpu", "disk", "load", "iowait", "filesystem", "inode",
+    "net_", "machine", "host", "node_", "swap", "oom", "内存", "磁盘", "负载",
+)
+
+
+def _classify_alert_domain(ev: dict, ev_host: str) -> tuple[str, str, str, str]:
+    """根据告警规则名与标签自动判定归属监控域，返回 (domain, action_tab, action_filter, service)（v0.4.21）。"""
+    rule_low = str(ev.get("rule_name") or "").strip().lower()
+    tags = ev.get("tags") or []
+    svc_name = ""
+    probe_target = ""
+    tag_blob_parts = [rule_low]
+    for tg in tags:
+        if not isinstance(tg, str) or "=" not in tg:
+            continue
+        k, v = tg.split("=", 1)
+        k_low = k.strip().lower()
+        v_str = v.strip()
+        tag_blob_parts.append(f"{k_low}={v_str.lower()}")
+        if k_low in ("service_name", "service") and v_str and not svc_name:
+            svc_name = v_str
+        elif k_low in ("target", "server", "url") and v_str and not probe_target:
+            probe_target = v_str
+    blob = " ".join(tag_blob_parts)
+
+    # 1) 中间件域优先（避免中间件所在主机名被误归为基础设施）
+    for kw in _MW_ALERT_KEYWORDS:
+        if kw in blob:
+            mw_filter = svc_name or kw.rstrip("_")
+            return "middleware", "middleware", mw_filter, svc_name or mw_filter
+
+    # 2) 业务域（带明确 service_name/service 标签或命中业务/拨测/链路关键词）
+    if svc_name:
+        is_mw, _ = _classify_middleware({"service": svc_name})
+        if is_mw:
+            return "middleware", "middleware", svc_name, svc_name
+        return "business", "business", svc_name, svc_name
+    if any(kw in blob for kw in _BIZ_ALERT_KEYWORDS):
+        return "business", "business", probe_target or ev_host, probe_target
+
+    # 3) 基础设施域（主机内存/CPU/磁盘/负载告警，或明确带 target_ident 主机）
+    if any(kw in blob for kw in _INFRA_ALERT_KEYWORDS) or ev_host:
+        return "infra", "infra", ev_host, ""
+
+    return "overview", "overview", "", ""
+
+
 def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -> dict:
     now = time.time()
     env_sel = _env_matcher(env_norm)
@@ -1485,6 +1548,7 @@ def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -
             continue
         seen_fp.add(fp)
         role_lbl = "中间件" if is_mw else "业务服务"
+        domain = "middleware" if is_mw else "business"
         items.append({
             "fingerprint": fp,
             "kind": "process_down",
@@ -1495,7 +1559,9 @@ def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -
             "host": host,
             "env": item_env,
             "is_middleware": is_mw,
-            "action_tab": "middleware" if is_mw else "business",
+            "domain": domain,
+            "domain_label": _ALERT_DOMAIN_LABELS[domain],
+            "action_tab": domain,
             "action_filter": service,
             "first_seen": int(now),
         })
@@ -1523,8 +1589,10 @@ def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -
             "host": host,
             "env": item_env,
             "is_middleware": False,
+            "domain": "business",
+            "domain_label": _ALERT_DOMAIN_LABELS["business"],
             "action_tab": "business",
-            "action_filter": "",
+            "action_filter": str(pname),
             "first_seen": int(now),
         })
 
@@ -1546,19 +1614,22 @@ def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -
         if fp in seen_fp:
             continue
         seen_fp.add(fp)
+        domain, action_tab, action_filter, ev_svc = _classify_alert_domain(ev, ev_host)
         items.append({
             "fingerprint": fp,
             "kind": "n9e_alert",
             "level": "crit" if sev == 1 else "warn",
             "severity": sev,
             "title": f"[P{sev}] {ev.get('rule_name') or '未命名告警'}",
-            "detail": f"对象 {ev_host or ev.get('group_name') or '-'} · 触发值 {ev.get('trigger_value') or '-'}",
-            "service": "",
+            "detail": f"对象 {ev_svc or ev_host or ev.get('group_name') or '-'} · 触发值 {ev.get('trigger_value') or '-'}",
+            "service": ev_svc,
             "host": ev_host,
             "env": ev_env or env_norm,
-            "is_middleware": False,
-            "action_tab": "overview",
-            "action_filter": "",
+            "is_middleware": domain == "middleware",
+            "domain": domain,
+            "domain_label": _ALERT_DOMAIN_LABELS.get(domain, "监控总屏"),
+            "action_tab": action_tab,
+            "action_filter": action_filter,
             "first_seen": int(ev.get("trigger_time") or now),
         })
 
@@ -1576,12 +1647,26 @@ def _compute_live_alerts(env_norm: str, auth_header: str, force: bool = False) -
     items.sort(key=lambda x: (0 if x["level"] == "crit" else 1, 0 if x["kind"] == "process_down" else 1, -int(x.get("first_seen") or 0)))
     crit_cnt = sum(1 for x in items if x["level"] == "crit")
     warn_cnt = len(items) - crit_cnt
+    domain_counts = {
+        "infra": {"total": 0, "crit": 0, "warn": 0},
+        "business": {"total": 0, "crit": 0, "warn": 0},
+        "middleware": {"total": 0, "crit": 0, "warn": 0},
+    }
+    for it in items:
+        dom = it.get("domain")
+        if dom in domain_counts:
+            domain_counts[dom]["total"] += 1
+            if it.get("level") == "crit":
+                domain_counts[dom]["crit"] += 1
+            else:
+                domain_counts[dom]["warn"] += 1
     return {
         "env": env_norm,
         "generated_at": int(now),
         "cached": False,
         "degraded": {"vm": vm_degraded, "n9e": n9e_degraded},
         "counts": {"crit": crit_cnt, "warn": warn_cnt, "total": len(items)},
+        "domain_counts": domain_counts,
         "ssl_urgent_3d": ssl_urgent_3d,
         "items": items[:30],
     }

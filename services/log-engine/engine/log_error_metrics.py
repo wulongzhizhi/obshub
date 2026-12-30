@@ -25,6 +25,8 @@ import cockpit_bff
 import dataflow
 
 METRIC_NAME = "obshub_log_error_events_total"
+DEADLETTER_METRIC_NAME = "obshub_kafka_intake_deadletter_total"
+FRESHNESS_LAG_METRIC_NAME = "obshub_log_freshness_lag_seconds"
 DEFAULT_INTERVAL_SEC = 60
 DEFAULT_LAG_SEC = 35
 MAX_LOOKBACK_SEC = 300
@@ -341,9 +343,188 @@ class LogErrorMetricsSyncer:
             self._discovery_cache_at = now_sec
             return list(out)
 
+    def sync_intake_health(self) -> dict:
+        """60s 低开销自监控采样：推送死信计数与活跃日志库落盘新鲜度延迟至 VictoriaMetrics（v0.4.21）。"""
+        with self._lock:
+            now_sec = float(self._now_fn())
+            now_ms = int(now_sec * 1000)
+            try:
+                ns, store_names = self._ensure_metadata()
+            except Exception as exc:
+                logging.warning("obshub_intake_health metadata skipped: %s: %s", type(exc).__name__, exc)
+                return {"ok": False, "stage": "meta", "error": str(exc), "metrics_pushed": 0}
+
+            lines: list[str] = []
+            dl_count = 0
+            dl_index = f"{ns}-intake-v1-deadletters"
+            try:
+                resp = self._es_fn("GET", f"/{dl_index}/_count", timeout=4)
+                if isinstance(resp, dict) and resp.get("count") is not None:
+                    dl_count = max(0, int(resp["count"]))
+            except dataflow.FlowError as exc:
+                if getattr(exc, "status", None) != 404:
+                    logging.warning("obshub_kafka_intake_deadletter_total ES query skipped: %s", exc)
+                    dl_count = -1
+            except Exception as exc:
+                logging.warning("obshub_kafka_intake_deadletter_total ES query skipped: %s: %s", type(exc).__name__, exc)
+                dl_count = -1
+
+            if dl_count >= 0:
+                lines.append(
+                    f'{DEADLETTER_METRIC_NAME}{{namespace="{_escape_prom_val(ns)}"}} {dl_count} {now_ms}'
+                )
+
+            today = datetime.fromtimestamp(now_sec, tz=timezone.utc).date().isoformat()
+            freshness_path = f"/{ns}-s*-{today}/_search"
+            freshness_stores = 0
+            try:
+                fresp = self._es_fn(
+                    "POST",
+                    freshness_path,
+                    {
+                        "size": 0,
+                        "track_total_hits": False,
+                        "timeout": "3s",
+                        "aggs": {
+                            "by_store": {
+                                "terms": {"field": "store_id", "size": 100},
+                                "aggs": {"max_ts": {"max": {"field": "ts"}}},
+                            }
+                        },
+                    },
+                    params={
+                        "ignore_unavailable": "true",
+                        "allow_no_indices": "true",
+                        "allow_partial_search_results": "true",
+                    },
+                    timeout=5,
+                )
+                buckets = ((fresp or {}).get("aggregations") or {}).get("by_store", {}).get("buckets") or []
+                for bucket in buckets:
+                    sid_raw = bucket.get("key")
+                    max_ms = (bucket.get("max_ts") or {}).get("value")
+                    if sid_raw is None or max_ms is None:
+                        continue
+                    try:
+                        sid_int = int(sid_raw)
+                        lag_sec = max(0.0, (now_ms - float(max_ms)) / 1000.0)
+                    except (TypeError, ValueError):
+                        continue
+                    sname = store_names.get(sid_int, f"s{sid_int}")
+                    lines.append(
+                        f'{FRESHNESS_LAG_METRIC_NAME}{{store_id="{sid_int}",store_name="{_escape_prom_val(sname)}"}} {lag_sec:.1f} {now_ms}'
+                    )
+                    freshness_stores += 1
+            except Exception as exc:
+                logging.warning("obshub_log_freshness_lag_seconds ES query skipped: %s: %s", type(exc).__name__, exc)
+
+            if not lines:
+                return {"ok": False, "stage": "es", "metrics_pushed": 0}
+
+            payload = ("\n".join(lines) + "\n").encode("utf-8")
+            headers = {"Content-Type": "text/plain; charset=utf-8", **cockpit_bff._vm_auth_headers()}
+            try:
+                status = self._vm_post_fn(_vm_import_url(), payload, headers)
+                if status // 100 != 2:
+                    logging.warning("obshub_intake_health VM import returned HTTP %s", status)
+                    return {"ok": False, "stage": "vm", "status": status, "metrics_pushed": 0}
+            except Exception as exc:
+                logging.warning("obshub_intake_health VM push skipped: %s: %s", type(exc).__name__, exc)
+                return {"ok": False, "stage": "vm", "error": str(exc), "metrics_pushed": 0}
+
+            return {
+                "ok": True,
+                "deadletter_total": dl_count,
+                "freshness_stores": freshness_stores,
+                "metrics_pushed": len(lines),
+            }
+
 
 _SYNCER_LOCK = threading.Lock()
 _DEFAULT_SYNCER: LogErrorMetricsSyncer | None = None
+
+_RETENTION_LOCK = threading.Lock()
+_RETENTION_CACHE: dict = {"at": 0.0, "data": {"stores": {}, "trace": {"earliest_date": None, "retention_days": None}}}
+_RETENTION_TTL_SEC = 300.0
+_STORE_INDEX_DATE_RE = re.compile(r"-s(\d+)-(\d{4}-\d{2}-\d{2})$")
+_JAEGER_INDEX_DATE_RE = re.compile(r"jaeger-span-(\d{4}-\d{2}-\d{2})$")
+_AGE_RE = re.compile(r"^(\d+(?:\.\d+)?)([dh])$")
+
+
+def _parse_age_days(age_str) -> float | None:
+    if not isinstance(age_str, str):
+        return None
+    m = _AGE_RE.match(age_str.strip().lower())
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2)
+    days = val if unit == "d" else round(val / 24.0, 1)
+    return int(days) if days == int(days) else days
+
+
+def get_retention_boundaries(open_db_fn, *, es_fn=dataflow.es, now_fn=time.time, force: bool = False) -> dict:
+    """300s 缓存的日志库与 Jaeger 链路实际保留边界（earliest_date / retention_days），fail-open（v0.4.21）。"""
+    now_sec = float(now_fn())
+    with _RETENTION_LOCK:
+        if not force and _RETENTION_CACHE["at"] > 0 and (now_sec - _RETENTION_CACHE["at"]) < _RETENTION_TTL_SEC:
+            return _RETENTION_CACHE["data"]
+
+    stores_map: dict[int, dict] = {}
+    trace_info: dict = {"earliest_date": None, "retention_days": None}
+    try:
+        ns, _ = _load_namespace_and_stores(open_db_fn)
+    except Exception:
+        ns = ""
+
+    try:
+        cat_rows = es_fn("GET", "/_cat/indices/rdflow-*,*jaeger-span-*", params={"format": "json", "h": "index"}, timeout=4)
+        if isinstance(cat_rows, list):
+            for row in cat_rows:
+                idx = str((row or {}).get("index") or "")
+                if not idx:
+                    continue
+                if ns and idx.startswith(ns + "-"):
+                    sm = _STORE_INDEX_DATE_RE.search(idx)
+                    if sm:
+                        sid = int(sm.group(1))
+                        day = sm.group(2)
+                        cur = stores_map.setdefault(sid, {"earliest_date": day, "retention_days": None})
+                        if day < cur["earliest_date"]:
+                            cur["earliest_date"] = day
+                jm = _JAEGER_INDEX_DATE_RE.search(idx)
+                if jm:
+                    day = jm.group(1)
+                    if trace_info["earliest_date"] is None or day < trace_info["earliest_date"]:
+                        trace_info["earliest_date"] = day
+    except Exception as exc:
+        logging.warning("get_retention_boundaries _cat/indices skipped: %s: %s", type(exc).__name__, exc)
+        return _RETENTION_CACHE["data"]
+
+    try:
+        policies = es_fn("GET", "/_ilm/policy", timeout=4)
+        if isinstance(policies, dict):
+            for pname, pbody in policies.items():
+                phases = ((pbody or {}).get("policy") or {}).get("phases") or {}
+                del_age = ((phases.get("delete") or {}).get("min_age"))
+                days_val = _parse_age_days(del_age)
+                if days_val is None:
+                    continue
+                if ns and pname.startswith(ns + "-s"):
+                    tail = pname[len(ns) + 2:]
+                    if tail.isdigit():
+                        sid = int(tail)
+                        stores_map.setdefault(sid, {"earliest_date": None, "retention_days": None})["retention_days"] = days_val
+                elif "jaeger" in pname.lower():
+                    trace_info["retention_days"] = days_val
+    except Exception as exc:
+        logging.warning("get_retention_boundaries _ilm/policy skipped: %s: %s", type(exc).__name__, exc)
+
+    result = {"stores": stores_map, "trace": trace_info}
+    with _RETENTION_LOCK:
+        _RETENTION_CACHE["at"] = now_sec
+        _RETENTION_CACHE["data"] = result
+    return result
 
 
 def get_default_syncer(open_db_fn=None) -> LogErrorMetricsSyncer | None:
@@ -381,6 +562,10 @@ def start_background_sync(open_db_fn) -> threading.Event | None:
                 syncer.sync_once()
             except Exception as exc:
                 logging.warning("log_error_metrics background tick failed: %s", exc)
+            try:
+                syncer.sync_intake_health()
+            except Exception as exc:
+                logging.warning("obshub_intake_health background tick failed: %s", exc)
             if stop_event.wait(float(interval)):
                 break
 

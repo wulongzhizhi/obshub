@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.21] - 2026-12-30
+
+### 自监控指标、保留边界透明化与告警归属域闭环（OpenSpec `harden-obshub-arch-boundaries-and-self-observability`, `enhance-alert-domain-routing-and-sidebar-closure`）
+- **告警归属域自动分类、左侧子菜单徽标与「立即排查」精准直达（`cockpit_bff.py`, `obshub-menu.js`, `cockpit.html`）**：
+  - 修复 `_compute_live_alerts()` 将所有 Nightingale 告警硬编码为 `action_tab: "overview"` 导致点击「立即排查」无法定位主机/服务的闭环断点；新增 `_classify_alert_domain()` 自动归类至 `infra` / `business` / `middleware`，返回 `domain`、`domain_label`、`action_tab`、`action_filter` 与 `domain_counts`。
+  - 左侧「监控驾驶舱」子项（「基础设施」「业务监控」「中间件监控」）右侧实时挂载归属域告警数量徽标（0 条自动隐藏，P1 红、P2/P3 琥珀）；「实时告警中心」卡片展示归属域胶囊（如 `基础设施 · jn-lms01`），点击「立即排查」直达目标视图并选中目标主机/服务；「基础设施」主机切换栏同步为正告警主机显示紧凑告警角标。
+- **Kafka 死信与日志新鲜度自监控指标（`services/log-engine/engine/log_error_metrics.py`）**：
+  - 60s 低开销守护循环新增 `sync_intake_health()`，向 VictoriaMetrics 推送 `obshub_kafka_intake_deadletter_total` 与 `obshub_log_freshness_lag_seconds`（ES/VM 不可达时安全降级）。
+- **日志与链路实际保留边界透明化（`log_error_metrics.py`, `app.py`, `app.js`, `trace-console.html`）**：
+  - 新增 300s 缓存 `get_retention_boundaries()`，在 `/rd/search/stores` 增量返回 `earliest_date` 与 `retention_days` 并暴露 `GET /rd/trace/retention`；当查询起始时间早于实际保留边界且 0 命中时，前端空态明确告知最早可查日期与保留天数。
+
 ## [v0.4.20] - 2026-12-30
 
 ### 驾驶舱页内标签切换同步浏览器地址栏（`OBS-SMOKE-01`）

@@ -92,6 +92,7 @@ def _rd_scoped_path_allowed(path: str, method: str) -> bool:
         "/rd/ai/status",
         "/rd/correlate",
         "/rd/query",
+        "/rd/trace/retention",
     ):
         return True
     if path == "/rd/search" or path.startswith("/rd/search/"):
@@ -713,6 +714,8 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if status == 200 and isinstance(payload, dict) and "script" in payload:
                                     self._send_bytes(200, payload["script"].encode("utf-8"), "text/x-python; charset=utf-8")
                                     return
+                        if dispatched is None and path == "/rd/trace/retention" and method == "GET":
+                            dispatched = (200, log_error_metrics.get_retention_boundaries(open_db).get("trace", {"earliest_date": None, "retention_days": None}))
                         if dispatched is None and path == "/rd/cockpit/probe-candidates" and method == "GET":
                             dispatched = (200, cockpit_bff.get_probe_candidates(conn))
                         if dispatched is None and path == "/rd/cockpit/probes/quick-add" and method == "POST":
@@ -823,6 +826,23 @@ class SlimHandler(BaseHTTPRequestHandler):
                                 if result is not None:
                                     dispatched = result
                                     break
+                        if (
+                            path == "/rd/search/stores"
+                            and method == "GET"
+                            and isinstance(dispatched, tuple)
+                            and dispatched[0] == 200
+                            and isinstance(dispatched[1], dict)
+                            and isinstance(dispatched[1].get("items"), list)
+                        ):
+                            try:
+                                bounds = log_error_metrics.get_retention_boundaries(open_db).get("stores") or {}
+                                for st_item in dispatched[1]["items"]:
+                                    if isinstance(st_item, dict) and st_item.get("id") is not None:
+                                        b = bounds.get(int(st_item["id"])) or {}
+                                        st_item.setdefault("earliest_date", b.get("earliest_date"))
+                                        st_item.setdefault("retention_days", b.get("retention_days"))
+                            except Exception:
+                                pass
                         if dispatched is None:
                             self._send_json(404, {"error": f"接口不存在: {method} {path}"})
                             return

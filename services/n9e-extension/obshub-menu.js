@@ -2287,6 +2287,40 @@
     renderAlertCorner();
   });
 
+  function renderSidebarDomainBadges() {
+    // v0.4.21: 在左侧「监控驾驶舱」子项（基础设施 / 业务监控 / 中间件监控）右侧挂载归属域告警徽标
+    const dc = alertCornerState.domainCounts || {};
+    const mapping = [
+      { key: "infra", href: "/view/cockpit?tab=infra", label: "基础设施" },
+      { key: "business", href: "/view/cockpit?tab=business", label: "业务监控" },
+      { key: "middleware", href: "/view/cockpit?tab=middleware", label: "中间件监控" },
+    ];
+    for (const m of mapping) {
+      const link = document.querySelector(`.obshub-subitem[data-href="${m.href}"]`);
+      if (!link) continue;
+      const stat = dc[m.key] || { total: 0, crit: 0, warn: 0 };
+      const total = Number(stat.total || 0);
+      const crit = Number(stat.crit || 0);
+      let badge = link.querySelector(".obshub-domain-sub-badge");
+      if (total > 0) {
+        link.style.display = "flex";
+        link.style.alignItems = "center";
+        link.style.justifyContent = "space-between";
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "obshub-domain-sub-badge";
+          badge.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:16px;padding:0 5px;border-radius:999px;color:#fff;font-size:10.5px;font-weight:700;line-height:1;flex-shrink:0;margin-left:6px;";
+          link.appendChild(badge);
+        }
+        badge.style.background = crit > 0 ? "#ef4444" : "#f59e0b";
+        badge.textContent = String(total);
+        badge.title = `${m.label}有 ${total} 条活跃告警` + (crit > 0 ? `（含 ${crit} 条严重）` : "");
+      } else if (badge) {
+        badge.remove();
+      }
+    }
+  }
+
   function focusCockpitForAlert(item) {
     const tab = item.action_tab || "business";
     const href = "/view/cockpit?tab=" + encodeURIComponent(tab);
@@ -2304,6 +2338,7 @@
     };
     setTimeout(sendFocus, 120);
     setTimeout(sendFocus, 650);
+    setTimeout(sendFocus, 1400);
   }
 
   function handleAlertCardAction(act, item) {
@@ -2360,6 +2395,7 @@
     const pop = document.getElementById("obshub-alert-popover");
     const badge = mountSidebarAlertBadge();
     renderSidebarSslBadge();
+    renderSidebarDomainBadges();
     const items = alertCornerState.items || [];
     const ackMap = reconcileAckMap(items);
     const critItems = items.filter((i) => i.level === "crit");
@@ -2408,8 +2444,9 @@
         </div>
         ${items.length ? items.map((it, idx) => `
           <div class="oac-pop-item" data-pidx="${idx}">
-            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
               <span class="oac-badge ${it.level === "crit" ? "" : "warn"}">${it.level === "crit" ? "严重" : "关注"}</span>
+              ${it.domain_label ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:600;background:rgba(99,102,241,0.12);color:#4f46e5;">${escHtml(it.domain_label)}${it.action_filter ? " · " + escHtml(it.action_filter) : ""}</span>` : ""}
               <strong style="font-size:12.5px;">${escHtml(it.title)}</strong>
             </div>
             <div class="oac-detail" style="margin-bottom:6px;">${escHtml(it.detail)}</div>
@@ -2527,6 +2564,7 @@
       const items = data.items;
       alertCornerState.items = items;
       alertCornerState.counts = data.counts || { crit: 0, warn: 0, total: items.length };
+      alertCornerState.domainCounts = data.domain_counts || {};
       alertCornerState.sslUrgent3d = data.ssl_urgent_3d || { count: 0, domains: [] };
 
       const ackMap = reconcileAckMap(items);

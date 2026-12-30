@@ -1357,9 +1357,21 @@ function renderTraceList() {
   document.getElementById("listSummary").textContent = `共 ${sorted.length} 条链路`;
   const listEl = document.getElementById("traceList");
   if (!sorted.length) {
+    let retentionTip = "";
+    try {
+      if (window.__obshubTraceRetention && window.__obshubTraceRetention.earliest_date) {
+        const earliest = window.__obshubTraceRetention.earliest_date;
+        const retDays = window.__obshubTraceRetention.retention_days;
+        const lookbackMs = Number(document.getElementById("lookbackSelect")?.value || 0);
+        const startDay = lookbackMs > 0 ? new Date(Date.now() - lookbackMs).toISOString().slice(0, 10) : "";
+        if (startDay && startDay < earliest) {
+          retentionTip = `<div style="margin-top:6px;font-size:12px;color:var(--muted,#64748b);">提示：当前链路实际最早可查日期为 <b>${esc(earliest)}</b>${retDays ? `（保留策略 ${esc(retDays)} 天）` : ""}，超出保留期的历史链路已被自动清理。</div>`;
+        }
+      }
+    } catch (e) {}
     listEl.innerHTML = lastQueryUsedEnvTag
-      ? `<div class="empty-state">当前服务未命中 <code>deployment.environment=${esc(activeEnv)}</code> 标签的链路<div style="margin-top:10px;"><button class="btn-xs primary" onclick="bypassEnvTagOnce=true;searchTraces()">按该服务全量查询</button></div></div>`
-      : '<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围</div>';
+      ? `<div class="empty-state">当前服务未命中 <code>deployment.environment=${esc(activeEnv)}</code> 标签的链路${retentionTip}<div style="margin-top:10px;"><button class="btn-xs primary" onclick="bypassEnvTagOnce=true;searchTraces()">按该服务全量查询</button></div></div>`
+      : `<div class="empty-state">当前时间范围无链路数据，可尝试扩大时间范围${retentionTip}</div>`;
     document.getElementById("detailHead").style.display = "none";
     const bnBar = document.getElementById("traceBottleneckBar");
     if (bnBar) { bnBar.style.display = "none"; bnBar.innerHTML = ""; }
@@ -2120,6 +2132,10 @@ async function init() {
   renderEnvBar();
 
   await loadEnvs();
+  fetch("/rd/trace/retention", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d && typeof d === "object") window.__obshubTraceRetention = d; })
+    .catch(() => {});
   const preferredSvc = (prefs.serviceByEnv && prefs.serviceByEnv[activeEnv]) || prefs.service || "";
 
   if (tid) {

@@ -134,6 +134,77 @@ class TestCockpitAlertsLiveAndEnv(unittest.TestCase):
             self.assertEqual(res_down["ssl_urgent_3d"]["count"], 0)
             self.assertFalse(res_down["ssl_urgent_3d"]["available"])
 
+    def test_live_alerts_domain_classification_and_counts(self):
+        fake_n9e = {
+            "total": 4,
+            "p1": 1,
+            "p2": 2,
+            "p3": 1,
+            "available": True,
+            "items": [
+                {
+                    "id": 1,
+                    "rule_name": "Machine load - high memory, please pay attention - categraf",
+                    "severity": 2,
+                    "target_ident": "jn-lms01",
+                    "trigger_value": "13.67",
+                    "trigger_time": 1700000001,
+                    "tags": ["env=prod"],
+                },
+                {
+                    "id": 2,
+                    "rule_name": "Redis memory high",
+                    "severity": 1,
+                    "target_ident": "dev02-hz",
+                    "trigger_value": "92",
+                    "trigger_time": 1700000002,
+                    "tags": ["env=prod"],
+                },
+                {
+                    "id": 3,
+                    "rule_name": "log_error_burst",
+                    "severity": 2,
+                    "target_ident": "",
+                    "trigger_value": "55",
+                    "trigger_time": 1700000003,
+                    "tags": ["env=prod", "service_name=im-meeting-prod"],
+                },
+                {
+                    "id": 4,
+                    "rule_name": "Unknown global rule",
+                    "severity": 3,
+                    "target_ident": "",
+                    "trigger_value": "1",
+                    "trigger_time": 1700000004,
+                    "tags": ["env=prod"],
+                },
+            ],
+        }
+        with mock.patch.object(cockpit_bff, "_vm_query", return_value=[]), mock.patch.object(
+            cockpit_bff, "_fetch_n9e_alerts", return_value=fake_n9e
+        ):
+            res = cockpit_bff.get_live_alerts("prod", "Bearer t", force=True)
+
+        self.assertEqual(res["domain_counts"]["infra"], {"total": 1, "crit": 0, "warn": 1})
+        self.assertEqual(res["domain_counts"]["middleware"], {"total": 1, "crit": 1, "warn": 0})
+        self.assertEqual(res["domain_counts"]["business"], {"total": 1, "crit": 0, "warn": 1})
+        by_title = {it["title"]: it for it in res["items"]}
+        mem_it = by_title["[P2] Machine load - high memory, please pay attention - categraf"]
+        self.assertEqual(mem_it["domain"], "infra")
+        self.assertEqual(mem_it["domain_label"], "基础设施")
+        self.assertEqual(mem_it["action_tab"], "infra")
+        self.assertEqual(mem_it["action_filter"], "jn-lms01")
+        biz_it = by_title["[P2] log_error_burst"]
+        self.assertEqual(biz_it["domain"], "business")
+        self.assertEqual(biz_it["action_tab"], "business")
+        self.assertEqual(biz_it["action_filter"], "im-meeting-prod")
+        mw_it = by_title["[P1] Redis memory high"]
+        self.assertEqual(mw_it["domain"], "middleware")
+        self.assertEqual(mw_it["action_tab"], "middleware")
+        unk_it = by_title["[P3] Unknown global rule"]
+        self.assertEqual(unk_it["domain"], "overview")
+        self.assertEqual(unk_it["action_tab"], "overview")
+
 
 if __name__ == "__main__":
     unittest.main()

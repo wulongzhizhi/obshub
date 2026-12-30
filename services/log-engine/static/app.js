@@ -4016,11 +4016,23 @@ async function logSearchWorkbench(area, p) {
         });
         if (wider.length) {
           const hint = el("div", "lq-empty-hint");
+          // v0.4.21: 若查询起始日期早于所选日志库实际保留边界，明确提示最早可查时间
+          const targetStores = storeId
+            ? stores.filter((s) => String(s.id) === String(storeId))
+            : stores;
+          const earliestDates = targetStores.map((s) => s.earliest_date).filter(Boolean).sort();
+          const retDaysList = targetStores.map((s) => s.retention_days).filter((v) => v != null);
+          const earliestBound = earliestDates.length ? earliestDates[0] : "";
+          const startDay = q.start ? String(q.start).slice(0, 10) : "";
+          const outOfRetention = Boolean(earliestBound && startDay && startDay < earliestBound);
+          const retNote = outOfRetention
+            ? "所选时间早于当前实际保留边界（最早可查：" + earliestBound + (retDaysList.length ? "，保留约 " + Math.max(...retDaysList) + " 天" : "") + "）；"
+            : "";
           hint.append(
             el(
               "span",
               "lq-empty-hint-text",
-              "当前时间范围（" + (range || "自定义") + "）内暂无日志，可尝试扩大范围：",
+              retNote + "当前时间范围（" + (range || "自定义") + "）内暂无日志，可尝试扩大范围：",
             ),
           );
           const expandActions = el("div", "lq-empty-actions");

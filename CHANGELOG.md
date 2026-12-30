@@ -2,6 +2,17 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.19] - 2026-12-30
+
+### Kafka 日志摄取毒丸隔离、分区独立提交与消费者复用退避（OpenSpec `fix-kafka-intake-poison-pill-and-ilm-readonly`）
+- **ES Bulk 逐项错误分级（`services/log-engine/engine/dataflow.py`）**：
+  - 新增 `is_permanent_bulk_error()` 与 `bulk_apply_detailed()`，将 `403 cluster_block_exception`（如跨 UTC 零点迟到日志命中 ILM 只读索引）、`400 mapper_parsing_exception` 等映射/解析冲突、`413` 超限准确识别为不可重试毒丸，将 `429`/`5xx` 归为可重试错误；保持既有 `bulk_apply()` 签名与返回值 100% 向后兼容。
+- **毒丸死信分流与按分区独立提交（`services/log-engine/engine/kafka_ingest.py` `Writer.consume`）**：
+  - 彻底解决单条 403/400 毒丸导致全部 6 个 Kafka 分区位点回滚卡死、08:00 跨天日志断流数小时以及同批成功文档每 3 秒被重复覆盖写（引发数十万 `docs.deleted` 与 ES CPU 飙升）的问题：不可重试毒丸自动附带 `original_index`、`deadletter_reason`、`deadletter_at` 路由至 `deadletter_index`（死信本身写失败时安全回退重试不丢数据）；仅对受可重试错误影响的分区 `seek` 回滚，其余成功分区正常写回执并 `commit`。
+- **ES 异常复用 Consumer、指数退避与排障日志增强（`services/log-engine/engine/kafka_ingest.py` `_run_worker_loop`）**：
+  - 捕获 `dataflow.FlowError` 时复用现有 Kafka Consumer 实例不再无脑 `writer.close()`，根除每 3 秒一次的 Kafka GroupCoordinator Rebalance 风暴；仅底层 Kafka/未知异常才销毁重建；重试等待改为 `2s -> 4s -> 8s -> 16s -> 30s`（+ 抖动）指数退避并在恢复后重置；完整输出状态码、错误摘要与连续失败次数，消除只打印 `FlowError` 的排障黑盒。
+- **自动化验证**：新增 `services/log-engine/tests/test_kafka_ingest_poison_pill.py` 6 项单测，全量 `89/89` 单元测试通过。
+
 ## [v0.4.18] - 2026-12-26
 
 ### 驾驶舱 Docker 容器历史 OOM 展示语义区分（`cockpit` UI）

@@ -497,7 +497,7 @@ class Writer:
                 except logdata.Problem as error:
                     raise dataflow.FlowError(error.status, str(error)) from error
             days = [event["ts"][:10] for event in events]
-            for ordinal, (day, event) in enumerate(zip(days, events, strict=True)):
+            for ordinal, (day, event) in enumerate(zip(days, events)):
                 eid = event_id(partition.partition, message.offset, ordinal, operation)
                 target = (dataflow.index(self.namespace, sid, day) if ordinal < accepted
                           else deadletter_index(self.namespace))
@@ -512,7 +512,7 @@ class Writer:
     def consume(self, fetched):
         from kafka.structs import OffsetAndMetadata
 
-        actions, receipts, offsets = [], [], {}
+        actions, action_partitions, partition_receipts, offsets = [], [], {}, {}
         failure = None
         for partition, messages in fetched.items():
             if not messages:
@@ -525,24 +525,98 @@ class Writer:
                     failure = error
             else:
                 actions.extend(writes)
-                receipts.extend(metadata)
+                action_partitions.extend([partition] * len(writes))
+                partition_receipts[partition] = metadata
                 offsets[partition] = OffsetAndMetadata(messages[-1].offset + 1, "", -1)
         if offsets:
             try:
-                # Group a poll across partitions. A partial response advances
-                # none of this group, and replay uses the original ES IDs.
-                if not all(dataflow.bulk_apply(self.namespace, None, actions, self.known, allow_superseded=False)):
-                    raise dataflow.FlowError(503, "部分 Kafka 摄取事件未获 ES 确认")
-                indexed_at = int(time.time())
-                for _, receipt in receipts:
-                    receipt["indexed_at"] = indexed_at
-                if not self.write_receipts(receipts):
-                    raise dataflow.FlowError(503, "部分 Kafka 摄取回执未获 ES 确认")
+                # 逐项检查 ES 批量写入结果：区分不可重试毒丸（403/400/413）与可重试错误（5xx/429），
+                # 毒丸自动分流至死信索引，且仅回滚受可重试错误影响的分区，避免单分区故障连坐全组。
+                results = dataflow.bulk_apply_detailed(
+                    self.namespace, None, actions, self.known, allow_superseded=False
+                )
             except dataflow.FlowError:
                 for partition in offsets:
                     self.consumer.seek(partition, fetched[partition][0].offset)
                 raise
-            self.consumer.commit(offsets)
+
+            permanent_items = []
+            retryable_failures = []
+            for partition, action, res in zip(action_partitions, actions, results):
+                if res.get("ok"):
+                    continue
+                if res.get("permanent"):
+                    permanent_items.append((partition, action, res))
+                else:
+                    retryable_failures.append((partition, action, res))
+
+            if permanent_items:
+                dl_idx = deadletter_index(self.namespace)
+                now_ts = int(time.time())
+                dl_actions = []
+                for _, action, res in permanent_items:
+                    orig_index, eid, seq, op, body = action
+                    reason = (res.get("reason") or "")[:240]
+                    dl_reason = f"es_{res.get('status')}:{res.get('error_type') or 'unknown'}:{reason}"
+                    dl_body = {
+                        **(body or {}),
+                        "original_index": orig_index,
+                        "deadletter_reason": dl_reason,
+                        "deadletter_at": now_ts,
+                    }
+                    dl_actions.append((dl_idx, eid, seq, op, dl_body))
+                try:
+                    dl_results = dataflow.bulk_apply_detailed(
+                        self.namespace, None, dl_actions, self.known, allow_superseded=True
+                    )
+                except dataflow.FlowError as dl_err:
+                    logging.warning(
+                        "Kafka intake deadletter fallback failed (count=%d, target=%s): status=%s %s",
+                        len(permanent_items), dl_idx, getattr(dl_err, "status", None), dl_err,
+                    )
+                    retryable_failures.extend(permanent_items)
+                else:
+                    routed = 0
+                    for (partition, action, res), dl_res in zip(permanent_items, dl_results):
+                        if dl_res.get("ok"):
+                            routed += 1
+                        else:
+                            retryable_failures.append((partition, action, dl_res))
+                    if routed:
+                        sample = permanent_items[0][2]
+                        logging.warning(
+                            "Kafka intake routed %d permanent failed events to %s (sample index=%s status=%s error=%s)",
+                            routed, dl_idx, sample.get("index"), sample.get("status"), sample.get("error_type"),
+                        )
+
+            failed_partitions = {partition for partition, _, _ in retryable_failures}
+            succeeded_partitions = [p for p in offsets if p not in failed_partitions]
+
+            if succeeded_partitions:
+                succeeded_receipts = []
+                indexed_at = int(time.time())
+                for partition in succeeded_partitions:
+                    for rid, receipt in partition_receipts[partition]:
+                        receipt["indexed_at"] = indexed_at
+                        succeeded_receipts.append((rid, receipt))
+                try:
+                    if succeeded_receipts and not self.write_receipts(succeeded_receipts):
+                        raise dataflow.FlowError(503, "部分 Kafka 摄取回执未获 ES 确认")
+                except dataflow.FlowError:
+                    for partition in offsets:
+                        self.consumer.seek(partition, fetched[partition][0].offset)
+                    raise
+                self.consumer.commit({p: offsets[p] for p in succeeded_partitions})
+
+            if failed_partitions:
+                for partition in failed_partitions:
+                    self.consumer.seek(partition, fetched[partition][0].offset)
+                sample = retryable_failures[0][2]
+                raise dataflow.FlowError(
+                    503,
+                    f"部分 Kafka 摄取事件未获 ES 确认 (failed_partitions={len(failed_partitions)}, "
+                    f"index={sample.get('index')}, status={sample.get('status')}, error={sample.get('error_type')})",
+                )
         if failure is not None:
             raise failure
 
@@ -590,29 +664,58 @@ class Writer:
         self.consume(fetched)
 
 
-def start(namespace, read_license, stop):
-    def worker():
-        writer = None
-        try:
-            while not stop.is_set():
-                try:
-                    if read_license()[0] != 200:
-                        stop.wait(3)
-                        continue
-                    if writer is None:
-                        writer = Writer(namespace)
-                    writer.cycle()
-                except Exception as error:
-                    logging.warning("Kafka intake writer retry: %s", type(error).__name__)
-                    if writer is not None:
-                        with contextlib.suppress(Exception):
-                            writer.close()
-                        writer = None
-                    stop.wait(2)
-        finally:
-            if writer is not None:
+def _run_worker_loop(namespace, read_license, stop, *, writer_factory=Writer, base_delay=2.0, max_delay=30.0):
+    writer = None
+    retry_delay = float(base_delay)
+    consecutive_failures = 0
+    try:
+        while not stop.is_set():
+            try:
+                if read_license()[0] != 200:
+                    stop.wait(3)
+                    continue
+                if writer is None:
+                    writer = writer_factory(namespace)
+                writer.cycle()
+                retry_delay = float(base_delay)
+                consecutive_failures = 0
+            except dataflow.FlowError as error:
+                # ES/下游写入异常复用现有 Kafka Consumer，避免每次失败都 LeaveGroup 引发 Rebalance 风暴
+                consecutive_failures += 1
+                wait_sec = min(retry_delay, float(max_delay))
+                logging.warning(
+                    "Kafka intake writer retry (reuse consumer): status=%s error=%s consecutive=%d next_wait=%.1fs",
+                    getattr(error, "status", None), str(error), consecutive_failures, wait_sec,
+                )
+                stop.wait(wait_sec + (secrets.randbelow(500) / 1000.0))
+                retry_delay = min(retry_delay * 2.0, float(max_delay))
+            except Exception as error:
+                # 仅 Kafka 底层连接/协议或未知异常时销毁重建 Consumer
+                consecutive_failures += 1
+                wait_sec = min(retry_delay, float(max_delay))
+                logging.warning(
+                    "Kafka intake writer retry (recreate consumer): %s: %s consecutive=%d next_wait=%.1fs",
+                    type(error).__name__, str(error), consecutive_failures, wait_sec,
+                )
+                if writer is not None:
+                    with contextlib.suppress(Exception):
+                        writer.close()
+                    writer = None
+                stop.wait(wait_sec + (secrets.randbelow(500) / 1000.0))
+                retry_delay = min(retry_delay * 2.0, float(max_delay))
+    finally:
+        if writer is not None:
+            with contextlib.suppress(Exception):
                 writer.close()
-    threading.Thread(target=worker, name="rd-kafka-intake", daemon=True).start()
+
+
+def start(namespace, read_license, stop):
+    threading.Thread(
+        target=_run_worker_loop,
+        args=(namespace, read_license, stop),
+        name="rd-kafka-intake",
+        daemon=True,
+    ).start()
 
 
 def lookup_receipt(db, actor, trace, query):

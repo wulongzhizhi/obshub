@@ -675,9 +675,31 @@ def pointer_action(db, ns, row):
     return event_location(db, ns, row), eid, seq, op, body
 
 
-def bulk_apply(ns, sid, actions, known, *, allow_superseded=True):
-    """Return a status per input. Never conflate a bulk HTTP acknowledgement with an item result."""
-    ready = [True] * len(actions)
+PERMANENT_BULK_ERROR_TYPES = frozenset({
+    'mapper_parsing_exception',
+    'strict_dynamic_mapping_exception',
+    'illegal_argument_exception',
+    'document_parsing_exception',
+})
+
+
+def is_permanent_bulk_error(status, error_type):
+    """判定 ES _bulk 单项失败是否为不可重试毒丸（403 ILM 只读锁、400 字段映射/解析冲突、413 超限）。"""
+    if status == 403 and error_type == 'cluster_block_exception':
+        return True
+    if status == 400 and error_type in PERMANENT_BULK_ERROR_TYPES:
+        return True
+    if status == 413:
+        return True
+    return False
+
+
+def bulk_apply_detailed(ns, sid, actions, known, *, allow_superseded=True):
+    """Return a structured status dict per input, distinguishing permanent poison-pill errors from retryable ones."""
+    results_out = [
+        {'ok': True, 'permanent': False, 'status': None, 'error_type': None, 'reason': None, 'index': None}
+        for _ in range(len(actions))
+    ]
     items = []
     lines = []
     length = 0
@@ -696,6 +718,7 @@ def bulk_apply(ns, sid, actions, known, *, allow_superseded=True):
             status = item.get('status')
             error = item.get('error')
             err = error.get('type') if isinstance(error, dict) else None
+            reason = error.get('reason') if isinstance(error, dict) else None
             ok = (
                 status in (200, 201)
                 and error is None
@@ -707,7 +730,14 @@ def bulk_apply(ns, sid, actions, known, *, allow_superseded=True):
             )
             if status == 404:
                 known.discard(index_name)
-            ready[i] = ok
+            results_out[i] = {
+                'ok': ok,
+                'permanent': (not ok) and is_permanent_bulk_error(status, err),
+                'status': status,
+                'error_type': err,
+                'reason': reason,
+                'index': index_name,
+            }
         items.clear()
         lines.clear()
 
@@ -733,7 +763,12 @@ def bulk_apply(ns, sid, actions, known, *, allow_superseded=True):
         lines.append(raw)
         length += len(raw)
     flush()
-    return ready
+    return results_out
+
+
+def bulk_apply(ns, sid, actions, known, *, allow_superseded=True):
+    """Return a status per input. Never conflate a bulk HTTP acknowledgement with an item result."""
+    return [item['ok'] for item in bulk_apply_detailed(ns, sid, actions, known, allow_superseded=allow_superseded)]
 
 
 def start(connect,read_license,selection=None):

@@ -1012,9 +1012,10 @@ def render_categraf_bundle(db, host):
     plugins = list(cfg["plugins"]) if cfg else []
     files = {}
     for plugin in plugins:
+        plugin_interval = max(int(interval), 30) if plugin == "docker" else interval
         body = [
             f"# 由 YXL 可视化采集中心自动生成 — host={host} plugin={plugin}",
-            f"interval = {interval}",
+            f"interval = {plugin_interval}",
         ]
         if plugin == "cpu":
             body.append("collect_per_cpu = false")
@@ -1025,8 +1026,22 @@ def render_categraf_bundle(db, host):
             body.append("[[instances]]")
             body.append('interfaces = ["eth*", "ens*", "enp*", "eno*", "em*", "bond*"]')
         elif plugin == "docker":
-            body.append('[[instances]]')
-            body.append('endpoint = "unix:///var/run/docker.sock"')
+            # 低基数低开销模板：关闭 container_id 碎片标签与镜像 LABEL 透传，剔除 blkio/net 冗余序列，降低 dockerd 与 VM 开销
+            body.extend([
+                "[[instances]]",
+                'endpoint = "unix:///var/run/docker.sock"',
+                "gather_services = false",
+                "gather_extend_memstats = false",
+                "container_id_label_enable = false",
+                "container_id_label_short_style = false",
+                "container_name_include = []",
+                'container_name_exclude = ["runner-*"]',
+                'timeout = "5s"',
+                "perdevice_include = []",
+                'total_include = ["cpu"]',
+                "docker_label_include = []",
+                'docker_label_exclude = ["*"]',
+            ])
         elif plugin == "processes":
             body.append("force_refresh_interval = 60")
         files[f"input.{plugin}/{plugin}.toml"] = "\n".join(body) + "\n"

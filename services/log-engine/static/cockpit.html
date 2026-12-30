@@ -2248,12 +2248,14 @@
 
       function renderDockerTable(containers) {
         const cleanRunning = containers.filter((c) => c.status === "running" && c.oom_killed === 0 && (c.restarts || 0) === 0).length;
-        const restarted = containers.filter((c) => c.status === "running" && c.oom_killed === 0 && (c.restarts || 0) > 0).length;
-        const running = cleanRunning + restarted;
-        const issue = containers.length - running;
+        const warnRunning = containers.filter((c) => c.status === "running" && (c.oom_killed > 0 || (c.restarts || 0) > 0)).length;
+        const running = cleanRunning + warnRunning;
+        const stopped = containers.length - running;
         const badge = document.getElementById("dockerSummaryBadge");
-        badge.className = "badge " + (issue > 0 ? "crit" : "ok");
-        badge.textContent = containers.length ? (issue > 0 ? `运行 ${running} · 异常 ${issue}` : `全部运行中 (${running})`) : "0 个";
+        badge.className = "badge " + (stopped > 0 ? "crit" : (warnRunning > 0 ? "warn" : "ok"));
+        badge.textContent = containers.length
+          ? (stopped > 0 ? `运行 ${running} · 异常停止 ${stopped}` : (warnRunning > 0 ? `运行 ${running} · 曾重启/OOM ${warnRunning}` : `全部运行中 (${running})`))
+          : "0 个";
 
         // Docker Top Visuals: Health Donut + Top 5 Memory Horizontal Bars
         const dOkPct = containers.length ? Math.round((running / containers.length) * 100) : 100;
@@ -2261,11 +2263,11 @@
           document.getElementById("dockerDonut"),
           containers.length ? `${dOkPct}%` : "—",
           containers.length ? "运行中" : "无容器",
-          issue > 0 ? "var(--red)" : (restarted > 0 ? "var(--amber)" : "var(--green)"),
+          stopped > 0 ? "var(--red)" : (warnRunning > 0 ? "var(--amber)" : "var(--green)"),
           containers.length ? [
             { n: cleanRunning, color: "#22c55e", label: "健康" },
-            { n: restarted, color: "#f59e0b", label: "有重启" },
-            { n: issue, color: "#ef4444", label: "异常/OOM" },
+            { n: warnRunning, color: "#f59e0b", label: "有重启/曾OOM" },
+            { n: stopped, color: "#ef4444", label: "异常停止" },
           ] : []
         );
         const topMemContainers = [...containers].sort((a, b) => (b.mem_mb || 0) - (a.mem_mb || 0)).slice(0, 5);
@@ -2314,9 +2316,14 @@
             </thead>
             <tbody>
               ${sorted.map((c) => {
-                const stCls = c.oom_killed > 0 || c.status !== "running" ? "crit" : (c.restarts > 0 ? "warn" : "ok");
-                const stTxt = c.oom_killed > 0 ? "OOMKilled" : (c.status === "running" ? "运行中" : c.status);
+                const deadOom = c.status !== "running" && c.oom_killed > 0;
+                const histOom = c.status === "running" && c.oom_killed > 0;
+                const stCls = c.status !== "running" ? "crit" : (histOom || c.restarts > 0 ? "warn" : "ok");
+                const stTxt = deadOom ? "OOMKilled" : (histOom ? "运行中(曾OOM)" : (c.status === "running" ? "运行中" : c.status));
                 const rCls = c.restarts >= 5 ? "crit" : (c.restarts > 0 ? "warn" : "ok");
+                const oomBadge = c.oom_killed > 0
+                  ? (c.status === "running" ? '<span class="cell-pill warn">曾触发</span>' : '<span class="cell-pill crit">是</span>')
+                  : '<span style="color:var(--muted);">否</span>';
                 return `
                   <tr>
                     <td><b>${esc(c.name)}</b></td>
@@ -2327,7 +2334,7 @@
                     <td><b>${c.mem_mb >= 1024 ? (c.mem_mb / 1024).toFixed(2) + " GiB" : c.mem_mb + " MB"}</b></td>
                     <td>${renderMiniCellBar(c.mem_pct, levelClass(c.mem_pct))}</td>
                     <td><span class="cell-pill ${rCls}">${c.restarts}</span></td>
-                    <td>${c.oom_killed > 0 ? '<span class="cell-pill crit">是</span>' : '<span style="color:var(--muted);">否</span>'}</td>
+                    <td>${oomBadge}</td>
                     <td>${fmtUptime(c.uptime_sec)}</td>
                   </tr>
                 `;

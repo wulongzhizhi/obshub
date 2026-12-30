@@ -294,6 +294,80 @@ class TestZeroCodeAlertWizard(unittest.TestCase):
         self.assertEqual(deleted2["deleted"], saved2["id"])
         self.assertEqual(alert_wizard.list_bindings(self.db), [])
 
+    def test_inspect_uncovered_assets_discovers_non_otel_prod_services_and_recommends_by_signal(self):
+        collector_hub.record_heartbeat(self.db, {"host": "jn-lms01", "ip": "172.17.0.92", "host_group": "prod"})
+        self.db.execute(
+            "INSERT INTO collector_vector_tasks(name, host, store_id, source_kind, include_json, exclude_json, containers_json, enabled, revision, updated_at) "
+            "VALUES ('prod-lms01-app', 'jn-lms01', 8, 'docker', '[]', '[]', '[\"yiyunying-agent-api\"]', 1, 1, 1)"
+        )
+
+        def fake_vm(promql: str):
+            if "traces_span_metrics_calls_total" in promql:
+                return [{"metric": {"service_name": "im-meeting-test", "deployment_environment": "test"}, "value": [1, "5"]}]
+            if "procstat_lookup_count" in promql:
+                return [
+                    {"metric": {"service": "lms-admin-prod", "env": "prod"}, "value": [1, "1"]},
+                    {"metric": {"service": "java-total-summary", "env": "prod"}, "value": [1, "8"]},
+                ]
+            if "obshub_log_error_events_total" in promql:
+                return [
+                    {"metric": {"service_name": "lms-admin-prod", "env": "prod"}, "value": [1, "3"]},
+                    {"metric": {"service_name": "im-easemob-webhook-prod", "env": "prod"}, "value": [1, "12"]},
+                ]
+            return []
+
+        insp = alert_wizard.inspect_uncovered_assets(self.db, ADMIN_ACTOR, vm_query_fn=fake_vm, n9e_req_fn=self.n9e.request)
+        by_name = {s["name"]: s for s in insp["uncovered_services"]}
+        self.assertNotIn("java-total-summary", by_name)
+
+        lms = by_name["lms-admin-prod"]
+        self.assertEqual(lms["env"], "prod")
+        self.assertTrue(lms["has_procstat"])
+        self.assertTrue(lms["has_log"])
+        self.assertFalse(lms["has_trace"])
+        self.assertEqual(lms["recommended_intents"], ["process_down", "log_error_burst"])
+
+        webhook = by_name["im-easemob-webhook-prod"]
+        self.assertEqual(webhook["env"], "prod")
+        self.assertEqual(webhook["recommended_intents"], ["log_error_burst"])
+
+        agent_api = by_name["yiyunying-agent-api"]
+        self.assertEqual(agent_api["env"], "prod")
+        self.assertEqual(agent_api["recommended_intents"], ["log_error_burst"])
+
+        trace_svc = by_name["im-meeting-test"]
+        self.assertEqual(trace_svc["env"], "test")
+        self.assertEqual(trace_svc["recommended_intents"], ["trace_error_rate", "trace_p95_latency"])
+
+        # Applying pack with explicit intents creates only relevant rules (no bogus trace rules for non-OTel service)
+        pack = alert_wizard.apply_standard_pack(
+            self.db,
+            ADMIN_ACTOR,
+            {
+                "targets": [
+                    {
+                        "target_type": "service",
+                        "target_name": "lms-admin-prod",
+                        "env": "prod",
+                        "intents": lms["recommended_intents"],
+                    }
+                ]
+            },
+            n9e_req_fn=self.n9e.request,
+            vm_query_range_fn=lambda q, d, s: [],
+        )
+        self.assertEqual(pack["created"], 2)
+        self.assertEqual({r["intent"] for r in pack["rules"]}, {"process_down", "log_error_burst"})
+
+        # Partial VM query failure degrades without crashing
+        def flaky_vm(promql: str):
+            if "procstat_lookup_count" in promql:
+                raise TimeoutError("vm procstat timeout")
+            return fake_vm(promql)
+
+        insp_deg = alert_wizard.inspect_uncovered_assets(self.db, ADMIN_ACTOR, vm_query_fn=flaky_vm, n9e_req_fn=self.n9e.request)
+        self.assertIn("im-easemob-webhook-prod", [s["name"] for s in insp_deg["uncovered_services"]])
+
 
 if __name__ == "__main__":
     unittest.main()

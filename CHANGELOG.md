@@ -2,6 +2,28 @@
 
 所有重要功能融合、界面优化与架构演进均记录于此文件。
 
+## [v0.4.18] - 2026-12-26
+
+### 驾驶舱 Docker 容器历史 OOM 展示语义区分（`cockpit` UI）
+- **历史曾 OOM 与真正 OOM 异常退出解耦（`services/log-engine/static/cockpit.html` `renderDockerTable`）**：
+  - 修复仅凭 `oom_killed > 0` 即把仍健康存活的容器标红为 `OOMKilled`、并将运行占比计为异常的问题（典型场景：容器内子进程被 cgroup OOM 杀掉而 PID 1 主进程存活时，Docker `State.OOMKilled` 会长期保持 `true` 直到容器重建）。
+  - 现在按实时状态分层展示：仅当 `c.status !== "running" && c.oom_killed > 0` 时展示红色 `OOMKilled` 与 `OOM=是`；当 `c.status === "running" && c.oom_killed > 0` 时展示琥珀色 `运行中(曾OOM)` 与 `OOM=曾触发`，顶部健康圆环“运行中”比例与状态徽章同步区分 `异常停止`（red）与 `曾重启/OOM`（amber），仍保留在“异常 / 有重启”筛选中以便追溯排查。
+
+## [v0.4.17] - 2026-12-26
+
+### Categraf Docker 容器监控低基数高性价比模板固化（`collector_hub` & 运维示例）
+- **`input.docker` 下发模板低基数优化（`services/log-engine/engine/collector_hub.py`, `static/operations-workspace.js`, `deploy/agent/examples/docker.toml.example`）**：
+  - 当用户在平台勾选 `docker` 指标插件下发配置时，`render_categraf_bundle()` 自动收敛为 `interval >= 30s`、`timeout = "5s"`、`gather_services = false`、`gather_extend_memstats = false`、`container_id_label_enable = false`、`docker_label_exclude = ["*"]`、`container_name_exclude = ["runner-*"]`、`perdevice_include = []` 与 `total_include = ["cpu"]`，消除容器重建引发的 `container_id` 与镜像 `LABEL` 高基数碎片膨胀，单容器时序数直降 ~40% 且显著降低 `dockerd` 探测开销。
+
+## [v0.4.16] - 2026-12-26
+
+### 日志 ERROR 指标闭环、无 OTel 资产发现与单套平台减负治理（OpenSpec `optimize-single-obshub-alerting-storage-and-edge-governance`）
+- **日志 ERROR 激增指标闭环（`services/log-engine/engine/log_error_metrics.py`, `app.py`）**：
+  - 新增 60s 低开销守护同步器 `LogErrorMetricsSyncer`：基于 ES 原生 `doc_values` `composite` 聚合（`size: 0`、无脚本、无 `_source`、滑动延迟 `lag_sec=35s` 同时覆盖 ES `15s` 刷新与 VictoriaMetrics `30s` `latencyOffset`）统计各 `(env, service_name)` 增量 `ERROR` 计数，以单调计数器格式推送 `obshub_log_error_events_total` 至 VictoriaMetrics `/api/v1/import/prometheus`，彻底打通 `log_error_burst` 与 Nightingale Rule #17；ES/VM 瞬时不可达时保持游标不前移并安全降级，绝不阻塞在线接口。
+- **「未覆盖资产巡检」扩展至无 OTel 全量服务（`services/log-engine/engine/alert_wizard.py`, `static/alert-wizard.html`）**：
+  - `inspect_uncovered_assets()` 除既有接入记录、日志库与 OTel `traces_span_metrics_calls_total` 外，新增 VictoriaMetrics `procstat_lookup_count`（排除 `java-total-summary`）、`obshub_log_error_events_total` / ES 24h 活跃错误服务及启用中的 `collector_vector_tasks.containers_json`，自动补全 `env` 标签并按 `has_procstat` / `has_log` / `has_trace` 信号精准推荐意图模板；`apply_standard_pack()` 支持按服务 `intents` 列表按需创建（缺省仍兼容既有四件套调用），避免为无 OTel 服务盲目生成无效链路规则。
+- **D2 架构评估结论（不冗余改造）**：实测确认 `gateway-default.conf.template` 采用动态变量 `$log_engine_upstream` 解析容器 DNS（防 `--no-deps` 重建后 IP 变更引发 502），单方面修改 `SlimHandler` 为 `HTTP/1.1` 不会启用 Nginx 连接池复用且增导出流挂起风险，故按 ROI 原则跳过 D2。
+
 ## [v0.4.15] - 2026-12-26
 
 ### 全链路卡点治理：ES 多维聚合原生列存化、采集同步自愈与 OTel/VM 并发护栏（OpenSpec `fix-obshub-dev02-bottlenecks-and-alert-closure`）

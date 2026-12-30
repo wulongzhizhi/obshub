@@ -1,6 +1,6 @@
 # 实施与验收任务清单（fix-obshub-dev02-bottlenecks-and-alert-closure）
 
-> 说明：本清单严格区分「必要开发改动」「测试环境配置运维」「生产环境配置运维」，拒绝为优化而过度开发。所有任务须实测验收通过后方可勾选；受限于 SSH 资产范围或独立生产硬件尚未就绪的项保持未勾选并标注当前边界。
+> 说明：本清单严格区分「必要开发改动」「测试环境配置运维」「生产环境配置运维」，拒绝为优化而过度开发。所有任务须实测验收通过后方可勾选；全网按**单套 ObsHub（不做 HA/独立生产集群）**规划，公网 HTTPS 与访问控制暂不做。
 
 ---
 
@@ -52,8 +52,8 @@
   - *已完成核心止血*：移除 `2.4 GB` `product-requirements-test.log` 死文件并 HUP 释放 `yxl-vector` 句柄、删除空数据流 `filebeat-8.5.3`、安全清理 65 个无引用历史 Docker 镜像与 BuildCache、`elasticsearch` 加固 `mem_limit: 4g`（`4294967296` bytes，集群 `green` 74 分片）；`/data` 使用率由 `83%`（`101G/128G`, `22G` 可用）降至 **`79%`**（`96G/128G`, `27G` 可用），距离 `<70%` 目标差额主要由业务服务自身数据（ZenTao `19G`、Nexus `13G`、ES 运行日志索引 `11G`、活跃镜像）占用，未盲目删库。
 - [ ] **2.2.3 整顿测试异常容器与下线遗留空转告警容器**
   - *部分完成*：已下线移除持续报 `19882` 拒绝连接的 `yxl-metrics-vmalert-1` 与 `yxl-metrics-alertmanager-1`；已为 `yiyunying-agent-runtime-test-{content,lms,other,video}-worker` 补齐 `healthcheck: { disable: true }` 并重建为稳定 `Up` 状态（消除假 `unhealthy`）。保留处理建议：`easybiz_will_learn_server_test`（`Exited (143)`，旧镜像占用 `2.62GB`）与 `enterprise-iam-test-iam-1`（`88.32%` / `1g` 限额）及 `generic-draft-worker` outbox 需业务测试团队确认停用或调整 `.env` 后变更。
-- [ ] **2.2.4 部署 `obshub-log-engine:v0.4.15-amd64` 与更新节点 `yxl_collector_sync.py`**
-  - *已完成中心及 3 台可 SSH 节点*：`dev02-hz` 已上线 `v0.4.15-amd64`，实测 `POST /rd/query`（`['fields.service', 'level']`, 1h）`s8` `200` `0.215s`、`s1` `200` `0.079s`（24h `s8` `2.037s`、`s1` `1.135s`）；`vm_concurrent_select_limit_reached_total` 稳态 `27` 零增长；`dev02-hz`、`dev01-hz`、`jn-erp01` 已更新 `yxl_collector_sync.py` 且 `vector_error` 全部自愈清空为 `""`；`/rd/collectors/agent-sync.py` 已切换下发新版脚本。*未覆盖*：`jn-lms01` 与 `iZbp17dqa8rwxi68mzmcz6Z` 未接入当前 SSH 资产清单，需运维在两机执行一键更新命令刷新脚本。
+- [x] **2.2.4 部署 `obshub-log-engine:v0.4.15-amd64` 与更新全网节点 `yxl_collector_sync.py`**
+  - *全网中心与 5 台节点已全部完成*：`dev02-hz` 已上线 `v0.4.15-amd64`，实测 `POST /rd/query`（`['fields.service', 'level']`, 1h）`s8` `200` `0.215s`、`s1` `200` `0.079s`（24h `s8` `2.037s`、`s1` `1.135s`）；`vm_concurrent_select_limit_reached_total` 稳态 `27` 零增长；`dev02-hz`、`dev01-hz`、`jn-erp01` 以及通过 `jnprod01` 免密 SSH 跳转更新的 `jn-lms01`（`172.17.0.92:22122`）、`iZbp17dqa8rwxi68mzmcz6Z`（`172.17.2.93:22`）已全部更新至 `v0.4.15` 版 `yxl_collector_sync.py`（SHA256 `70d47f000bcf992ea251b04f0e1910d277152d496f8da2df9fe8b58df12893f2`，更新前均保留 `.bak` 备份并重启 `obshub-probe-sync.service`）；`collector_nodes` 表 5/5 节点 `vector_error` 已全部自愈清空为 `""` 且均已上报 `vector_health`。
 
 ### 2.3 P1 可选评估（按需决策）
 - [ ] **2.3.1 [可选] 评估 `obshub-log-engine` HTTP/1.1 Keep-Alive 改造**
@@ -61,17 +61,20 @@
 
 ---
 
-## Phase 3：生产环境独立隔离、告警必达与源头治理（待独立生产环境就绪后排期实施）
+## Phase 3：单套 ObsHub 逻辑隔离保护、告警必达与源头/证书治理（待协同推进）
 
-### 3.1 O5 — 生产与测试物理隔离 & 公网安全加固
-- [ ] **3.1.1 在独立生产主机部署生产 ObsHub 中心集群（推荐 8C32G+）**（当前资产无空闲独立生产主机，`jn-erp01` 为 4C30G 业务混跑且 `/data` 76% 暂不可直接承载全量 ObsHub 中心）
-- [ ] **3.1.2 迁移 `jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z` 采集与 OTel 上报至生产集群**
-- [ ] **3.1.3 生产网关前置 HTTPS + 白名单访问控制**
+> 架构调整说明（2026-12-26）：确认采用**单套 ObsHub 系统**规划，不做高可用（HA）、不再新部署独立生产中心集群；公网 HTTPS 与访问控制暂不做（延后规划）。当前由 `dev02-hz` 唯一中心统一承载测试与生产可观测，重点保障逻辑/资源隔离、告警送达闭环、源头降噪与业务证书治理。
+
+### 3.1 O5（按单套架构调整）— 单套中心逻辑隔离与资源防护
+- [ ] **3.1.1 落实单套 ObsHub 下的测试/生产逻辑隔离与中心资源防护**
+  - 保持 `jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z` 通过 VPC 内网（`172.17.124.147`）接入当前唯一中心，确保生产/测试日志分库（`s8` 独立生产库）、`host_group=prod/test` 与告警规则按环境分组；严格控制测试侧留存（`RD_DEFAULT_RETENTION_DAYS=1`）与 OTel 降噪采样，变更中心组件坚持 `--no-deps` 单容器滚动更新以保护生产观测不断档。
+- *已取消（移出范围）*：不再部署独立生产 ObsHub 中心集群、不做高可用，不再迁移 3 台生产节点采集/OTel 上报目标。
+- *已暂缓（移出本次变更）*：公网入口 HTTPS 加固与白名单访问控制暂不做，后续按单套架构另行排期。
 
 ### 3.2 O2 / O4 — 生产告警闭环、源头 SQL 降噪与证书治理
 - [ ] **3.2.1 在 Nightingale 配置生产通知媒介并绑定全量生产规则（对接 `/rd/ai/alert-webhook`）**（当前 `dev02-hz` 测试 N9E 仅 17 条测试/通用规则且 `obshub-ai.env` 未配置飞书/钉钉群机器人 Webhook）
-- [ ] **3.2.2 排查并处置生产节点现存告警与故障**（已只读核实 `jn-erp01` `/data/application/easybiz-gateway-prod/easybiz-gateway-prod.log` 末次更新 `Dec 23 16:02` 且当前无运行进程，`iowait` 当前恢复 `0.25%`）
-- [ ] **3.2.3 关闭生产服务 MyBatis/P6Spy 全量 SQL 调试日志并标准化滚动脚本**（已只读核实 `jn-erp01` `easybiz-oa-prod.log` 自 Dec 25 15:47 起已写入 `1.13 GB` 且 `easybiz-dealer-academy-prod` PID `32571` 仍持有 `167 MB` `.tmp (deleted)` 句柄）
+- [ ] **3.2.2 排查并处置生产节点现存告警与故障**（已只读核实 `jn-erp01` `/data/application/easybiz-gateway-prod/easybiz-gateway-prod.log` 末次更新 `Dec 23 16:02` 且当前无运行进程，`iowait` 当前恢复 `0.25%`；`jn-lms01` 4C30G 内存可用 `4.9G`）
+- [ ] **3.2.3 关闭生产服务 MyBatis/P6Spy 全量 SQL 调试日志并标准化滚动脚本**（已只读核实 `jn-erp01` `easybiz-oa-prod.log` 已写入 `1.9 GB` 且 `easybiz-dealer-academy-prod` PID `32571` 仍持有 `159.8 MB` `.tmp (deleted)` 句柄）
 - [ ] **3.2.4 修复 `minio.test.eysscm.com` SSL SAN 错配并续签 7 张 30 天内到期证书**
 
 ---
@@ -81,4 +84,4 @@
 - [ ] **4.1 执行端到端压测与浏览器可见交互验收**
   - *部分完成*：已通过签名 HTTP 验证 `/rd/query`（`200 OK`）、`/rd/collectors/overview`（`200 OK`）、`/rd/cockpit/overview`（`200 OK`, `8ms`）及 Chrome 浏览器实测 `http://121.196.42.134:17000/landing` 跳转 `ObsHub · 观澜` 登录页无静态资源报错或 `502/503/504`；鉴权后控制台各页（`search`/`collectors`/`trace-console`/`cockpit`）可视交互需用户在浏览器完成登录后联调确认。
 - [ ] **4.2 合并增量规格并归档本变更**
-  - 因 Phase 3 生产隔离及待运维协同项尚未闭环，本变更保留在 `openspec/changes/fix-obshub-dev02-bottlenecks-and-alert-closure/` 暂不归档。
+  - 因 Phase 3 单套资源防护及待运维/业务协同项尚未闭环，本变更保留在 `openspec/changes/fix-obshub-dev02-bottlenecks-and-alert-closure/` 暂不归档。

@@ -961,8 +961,22 @@
       return;
     }
     const items = []
-      .concat((data.uncovered_services || []).map((s) => ({ target_type: "service", target_name: s.name, env: s.env || "", tag: "业务", sub: (s.sources || []).join("/") })))
-      .concat((data.uncovered_hosts || []).map((h) => ({ target_type: "host", target_name: h.name, env: "", tag: "主机", sub: h.ip || "" })));
+      .concat((data.uncovered_services || []).map((s) => ({
+        target_type: "service",
+        target_name: s.name,
+        env: s.env || "",
+        tag: "业务",
+        sub: (s.sources || []).join("/"),
+        recommended_intents: Array.isArray(s.recommended_intents) ? s.recommended_intents : [],
+      })))
+      .concat((data.uncovered_hosts || []).map((h) => ({
+        target_type: "host",
+        target_name: h.name,
+        env: "",
+        tag: "主机",
+        sub: h.ip || "",
+        recommended_intents: Array.isArray(h.recommended_intents) ? h.recommended_intents : [],
+      })));
 
     if (!items.length) {
       badge.className = "badge badge-ok";
@@ -992,7 +1006,9 @@
         const it = items[Number(btn.dataset.uidx)];
         if (!it) return;
         exitEditMode(true);
-        state.intent = it.target_type === "host" ? "host_resource_high" : "process_down";
+        state.intent = it.target_type === "host"
+          ? "host_resource_high"
+          : (it.recommended_intents && it.recommended_intents.length ? it.recommended_intents[0] : "process_down");
         renderIntentCards(true);
         document.getElementById("inpTarget").value = it.target_name;
         document.getElementById("inpEnv").value = it.env || "";
@@ -1011,7 +1027,13 @@
       const picked = [];
       listEl.querySelectorAll(".uncov-chk:checked").forEach((c) => {
         const it = items[Number(c.dataset.uidx)];
-        if (it) picked.push({ target_type: it.target_type, target_name: it.target_name, env: it.env });
+        if (it) {
+          const entry = { target_type: it.target_type, target_name: it.target_name, env: it.env };
+          if (it.target_type === "service" && it.recommended_intents && it.recommended_intents.length) {
+            entry.intents = it.recommended_intents;
+          }
+          picked.push(entry);
+        }
       });
       if (!picked.length) {
         setMsg("packMsg", "is-warn", "请先勾选至少一个待防护资产");

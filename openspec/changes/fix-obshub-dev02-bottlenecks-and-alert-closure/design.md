@@ -26,8 +26,9 @@
   pilot_search.py (C1)：POST /rd/query count 多维分组直走 ES 原生 doc_values (flattened + keyword)，
                        完全绕过 Painless _source runtime_mappings，4.89s 503 -> <0.5s 200
 
-[5. 架构隔离与访问安全]
-  测试 (dev02-hz) vs 生产 (独立 ObsHub 集群) 物理隔离；公网入口 HTTPS + 访问控制；7 张临期 SSL 续签
+[5. 单套架构隔离与证书治理]
+  单套 ObsHub 中心（不做 HA / 不拆第二套集群）；测试 vs 生产分库/标签逻辑隔离与中心资源保护；
+  7 张临期 SSL 续签与 SAN 修复（公网 HTTPS 与访问控制暂不做，延后按单套架构规划）
 ```
 
 ---
@@ -134,11 +135,11 @@
   - 磁盘止血：清理 60+ 冗余历史镜像、`2.4 GB` `product-requirements-test.log`、`.ds-filebeat-*` 空索引；ES 容器加 `mem_limit: 4g`；
   - 容器整顿：处置 `easybiz_will_learn_server_test`、`yiyunying-agent-runtime-test-*-worker` 误配健康检查、`enterprise-iam-test-iam-1` 内存限额、`generic-draft-worker` outbox 94 条积压与空轮询日志级别；
   - Categraf 清理：移除 60+ 示例插件，修正 `:8090`→`:8443`、`:8170` 删除、`:6381`→`:6389`；下线 `yxl-metrics-vmalert-1` / `alertmanager-1`，测试 N9E 配通 Webhook 演练。
-- **生产环境（生产节点与独立 ObsHub）**：
-  - 物理隔离：在独立生产机器部署生产 ObsHub 集群，迁出 `jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z`；
-  - 告警必达：N9E 立即绑定生产通知群与 `/rd/ai/alert-webhook`，核实处理 `jn-erp01` `easybiz-gateway-prod` 进程数 `0` 与 `iowait=21.5%`、以及 `jn-lms01` 内存 `84.4%`；
-  - 日志瘦身：业务侧关闭 `easybiz-oa-prod` 等生产服务的 MyBatis `StdOutImpl` + P6Spy 全量输出，规范使用 `logback-spring-rolling.xml` 消除 `(deleted)` 句柄；
-  - 访问与证书合规：生产禁止公网裸露 HTTP `:17000`，强制 HTTPS + 白名单；修正 `minio.test.eysscm.com` SAN 错配，完成 7 张临期证书续签。
+- **生产环境（接入当前单套 ObsHub，不做 HA）**：
+  - 逻辑隔离与护栏：保持 `jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z` 内网（`172.17.124.147`）接入当前唯一中心，不做物理拆集群与高可用；通过生产独立日志库 `s8`、环境标签与告警分组隔离，并与测试侧低留存/降噪共同保护中心资源；
+  - 告警必达：N9E 立即绑定生产通知群与 `/rd/ai/alert-webhook`，核实处理 `jn-erp01` `easybiz-gateway-prod` 进程数 `0` 及 `jn-lms01` 内存高占用；
+  - 日志瘦身：业务侧关闭 `easybiz-oa-prod` 等生产服务的 MyBatis `StdOutImpl` + P6Spy 全量输出，规范使用 `logback-spring-rolling.xml` 消除 `(deleted)` 句柄，减缓共用 ES 写入压力；
+  - 证书治理（HTTPS/访问控制暂不做）：公网 `:17000` HTTPS 与白名单访问控制暂缓实施；重点修正 `minio.test.eysscm.com` SAN 错配并完成 7 张临期证书续签。
 
 ---
 

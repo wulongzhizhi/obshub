@@ -33,8 +33,8 @@
    - `dev02-hz` 同时承载测试业务与 3 台生产节点全量可观测中心数据，当前 `/data` 盘 **83%（仅余 22 GiB）**、Docker 镜像 `30.75 GiB`（`6.83 GiB` 可直接回收）、可用内存 **20.06%（6.0 GiB）**、ES 容器无 `mem_limit`（分片 `76` 个）。
    - 生产 `s8`（`prod-app-core`）单日写入 **709 万条 / 1.1 GB**，主要由 `easybiz-oa-prod` 开启 MyBatis `StdOutImpl` + P6Spy 全量 SQL 且无时间戳被拆分为 7~10 条独立文档；`dev02-hz` 上 `generic-draft-worker-1/2/3` 空轮询/重复对账 355 万条、`product-requirements-test.log` 残留 `2.4 GB` 死文件。
    - 测试容器异常：`easybiz_will_learn_server_test` 重启 1,337 次后退出、`4` 个 `yiyunying-agent-runtime-test-*-worker` 持续 `unhealthy`、`enterprise-iam-test-iam-1` 内存占 `89.24%`；生产异常：`jn-erp01` 上 `easybiz-gateway-prod` 进程数 `0`、`iowait=21.5%`、`disk=75.7%`，`jn-lms01` 内存 `84.4%`。
-8. **外网访问安全、HTTP/1.0 短连接与 SSL 证书临期**：
-   - 公网直接暴露明文 `http://121.196.42.134:17000`；`minio.test.eysscm.com` 证书 SAN 错配（`san_match=0`），**7 张证书 30 天内到期**（最早 `2027-01-05`）；`obshub-log-engine` 使用 `HTTP/1.0` 且网关动态 `proxy_pass` 未复用长连接。
+8. **HTTP/1.0 短连接与 SSL 证书临期**：
+   - `minio.test.eysscm.com` 证书 SAN 错配（`san_match=0`），**7 张证书 30 天内到期**（最早 `2027-01-05`）；`obshub-log-engine` 使用 `HTTP/1.0` 且网关动态 `proxy_pass` 未复用长连接。（注：公网 `:17000` HTTPS 与白名单访问控制按决策暂不做，后续按单套架构统一延后规划。）
 
 ---
 
@@ -52,7 +52,7 @@
 | **O2** | 接入 Nightingale 通知渠道并下线遗留 `vmalert/alertmanager` | **P0 必做（纯运维配置）** | N9E 原生具备通知规则与 `/rd/ai/alert-webhook` 接收端，绝不重造告警引擎 | 解决 17 条规则“有警无送达”（2 条现网内存告警失声）与 `19882` 死端口空转报错 | P1/P2 告警实时触达值班群并附带 AI 诊断卡，停服/内存告急不再漏报 |
 | **O3** | 清理 Categraf 死目标（`8090`/`8170`/`6381`/`8088`）与冗余示例插件 | **P0/P1（纯运维配置）** | 纯 TOML 文件清理，0 开发必要 | 停止 `categraf.log`（46 MB）每日数千条无效错误刷屏与无效端口探测 | 采集端日志干净可读，磁盘与 CPU 消耗降低，拨测面板不再混入假故障 |
 | **O4** | 源头日志降噪（关生产 SQL 调试日志）、死文件/镜像清理、故障容器与 ES 限额治理 | **P0/P1（业务/运维治理）** | 应在业务侧关闭 MyBatis/P6Spy 输出，不应在 ObsHub 写复杂正则去强行拼装/脱敏 SQL | 砍掉 `s8` 日均数百万条调试日志、释放 `/data` 10~15GB+ 空间、消除 4 个测试 Worker 假 unhealthy | ES 与宿主磁盘水位回归安全线（`<70%`），测试机不再被死日志与冗余镜像卡死 |
-| **O5** | 生产与测试物理隔离、公网 HTTPS 加固与 SSL 证书续签 | **P0/P1（架构运维治理）** | 平台已支持 Compose 独立部署与 `<3` 天证书提醒，无需再造自动化平台 | 避免测试机发版/满盘拖垮全网生产监控与明文泄露风险；消除 7 张证书过期停服风险 | 生产观测高可用隔离、公网访问合规加密、证书到期前可追踪处置 |
+| **O5** | 单套 ObsHub 逻辑/资源隔离保护与业务 SSL 证书续签（不做 HA/第二套集群；HTTPS 与访问控制暂不做） | **P0/P1（运维与容量治理）** | 全网按单套 ObsHub 规划，无需拆集群或搭建高可用；仅需在现有中心保持分库/标签逻辑隔离、控制测试资源占用，并完成业务侧临期 SSL 证书修复与续签 | 防止测试日志/容器挤占中心磁盘导致生产盲区；消除 `minio.test.eysscm.com` SAN 错配与 7 张证书过期停服风险 | 唯一中心稳定承载全网采集与查询，业务证书到期前可追踪处置 |
 | **X1** | 将 `obshub-log-engine` 拆分为 FastAPI/Go 多进程微服务 | **❌ 明确拒绝开发** | 当前单进程驾驶舱 `0.12s`、检索 `0.05~0.25s`，瓶颈在 ES 查询脚本，重写收益极低、风险高 | — | — |
 | **X2** | 在采集层自研 SQL 多行重组/脱敏引擎或重建第二套通知/ACME 系统 | **❌ 明确拒绝开发** | 典型的“用可观测平台复杂度替业务改配置偷懒”，ROI 极低且耗费大量 CPU | — | — |
 
@@ -77,22 +77,22 @@
    - 清理 `/data/software/categraf/conf/` 下 60+ 未启用示例插件（加 `.disabled`）；修正 `http_response.toml`（Confluence `:8090` → `https://172.17.124.147:8443/`，修复 GitLab `:8088` URL）和 `net_response.toml`（删本机不存在的 `:8170`、`:6381` → `:6389`）；
    - 下线不再使用的 `yxl-metrics-vmalert-1` 与 `yxl-metrics-alertmanager-1`，并在测试 N9E 中完成 Webhook 对接 `/rd/ai/alert-webhook` 演练。
 
-### 3.2 生产环境（生产业务节点接入与生产 ObsHub 部署场景）
+### 3.2 生产环境（生产业务节点接入单套 ObsHub 场景）
 
-生产环境以 **“架构物理隔离、告警通知必达、源头日志瘦身与访问加密合规”** 为核心目标：
+按**单套 ObsHub、不做高可用（HA）**架构规划，生产与测试共用 `dev02-hz` 中心端，生产环境以 **“逻辑/资源隔离护栏、告警通知必达、源头日志瘦身与业务证书治理”** 为核心目标：
 
-1. **生产与测试 ObsHub 物理隔离（最高优先级）**：
-   - **严禁继续将生产节点（`jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z`）长期挂载至 `dev02-hz` 测试机**，防止测试机日常发版重建、研发压测或 `/data` 满盘导致生产监控与告警失明。
-   - 使用仓库 `deploy/docker-compose.yaml` 在独立生产服务器（建议至少 8C32G + 500G SSD）部署独立生产 ObsHub 中心端（内置 C1/C2/C3 修复、VM `--search.maxConcurrentRequests=32`、ES 容器 `mem_limit: 8g` + `-Xms4g -Xmx4g`），迁移生产 3 台节点的 Vector / Categraf / OTel 上报地址。
+1. **单套 ObsHub 下的逻辑隔离与中心防护（不做 HA、不拆独立生产集群）**：
+   - 保持 `jn-erp01`、`jn-lms01`、`iZbp17dqa8rwxi68mzmcz6Z` 通过 VPC 内网（`172.17.124.147`）接入当前唯一 ObsHub 中心，不做第二套集群部署与高可用拆分。
+   - 通过独立生产日志库（`s8`）、`host_group=prod` / `env=prod` 标签及 Nightingale 环境隔离规则区分生产与测试数据；配合测试侧低留存/降噪与中心单容器 `--no-deps` 滚动变更，避免测试操作影响生产监控与告警。
 2. **立即打通生产告警通知闭环并排查生产现存隐患**：
    - 在 Nightingale 配置生产通知媒介（飞书/企微/钉钉机器人 + `/rd/ai/alert-webhook`）并绑定全部生产规则，确保不再出现“有警无送达”；
-   - 立即处置现网正触发的生产风险：核实 `jn-erp01` 上 `easybiz-gateway-prod` 进程数为 `0` 的真实情况（已迁 ACK 则清理 `procstat.toml`，异常宕机则立即拉起）及 `iowait=21.5%` / `disk=75.7%`；排查 `jn-lms01` 内存占用 `84.4%` 的高耗进程并扩容或限流。
+   - 立即处置现网正触发的生产风险：核实 `jn-erp01` 上 `easybiz-gateway-prod` 进程数为 `0` 的真实情况（已迁 ACK 则清理 `procstat.toml`，异常宕机则立即拉起）及磁盘空间变化；排查 `jn-lms01` 内存高占用的进程并评估扩容或限流。
 3. **生产应用日志治理与轮转标准化**：
-   - 在生产业务（重点 `easybiz-oa-prod`）关闭 MyBatis `StdOutImpl` 与 P6Spy 全量 SQL/ResultSet 日志（SQL 耗时由 OTel Trace 覆盖，慢查询由 MySQL Slow Log 归集），预计可直接消减 `s8` (`prod-app-core`) **60%+** 写入量与磁盘占用；
-   - 修复 `jn-erp01` 上 `easybiz-dealer-academy-prod` 的 `159.7 MB` `(deleted)` 悬空句柄（使用 `deploy/templates/logback-spring-rolling.xml` 与 `java-service-deploy.sh.tpl`，禁止 `-Dlogging.file.name` 与 `>` 重定向混用），并对 `easybiz-oa-prod.log`（965 MB）等配置按大小滚动切分。
-4. **生产接入安全与 SSL 证书治理**：
-   - 生产 ObsHub 禁止公网直接暴露明文 `:17000` HTTP 端口，必须前置 HTTPS + 内网白名单/VPN 接入；
-   - 立即修正 `minio.test.eysscm.com` 的 TLS 证书 SAN 错配问题，并为即将到期的 **7 张域名证书**（最早 `oss-lms.eysscm.com` 于 `2027-01-05` 到期）安排续签更新。
+   - 在生产业务（重点 `easybiz-oa-prod`）关闭 MyBatis `StdOutImpl` 与 P6Spy 全量 SQL/ResultSet 日志（SQL 耗时由 OTel Trace 覆盖，慢查询由 MySQL Slow Log 归集），预计可直接消减 `s8` (`prod-app-core`) **60%+** 写入量与磁盘占用（减缓共用 ES 与 `/data` 盘压力）；
+   - 修复 `jn-erp01` 上 `easybiz-dealer-academy-prod` 的 `159.8 MB` `(deleted)` 悬空句柄（使用 `deploy/templates/logback-spring-rolling.xml` 与 `java-service-deploy.sh.tpl`，禁止 `-Dlogging.file.name` 与 `>` 重定向混用），并对 `easybiz-oa-prod.log` 等配置按大小滚动切分。
+4. **SSL 证书治理（公网 HTTPS 与访问控制暂不做）**：
+   - 公网 `:17000` HTTPS 与白名单访问控制暂不做（延后按单套架构统一规划）；
+   - 立即修正 `minio.test.eysscm.com` 的 TLS 证书 SAN 错配问题，并为 30 天内到期的 **7 张域名证书**（最早 `oss-lms.eysscm.com` 于 `2027-01-05` 到期）安排续签更新。
 
 ---
 
@@ -128,4 +128,4 @@
   - `services/log-engine/engine/cockpit_bff.py`
   - `deploy/otel-collector.yaml`、`deploy/docker-compose.yaml`（同步 `dev02-hz` 线上 `otel-collector-dev02.yaml` 与 `docker-compose.dev02.yaml`）
 - **平滑回滚边界**：所有代码改动零表结构变更、零破坏性 API 改动；配置与容器升级前保留时间戳备份，任意环节异常可在 1 分钟内还原镜像 Tag 或配置文件回滚。
-- **Out of Scope**：不拆分 `obshub-log-engine` 为多微服务架构、不自研 SQL 日志解析/脱敏引擎、不自建第二套告警系统或 ACME 签发平台、不修改 N9E 上游 Go/React 源码。
+- **Out of Scope**：不部署第二套独立生产 ObsHub 集群、不做高可用（HA）架构，公网 HTTPS 与访问控制暂不做（延后规划）；不拆分 `obshub-log-engine` 为多微服务架构、不自研 SQL 日志解析/脱敏引擎、不自建第二套告警系统或 ACME 签发平台、不修改 N9E 上游 Go/React 源码。

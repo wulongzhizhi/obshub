@@ -1,0 +1,21 @@
+# ObsHub 推荐低基数 Docker 容器监控配置（放置于 /data/software/categraf/conf/input.docker/docker.toml 或 /etc/categraf/conf/input.docker/docker.toml）
+# 说明：
+#   1. 间隔 >= 30s、5s 超时，降低 dockerd /stats 查询压力；
+#   2. 关闭 container_id_label_enable，避免容器每次发版重建产生孤儿死时间线；
+#   3. docker_label_exclude = ["*"] 防止镜像构建 LABEL 污染时序基数；
+#   4. total_include = ["cpu"] + perdevice_include = [] 聚焦 ObsHub 驾驶舱需要的 CPU / 内存 / 存活 / OOM / 重启指标（压降约 40% 无用序列）。
+interval = 30
+
+[[instances]]
+endpoint = "unix:///var/run/docker.sock"
+gather_services = false
+gather_extend_memstats = false
+container_id_label_enable = false
+container_id_label_short_style = false
+container_name_include = []
+container_name_exclude = ["runner-*"]
+timeout = "5s"
+perdevice_include = []
+total_include = ["cpu"]
+docker_label_include = []
+docker_label_exclude = ["*"]

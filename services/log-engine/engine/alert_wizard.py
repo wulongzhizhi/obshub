@@ -27,6 +27,11 @@ try:
 except ImportError:
     cockpit_bff = None  # type: ignore
 
+try:
+    import log_error_metrics
+except ImportError:
+    log_error_metrics = None  # type: ignore
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rd_wizard_alert_bindings(
@@ -897,7 +902,7 @@ def inspect_uncovered_assets(
 
     bound_targets = {(b["target_type"], b["target_name"].lower()) for b in bindings if b.get("enabled", True)}
 
-    # 1. Discover services from onboarding records, log stores, and VM trace spanmetrics
+    # 1. Discover services from onboarding records, log stores, VM trace/procstat/log metrics & vector tasks
     services: dict[str, dict] = {}
     try:
         for r in db.execute("SELECT service_name, env, store_id, trace_enabled FROM rd_onboarding_records").fetchall():
@@ -909,9 +914,29 @@ def inspect_uncovered_assets(
                     "sources": ["onboarding"],
                     "has_trace": bool(r["trace_enabled"]),
                     "has_log": True,
+                    "has_procstat": False,
                 }
     except Exception:
         pass
+
+    def _upsert_service(name: str, source: str, *, env: str = "", has_trace: bool = False, has_log: bool = False, has_procstat: bool = False) -> None:
+        svc_name = str(name or "").strip()
+        if not svc_name:
+            return
+        entry = services.setdefault(
+            svc_name,
+            {"name": svc_name, "env": "", "sources": [], "has_trace": False, "has_log": False, "has_procstat": False},
+        )
+        if env and not entry["env"]:
+            entry["env"] = env
+        if has_trace:
+            entry["has_trace"] = True
+        if has_log:
+            entry["has_log"] = True
+        if has_procstat:
+            entry["has_procstat"] = True
+        if source and source not in entry["sources"]:
+            entry["sources"].append(source)
 
     try:
         for r in db.execute("SELECT id, name FROM rdlog_stores").fetchall():
@@ -921,29 +946,74 @@ def inspect_uncovered_assets(
             # Strip trailing -test / -prod / -dev suffix if matches an onboarded service
             base = re.sub(r"-(prod|test|dev|staging|uat)$", "", sname)
             key = base if base in services else sname
-            entry = services.setdefault(
-                key,
-                {"name": key, "env": "", "sources": [], "has_trace": False, "has_log": True},
-            )
-            entry["has_log"] = True
-            if "log_store" not in entry["sources"]:
-                entry["sources"].append("log_store")
+            _upsert_service(key, "log_store", has_log=True)
     except Exception:
         pass
 
     try:
-        vm_svcs = query_vm("count by (service_name) (traces_span_metrics_calls_total)") or []
+        vm_svcs = query_vm("count by (service_name, deployment_environment) (traces_span_metrics_calls_total)") or []
         for s in vm_svcs:
-            svc = str((s.get("metric") or {}).get("service_name") or "").strip()
-            if not svc:
+            m = s.get("metric") or {}
+            svc = str(m.get("service_name") or "").strip()
+            env_val = str(m.get("deployment_environment") or "").strip().lower()
+            _upsert_service(svc, "trace", env=env_val, has_trace=True)
+    except Exception:
+        pass
+
+    try:
+        vm_procs = query_vm("count by (service, env) (procstat_lookup_count)") or []
+        for s in vm_procs:
+            m = s.get("metric") or {}
+            svc = str(m.get("service") or "").strip()
+            if not svc or svc == "java-total-summary":
                 continue
-            entry = services.setdefault(
-                svc,
-                {"name": svc, "env": "", "sources": [], "has_trace": True, "has_log": False},
-            )
-            entry["has_trace"] = True
-            if "trace" not in entry["sources"]:
-                entry["sources"].append("trace")
+            env_val = str(m.get("env") or "").strip().lower()
+            _upsert_service(svc, "procstat", env=env_val, has_procstat=True)
+    except Exception:
+        pass
+
+    try:
+        vm_log_err = query_vm("count by (service_name, env) (obshub_log_error_events_total)") or []
+        for s in vm_log_err:
+            m = s.get("metric") or {}
+            svc = str(m.get("service_name") or "").strip()
+            env_val = str(m.get("env") or "").strip().lower()
+            _upsert_service(svc, "log_metric", env=env_val, has_log=True)
+    except Exception:
+        pass
+
+    if vm_query_fn is None and log_error_metrics is not None:
+        try:
+            for item in log_error_metrics.list_recent_error_services() or []:
+                _upsert_service(
+                    str(item.get("service_name") or ""),
+                    "log_es",
+                    env=str(item.get("env") or "").strip().lower(),
+                    has_log=True,
+                )
+        except Exception:
+            pass
+
+    try:
+        host_envs = {
+            str(r["host"] or "").strip(): str(r["host_group"] or "").strip().lower()
+            for r in db.execute("SELECT host, host_group FROM collector_nodes").fetchall()
+        }
+        for r in db.execute("SELECT host, containers_json FROM collector_vector_tasks WHERE enabled=1").fetchall():
+            h = str(r["host"] or "").strip()
+            raw_c = str(r["containers_json"] or "[]")
+            try:
+                c_list = json.loads(raw_c)
+            except Exception:
+                c_list = []
+            if not isinstance(c_list, list):
+                continue
+            hg = host_envs.get(h, "")
+            inferred_env = hg if hg in ("prod", "test", "dev", "staging", "uat") else ""
+            for cname in c_list:
+                cs = str(cname or "").strip()
+                if cs:
+                    _upsert_service(cs, "collector_task", env=inferred_env, has_log=True)
     except Exception:
         pass
 
@@ -961,6 +1031,16 @@ def inspect_uncovered_assets(
             if ident and ident not in hosts:
                 hosts[ident] = {"name": ident, "ip": str(t.get("host_ip") or ""), "online": True, "source": "n9e_target"}
 
+    def _recommend_service_intents(meta: dict) -> list[str]:
+        intents: list[str] = []
+        if meta.get("has_procstat"):
+            intents.append("process_down")
+        if meta.get("has_trace"):
+            intents.extend(["trace_error_rate", "trace_p95_latency"])
+        if meta.get("has_log"):
+            intents.append("log_error_burst")
+        return intents or ["log_error_burst"]
+
     uncovered_services: list[dict] = []
     for svc, meta in sorted(services.items()):
         covered = ("service", svc.lower()) in bound_targets or any(_rule_covers_target(r, svc) for r in n9e_rules)
@@ -968,7 +1048,7 @@ def inspect_uncovered_assets(
             uncovered_services.append({
                 **meta,
                 "target_type": "service",
-                "recommended_intents": ["process_down", "trace_error_rate", "trace_p95_latency", "log_error_burst"],
+                "recommended_intents": _recommend_service_intents(meta),
             })
 
     uncovered_hosts: list[dict] = []
@@ -1035,16 +1115,26 @@ def apply_standard_pack(
                 {"intent": "host_resource_high", "metric_kind": "disk", "threshold": 85},
             ]
         else:
-            bl_p95 = compute_alert_baseline(
-                {"intent": "trace_p95_latency", "target_name": tname, "env": tenv},
-                vm_query_range_fn=vm_query_range_fn,
+            raw_intents = item.get("intents") if isinstance(item.get("intents"), list) else body.get("intents")
+            allowed_intents = {str(x).strip() for x in (raw_intents or []) if str(x).strip()}
+            need_p95 = (not allowed_intents) or ("trace_p95_latency" in allowed_intents)
+            bl_p95 = (
+                compute_alert_baseline(
+                    {"intent": "trace_p95_latency", "target_name": tname, "env": tenv},
+                    vm_query_range_fn=vm_query_range_fn,
+                )
+                if need_p95
+                else {"recommended_threshold": 500}
             )
-            specs = [
+            default_specs = [
                 {"intent": "process_down", "threshold": 0},
                 {"intent": "trace_error_rate", "threshold": 5},
                 {"intent": "trace_p95_latency", "threshold": bl_p95["recommended_threshold"]},
                 {"intent": "log_error_burst", "threshold": 20},
             ]
+            specs = [sp for sp in default_specs if (not allowed_intents or sp["intent"] in allowed_intents)]
+            if not specs:
+                specs = [{"intent": "log_error_burst", "threshold": 20}]
 
         for sp in specs:
             res = save_wizard_alert(

@@ -675,6 +675,9 @@ async function collectorHubWorkspace(area, page) {
       const cb = el("input"); cb.type = "checkbox"; cb.value = p; cb.checked = selected.has(p);
       boxes.push(cb);
       const lbl = el("label", "");
+      if (p === "docker") {
+        lbl.title = "自动按低基数模板下发（>=30s 间隔、关闭 container_id 与镜像标签透传、剔除 blkio/network 冗余指标）";
+      }
       lbl.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--rd-line,#25364d);border-radius:6px;cursor:pointer;";
       lbl.append(cb, document.createTextNode(p));
       pluginBox.append(lbl);

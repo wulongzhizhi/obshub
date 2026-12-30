@@ -232,6 +232,28 @@ class TestCollectorHubMultiline(unittest.TestCase):
         self.assertIn("input.http_response/http_response.toml", b_erp["files"])
         self.assertIn("已无启用的 HTTP 拨测任务", b_erp["files"]["input.http_response/http_response.toml"])
 
+    def test_render_categraf_bundle_emits_low_cardinality_docker_config(self):
+        admin = {"id": 1, "username": "root", "role": "admin"}
+        collector_hub.save_categraf_config(
+            self.db,
+            admin,
+            {"name": "host-docker", "host": "prod-app-01", "plugins": ["cpu", "docker"], "interval_sec": 15},
+        )
+        bundle = collector_hub.render_categraf_bundle(self.db, "prod-app-01")
+        cpu_toml = bundle["files"]["input.cpu/cpu.toml"]
+        docker_toml = bundle["files"]["input.docker/docker.toml"]
+        self.assertIn("interval = 15", cpu_toml)
+        # Docker polling enforces >=30s interval and low-cardinality defaults
+        self.assertIn("interval = 30", docker_toml)
+        self.assertIn('endpoint = "unix:///var/run/docker.sock"', docker_toml)
+        self.assertIn("gather_services = false", docker_toml)
+        self.assertIn("gather_extend_memstats = false", docker_toml)
+        self.assertIn("container_id_label_enable = false", docker_toml)
+        self.assertIn('container_name_exclude = ["runner-*"]', docker_toml)
+        self.assertIn("perdevice_include = []", docker_toml)
+        self.assertIn('total_include = ["cpu"]', docker_toml)
+        self.assertIn('docker_label_exclude = ["*"]', docker_toml)
+
 
 if __name__ == "__main__":
     unittest.main()

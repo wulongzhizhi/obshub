@@ -46,6 +46,7 @@ import collector_hub  # noqa: E402
 import cockpit_bff  # noqa: E402
 import dashboard_stats  # noqa: E402
 import dataflow  # noqa: E402
+import log_error_metrics  # noqa: E402
 import logdata  # noqa: E402
 import mysql_db  # noqa: E402
 import onboarding  # noqa: E402
@@ -986,6 +987,7 @@ def main() -> None:
 
     init_db()
     stop_flow = _start_kafka_flow_if_needed(args.role)
+    stop_log_metrics = log_error_metrics.start_background_sync(open_db) if args.role == "admin" else None
     httpd = ThreadingHTTPServer((args.host, args.port), SlimHandler)
     httpd.role = args.role
     print(f"[yxl-slim {VERSION}] role={args.role} listening on http://{args.host}:{args.port} (state={STATE_DIR})")
@@ -994,6 +996,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if stop_log_metrics is not None:
+            stop_log_metrics.set()
         if stop_flow is not None:
             stop_flow.set()
         httpd.server_close()
